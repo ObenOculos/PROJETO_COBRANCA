@@ -86,6 +86,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const authIdRef = useRef<string | null>(null);
   // Login em andamento NESTA aba: o proprio login trata o SIGNED_IN.
   const entrandoRef = useRef(false);
+  // Restauracao da sessao ao abrir a aba (checkSession) em andamento. O
+  // Supabase avisa SIGNED_IN ao restaurar a propria sessao; sem esta trava o
+  // aviso era tratado como "alguem entrou em outra aba": limpava os caches,
+  // zerava o usuario e buscava o perfil de novo -- e o app inteiro carregava
+  // duas vezes a cada abertura (27/11).
+  const restaurandoRef = useRef(true);
   const userRef = useRef<User | null>(null);
   userRef.current = user;
 
@@ -200,10 +206,12 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         clearLocalSession();
         setUser(null);
       } finally {
+        restaurandoRef.current = false;
         setIsLoading(false);
       }
     };
 
+    restaurandoRef.current = true;
     checkSession();
 
     // Sessao do navegador mudou em outra aba: saiu (SIGNED_OUT) ou outra
@@ -216,7 +224,8 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           return;
         }
         const idSessao = session?.user.id;
-        if (!idSessao || entrandoRef.current) return;
+        // Restaurando: a propria checkSession resolve a conta da sessao.
+        if (!idSessao || entrandoRef.current || restaurandoRef.current) return;
         // Outra conta entrou (aba com conta) ou alguem entrou em outra aba
         // (aba no login): segue a conta do navegador.
         const comConta = !!userRef.current && !!authIdRef.current;
@@ -225,6 +234,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
         if (mudou || entrouEmOutraAba) {
           // Fora do callback do Auth (nao chamar o Supabase dentro dele).
           setTimeout(() => {
+            // A aba ja esta nesta conta (ex.: a restauracao terminou entre o
+            // aviso e agora): nada a trocar.
+            if (userRef.current && authIdRef.current === idSessao) return;
             void seguirContaDoNavegador(idSessao, mudou);
           }, 0);
         }

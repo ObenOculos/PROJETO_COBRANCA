@@ -1170,7 +1170,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         }
       }
     };
-  }, [user, isAuthLoading]);
+    // So QUEM esta logado (id) dispara a carga: o objeto `user` e recriado
+    // para a mesma pessoa (restauracao da sessao, perfil relido) e cada
+    // recriacao baixava tudo de novo (27/11). Mesmo motivo de sessaoUserIdRef.
+  }, [user?.id, isAuthLoading]);
 
   // Sem realtime em BANCO_DADOS: ao voltar para a aba (celular desbloqueado,
   // troca de aba), recarrega a carteira se a ultima carga passou de
