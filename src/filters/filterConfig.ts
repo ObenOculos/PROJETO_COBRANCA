@@ -36,6 +36,8 @@ export interface FilterValues {
   neighborhood?: string;
   store?: string;
   situacao?: string;
+  // Origem do título (30/11): "planilha_antiga" | "sistema".
+  origem?: string;
   createdFrom?: string;
   createdTo?: string;
   // Periodo (analise por mes/ano). Vazio/ausente = todos. Meses 0-11.
@@ -52,6 +54,7 @@ export interface FilterFieldFlags {
   neighborhood?: boolean;
   store?: boolean;
   situacao?: boolean;
+  origem?: boolean;
   dueRange?: boolean;
   launchRange?: boolean;
   amount?: boolean;
@@ -90,6 +93,7 @@ export const FILTER_FIELDS: Record<FilterContext, FilterFieldFlags> = {
     neighborhood: true,
     store: true,
     situacao: true,
+    origem: true,
     dueRange: true,
     launchRange: true,
     amount: true,
@@ -177,6 +181,13 @@ export const SITUACAO_OPTIONS: SelectOption[] = [
   // nao entra em fila de redistribuicao — nao ha a quem atribuir.
   { value: "Falecido", label: "Falecido" },
   { value: "empty", label: "Sem situação" },
+];
+
+/** Origem do título (item 101, 30/11): carga única dos clientes antigos da
+ * planilha OBEN que não existem no Ciclone x o que vem do sistema. */
+export const ORIGEM_OPTIONS: SelectOption[] = [
+  { value: "planilha_antiga", label: "Planilha (clientes antigos)" },
+  { value: "sistema", label: "Ciclone / SSÓtica" },
 ];
 
 /** Opcoes de status de pagamento (Cobranca). */

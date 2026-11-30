@@ -41,6 +41,8 @@ export interface ClientFilters {
   store?: string;
   /** Valor de situacao, ou a marca especial "empty" para sem situacao. */
   situacao?: string;
+  /** Origem do título: "planilha_antiga" ou "sistema" (Ciclone/SSÓtica). */
+  origem?: string;
   /**
    * Status de pagamento agregado do cliente (pago | parcial | pendente | cancelado).
    * Aceita um valor unico ou uma lista (multi-select): casa se o status do
@@ -163,6 +165,13 @@ const matchesSituacao = (
     if (situacao === "empty") return !c.situacao || c.situacao.trim() === "";
     return c.situacao === situacao;
   });
+};
+
+const matchesOrigem = (client: FilterableClient, origem?: string): boolean => {
+  if (!origem) return true;
+  return client.collections.some((c) =>
+    origem === "planilha_antiga" ? c.origem === "planilha_antiga" : !c.origem,
+  );
 };
 
 const matchesDueRange = (
@@ -301,6 +310,7 @@ export const clientMatchesFilters = (
     (!filters.store ||
       client.collections.some((c) => c.nome_da_loja === filters.store)) &&
     matchesSituacao(client, filters.situacao) &&
+    matchesOrigem(client, filters.origem) &&
     matchesPaymentStatus(client, filters.paymentStatus) &&
     matchesDueRange(client, filters) &&
     matchesLaunchRange(client, filters) &&

@@ -284,6 +284,8 @@ export const ClientAssignment = React.memo(
     const [filterNeighborhood, setFilterNeighborhood] = useState<string>("");
     const [filterStore, setFilterStore] = useState<string>("");
     const [filterSituacao, setFilterSituacao] = useState<string>("");
+    // Origem do título (30/11): clientes antigos da planilha x sistema.
+    const [filterOrigem, setFilterOrigem] = useState<string>("");
     // Observacao da ultima visita realizada (ex.: "spc") — ver config/visitOutcomes.
     const [filterVisitOutcome, setFilterVisitOutcome] = useState<string>("");
     // Status da ultima visita (ex.: "nao_encontrado") — ver config/visitStatus.
@@ -500,6 +502,15 @@ export const ClientAssignment = React.memo(
           onClear: () => setFilterStore(""),
         });
       }
+      if (filterOrigem) {
+        chips.push({
+          label:
+            filterOrigem === "planilha_antiga"
+              ? "Origem: planilha (antigos)"
+              : "Origem: Ciclone / SSÓtica",
+          onClear: () => setFilterOrigem(""),
+        });
+      }
       if (filterSituacao) {
         const situacaoLabel =
           filterSituacao === "empty" ? "Vazio" : filterSituacao;
@@ -617,6 +628,7 @@ export const ClientAssignment = React.memo(
       filterNeighborhood,
       filterStore,
       filterSituacao,
+      filterOrigem,
       filterVisitOutcome,
       filterVisitStatus,
       filterPaymentStatuses,
@@ -645,6 +657,7 @@ export const ClientAssignment = React.memo(
         neighborhood: filterNeighborhood,
         store: filterStore,
         situacao: filterSituacao,
+        origem: filterOrigem,
         visitOutcome: filterVisitOutcome,
         visitStatus: filterVisitStatus,
         paymentStatus: filterPaymentStatuses,
@@ -666,6 +679,7 @@ export const ClientAssignment = React.memo(
         filterNeighborhood,
         filterStore,
         filterSituacao,
+        filterOrigem,
         filterVisitOutcome,
         filterVisitStatus,
         filterPaymentStatuses,
@@ -719,6 +733,7 @@ export const ClientAssignment = React.memo(
       filterNeighborhood,
       filterStore,
       filterSituacao,
+      filterOrigem,
       filterVisitOutcome,
       filterVisitStatus,
       filterPaymentStatuses,
@@ -1279,6 +1294,7 @@ export const ClientAssignment = React.memo(
       setFilterNeighborhood("");
       setFilterStore("");
       setFilterSituacao("");
+      setFilterOrigem("");
       setFilterVisitOutcome("");
       setFilterVisitStatus("");
       setFilterPaymentStatuses([]);
@@ -1303,6 +1319,7 @@ export const ClientAssignment = React.memo(
       neighborhood: filterNeighborhood,
       store: filterStore,
       situacao: filterSituacao,
+      origem: filterOrigem,
       visitOutcome: filterVisitOutcome,
       visitStatus: filterVisitStatus,
       dueFrom: filterDateFrom,
@@ -1326,6 +1343,7 @@ export const ClientAssignment = React.memo(
         setFilterNeighborhood(patch.neighborhood ?? "");
       if ("store" in patch) setFilterStore(patch.store ?? "");
       if ("situacao" in patch) setFilterSituacao(patch.situacao ?? "");
+      if ("origem" in patch) setFilterOrigem(patch.origem ?? "");
       if ("visitOutcome" in patch)
         setFilterVisitOutcome(patch.visitOutcome ?? "");
       if ("visitStatus" in patch) setFilterVisitStatus(patch.visitStatus ?? "");

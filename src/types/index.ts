@@ -258,6 +258,9 @@ export interface Collection {
   email: string | null;
   user_id: string | null;
   situacao: string | null;
+  /** NULL = Ciclone/SSÓtica; "planilha_antiga" = carga única de 30/11
+   * (migration 20261130000004). */
+  origem?: string | null;
 }
 
 export interface CollectionAttempt {
@@ -518,7 +521,10 @@ export interface CollectionContextType {
    * para o atraso refletir o cronograma do acordo em vez do titulo original
    * -- ver migration 20261104000001_atraso_considera_acordo_ativo.
    */
-  acordoAtivoOverdueMap: Map<string, { dataVencimento: string; saldo: number }[]>;
+  acordoAtivoOverdueMap: Map<
+    string,
+    { dataVencimento: string; saldo: number }[]
+  >;
   // Configuracao padrao de acordo (Etapa 3a). null = ainda nao carregada ou
   // nunca cadastrada (gestor ve formulario vazio, cobrador ve 0% em tudo).
   acordoConfiguracaoPadrao: AcordoConfiguracaoPadrao | null;
@@ -551,7 +557,10 @@ export interface CollectionContextType {
   /** Exclusao logica; so marca sem loja vinculada. */
   excluirMarca: (marcaId: string) => Promise<void>;
   /** marcaId null = loja sem marca. */
-  definirMarcaDaLoja: (nomeDaLoja: string, marcaId: string | null) => Promise<void>;
+  definirMarcaDaLoja: (
+    nomeDaLoja: string,
+    marcaId: string | null,
+  ) => Promise<void>;
   definirCredorAcordoLoja: (params: {
     nomeDaLoja: string;
     empresaNome: string;

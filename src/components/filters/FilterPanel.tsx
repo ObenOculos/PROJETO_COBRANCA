@@ -2,6 +2,7 @@ import React from "react";
 import CampoData from "../common/CampoData";
 import {
   AlertCircle,
+  Database,
   MapPin,
   Building,
   Award,
@@ -20,6 +21,7 @@ import {
   FilterValues,
   FILTER_FIELDS,
   SITUACAO_OPTIONS,
+  ORIGEM_OPTIONS,
   PAYMENT_STATUS_OPTIONS,
   SelectOption,
   MONTHS_SHORT,
@@ -243,6 +245,16 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             htmlFor="filter-situacao"
           >
             {renderSelect("situacao", "Todas as situações", situacaoOptions)}
+          </Field>
+        )}
+
+        {fields.origem && (
+          <Field
+            icon={<Database className="h-3 w-3 mr-1.5" />}
+            label="Origem"
+            htmlFor="filter-origem"
+          >
+            {renderSelect("origem", "Todas as origens", ORIGEM_OPTIONS)}
           </Field>
         )}
 
