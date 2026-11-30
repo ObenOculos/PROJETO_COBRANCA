@@ -7,6 +7,7 @@ import {
   Store,
   Hourglass,
   ListChecks,
+  Undo2,
   XCircle,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -20,6 +21,7 @@ import {
   AtribuicaoPagamento,
   carregarPainelAtribuicao,
   decidirAtribuicaoPagamento,
+  desfazerAtribuicaoPagamento,
   LinhaPainelAtribuicao,
   listarAtribuicoesGestor,
 } from "../../services/atribuicoesPagamento";
@@ -72,6 +74,9 @@ const PedidosAtribuicao: React.FC = () => {
   const [salvando, setSalvando] = useState(false);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
+  // Desfazer atribuição aprovada (30/11): lote aberto + motivo.
+  const [desfazendo, setDesfazendo] = useState<string | null>(null);
+  const [motivoDesfazer, setMotivoDesfazer] = useState("");
   // Uma secao por vez (item 38): os cards do topo escolhem qual aparece.
   const [secao, setSecao] = useState<"analise" | "decididos">("analise");
 
@@ -176,6 +181,39 @@ const PedidosAtribuicao: React.FC = () => {
     }
   };
 
+  const abrirDesfazer = (lote: string) => {
+    setDesfazendo(lote);
+    setMotivoDesfazer("");
+    setErroAcao(null);
+  };
+
+  const desfazer = async (l: Lote) => {
+    if (!motivoDesfazer.trim()) {
+      setErroAcao("Escreva o motivo para desfazer.");
+      return;
+    }
+    setSalvando(true);
+    setErroAcao(null);
+    try {
+      invalidarHistoricoCliente(l.itens[0].documento);
+      const r = await desfazerAtribuicaoPagamento({
+        lote: l.lote,
+        motivo: motivoDesfazer,
+      });
+      setAviso(
+        `Desfeito: ${formatCurrency(Number(r.valor ?? l.total))} não conta mais para ${nome(
+          l.itens[0].solicitado_por_id,
+        )} (${l.itens[0].cliente ?? l.itens[0].documento}).`,
+      );
+      setDesfazendo(null);
+      await carregar();
+    } catch (e) {
+      setErroAcao(e instanceof Error ? e.message : "Falha ao desfazer.");
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   /** Quem conversou com o cliente antes do pagamento, para um lote. */
   const conversasDoLote = (l: Lote) => {
     const porCobrador = new Map<string, LinhaPainelAtribuicao>();
@@ -190,7 +228,11 @@ const PedidosAtribuicao: React.FC = () => {
   };
 
   const totalAbertos = abertos.reduce((s, l) => s + l.total, 0);
-  const aprovados = decididos.filter((l) => l.itens[0].decisao === "aprovado");
+  const aprovados = decididos.filter(
+    (l) => l.itens[0].decisao === "aprovado" && !l.itens[0].desfeita_em,
+  );
+  const desfeitos = decididos.filter((l) => !!l.itens[0].desfeita_em);
+  const recusados = decididos.filter((l) => l.itens[0].decisao === "recusado");
   const totalAprovado = aprovados.reduce((s, l) => s + l.total, 0);
 
   return (
@@ -260,8 +302,16 @@ const PedidosAtribuicao: React.FC = () => {
                     },
                     {
                       label: "Recusados",
-                      value: String(decididos.length - aprovados.length),
+                      value: String(recusados.length),
                     },
+                    ...(desfeitos.length > 0
+                      ? [
+                          {
+                            label: "Desfeitos",
+                            value: String(desfeitos.length),
+                          },
+                        ]
+                      : []),
                   ],
                 },
               ] as const
@@ -465,45 +515,129 @@ const PedidosAtribuicao: React.FC = () => {
               <ul className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
                 {decididos.map((l) => {
                   const p0 = l.itens[0];
-                  const aprovado = p0.decisao === "aprovado";
+                  const desfeito = !!p0.desfeita_em;
+                  const aprovado = p0.decisao === "aprovado" && !desfeito;
                   return (
                     <li
                       key={l.lote}
-                      className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary"
+                      className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary space-y-2"
                     >
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          aprovado
-                            ? "text-teal-600 dark:text-teal-400"
-                            : "text-red-600 dark:text-red-400"
-                        }`}
-                      >
-                        {aprovado ? (
-                          <CheckCircle2 className="h-3 w-3" />
-                        ) : (
-                          <XCircle className="h-3 w-3" />
-                        )}
-                        {aprovado ? "Aprovado" : "Recusado"}
-                      </span>{" "}
-                      {p0.excecao && (
-                        <span
-                          className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
-                          title={`Atribuído pelo gestor sem pedido: ${p0.observacao}`}
+                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                        <div
+                          className={
+                            desfeito ? "line-through decoration-gray-400" : ""
+                          }
                         >
-                          exceção do gestor
-                        </span>
-                      )}{" "}
-                      · {p0.cliente ?? p0.documento} ·{" "}
-                      {nome(p0.solicitado_por_id)} · {formatCurrency(l.total)}{" "}
-                      pago em {formatDate(p0.data_pagamento)} · decidido por{" "}
-                      {(p0.decidido_por_id &&
-                        nomePorId.get(p0.decidido_por_id)) ||
-                        "gestor"}{" "}
-                      em{" "}
-                      {p0.decidido_em
-                        ? new Date(p0.decidido_em).toLocaleDateString("pt-BR")
-                        : ""}
-                      {p0.resposta && ` — ${p0.resposta}`}
+                          <span
+                            className={`inline-flex items-center gap-1 font-semibold ${
+                              desfeito
+                                ? "text-gray-500 dark:text-dark-text-secondary"
+                                : aprovado
+                                  ? "text-teal-600 dark:text-teal-400"
+                                  : "text-red-600 dark:text-red-400"
+                            }`}
+                          >
+                            {desfeito ? (
+                              <Undo2 className="h-3 w-3" />
+                            ) : aprovado ? (
+                              <CheckCircle2 className="h-3 w-3" />
+                            ) : (
+                              <XCircle className="h-3 w-3" />
+                            )}
+                            {desfeito
+                              ? "Desfeito"
+                              : aprovado
+                                ? "Aprovado"
+                                : "Recusado"}
+                          </span>{" "}
+                          {p0.excecao && (
+                            <span
+                              className="rounded bg-amber-50 px-1 text-[10px] font-semibold text-amber-700 dark:bg-amber-900/20 dark:text-amber-300"
+                              title={`Atribuído pelo gestor sem pedido: ${p0.observacao}`}
+                            >
+                              exceção do gestor
+                            </span>
+                          )}{" "}
+                          · {p0.cliente ?? p0.documento} ·{" "}
+                          {nome(p0.solicitado_por_id)} ·{" "}
+                          {formatCurrency(l.total)} pago em{" "}
+                          {formatDate(p0.data_pagamento)} · decidido por{" "}
+                          {(p0.decidido_por_id &&
+                            nomePorId.get(p0.decidido_por_id)) ||
+                            "gestor"}{" "}
+                          em{" "}
+                          {p0.decidido_em
+                            ? new Date(p0.decidido_em).toLocaleDateString(
+                                "pt-BR",
+                              )
+                            : ""}
+                          {p0.resposta && ` — ${p0.resposta}`}
+                        </div>
+                        {aprovado && desfazendo !== l.lote && (
+                          <button
+                            onClick={() => abrirDesfazer(l.lote)}
+                            className="inline-flex flex-shrink-0 items-center gap-1 self-start rounded-lg border border-gray-200 dark:border-dark-border px-2.5 py-1 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                            title="Tirar este crédito do cobrador (fica registrado quem desfez e por quê)"
+                          >
+                            <Undo2 className="h-3.5 w-3.5" />
+                            Desfazer
+                          </button>
+                        )}
+                      </div>
+                      {desfeito && (
+                        <div className="text-gray-500 dark:text-dark-text-secondary">
+                          Desfeito por{" "}
+                          {(p0.desfeita_por_id &&
+                            nomePorId.get(p0.desfeita_por_id)) ||
+                            "gestor"}{" "}
+                          em {dataHora(p0.desfeita_em as string)} —{" "}
+                          {p0.desfeita_motivo}
+                        </div>
+                      )}
+                      {desfazendo === l.lote && (
+                        <div className="rounded-lg border border-gray-200 dark:border-dark-border p-3 space-y-2">
+                          <div className="text-[11px] text-gray-600 dark:text-dark-text-secondary">
+                            {formatCurrency(l.total)} deixa de contar para{" "}
+                            {nome(p0.solicitado_por_id)} (caixa, desempenho e
+                            meta). A parcela fica livre para um novo pedido. O
+                            registro continua no histórico.
+                          </div>
+                          <label className="block">
+                            <span className="text-[11px] font-semibold text-gray-600 dark:text-dark-text-secondary">
+                              Motivo (obrigatório)
+                            </span>
+                            <input
+                              type="text"
+                              value={motivoDesfazer}
+                              onChange={(e) =>
+                                setMotivoDesfazer(e.target.value)
+                              }
+                              placeholder="Ex.: atribuído por engano"
+                              className="mt-0.5 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
+                            />
+                          </label>
+                          {erroAcao && (
+                            <div className="text-xs text-red-600 dark:text-red-400">
+                              {erroAcao}
+                            </div>
+                          )}
+                          <div className="flex justify-end gap-2">
+                            <button
+                              onClick={() => setDesfazendo(null)}
+                              className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              onClick={() => void desfazer(l)}
+                              disabled={salvando || !motivoDesfazer.trim()}
+                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+                            >
+                              {salvando ? "Gravando…" : "Confirmar desfazer"}
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </li>
                   );
                 })}

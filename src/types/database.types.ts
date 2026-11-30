@@ -514,6 +514,9 @@ export type Database = {
           created_at: string;
           data_pagamento: string;
           decidido_em: string | null;
+          desfeita_em: string | null;
+          desfeita_motivo: string | null;
+          desfeita_por_id: string | null;
           decidido_por_id: string | null;
           decisao: string | null;
           documento: string;
@@ -535,6 +538,9 @@ export type Database = {
           created_at?: string;
           data_pagamento: string;
           decidido_em?: string | null;
+          desfeita_em?: string | null;
+          desfeita_motivo?: string | null;
+          desfeita_por_id?: string | null;
           decidido_por_id?: string | null;
           decisao?: string | null;
           documento: string;
@@ -556,6 +562,9 @@ export type Database = {
           created_at?: string;
           data_pagamento?: string;
           decidido_em?: string | null;
+          desfeita_em?: string | null;
+          desfeita_motivo?: string | null;
+          desfeita_por_id?: string | null;
           decidido_por_id?: string | null;
           decisao?: string | null;
           documento?: string;
@@ -3216,6 +3225,10 @@ export type Database = {
           isOneToOne: true;
           isSetofReturn: false;
         };
+      };
+      desfazer_atribuicao_pagamento: {
+        Args: { p_lote: string; p_motivo: string };
+        Returns: Json;
       };
       desvincular_cobrador: {
         Args: { p_collector_id: string };

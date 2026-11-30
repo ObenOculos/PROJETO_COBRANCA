@@ -11,7 +11,11 @@ import {
   ParcelaAtribuivel,
 } from "../../services/atribuicoesPagamento";
 import { ModelosMensagem } from "../common/ModelosMensagem";
-import { MODELOS_EXCECAO_GESTOR } from "../../config/mensagensAtribuicao";
+import {
+  AVISO_LACUNA_MODELO,
+  MODELOS_EXCECAO_GESTOR,
+  temLacunaModelo,
+} from "../../config/mensagensAtribuicao";
 import { ultimaConversa } from "../../utils/ultimaConversa";
 
 // Pago na loja -- exceção do gestor (2026-11-17, decisão do usuário). O padrão
@@ -104,9 +108,15 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
   const nomeCobrador = cobradores.find((c) => c.id === cobradorId)?.name ?? "";
   // Data dos modelos: última conversa registrada das parcelas marcadas (ou
   // das livres, antes de marcar). Na exceção costuma não haver: vira [data].
-  const dataConversa = ultimaConversa(selecionadas.length ? selecionadas : livres);
+  const dataConversa = ultimaConversa(
+    selecionadas.length ? selecionadas : livres,
+  );
   const podeGravar =
-    !!cobradorId && selecionadas.length > 0 && motivo.trim().length > 0 && !salvando;
+    !!cobradorId &&
+    selecionadas.length > 0 &&
+    motivo.trim().length > 0 &&
+    !temLacunaModelo(motivo) &&
+    !salvando;
 
   const alternar = (id: number) =>
     setMarcadas((atual) => {
@@ -291,6 +301,11 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
                     placeholder="Ex.: a cobradora falou com a cliente pelo WhatsApp em 10/11 e ela pagou na loja"
                     className="mt-1 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-3 py-2 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
+                  {temLacunaModelo(motivo) && (
+                    <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
+                      {AVISO_LACUNA_MODELO}
+                    </span>
+                  )}
                 </label>
               )}
 

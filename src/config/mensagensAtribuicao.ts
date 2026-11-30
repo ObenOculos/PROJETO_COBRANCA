@@ -99,3 +99,11 @@ export const preencherModelo = (
   texto
     .replace(/\{cobrador\}/g, valores.cobrador?.trim() || "[cobrador]")
     .replace(/\{data\}/g, valores.data?.trim() || "[data]");
+
+/** Texto ainda com lacuna do modelo ([data], [cobrador], [como]...) sem
+ * preencher. Caso real 30/11: exceção gravada com "em [data]" por engano. */
+export const temLacunaModelo = (texto: string): boolean =>
+  /\[[^\]\n]*\]/.test(texto);
+
+export const AVISO_LACUNA_MODELO =
+  "Troque o que está entre [ ] no texto antes de gravar.";

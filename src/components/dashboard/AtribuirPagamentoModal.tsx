@@ -21,7 +21,11 @@ import {
   pedirAtribuicaoPagamento,
 } from "../../services/atribuicoesPagamento";
 import { ModelosMensagem } from "../common/ModelosMensagem";
-import { MODELOS_PEDIDO_COBRADOR } from "../../config/mensagensAtribuicao";
+import {
+  AVISO_LACUNA_MODELO,
+  MODELOS_PEDIDO_COBRADOR,
+  temLacunaModelo,
+} from "../../config/mensagensAtribuicao";
 import { ultimaConversa } from "../../utils/ultimaConversa";
 
 // Item 66: o cobrador pede ao gestor que a baixa do ERP (cliente pagou na
@@ -96,7 +100,10 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
   );
   const total = round2(selecionadas.reduce((s, p) => s + Number(p.valor), 0));
   const podeEnviar =
-    selecionadas.length > 0 && observacao.trim().length > 0 && !salvando;
+    selecionadas.length > 0 &&
+    observacao.trim().length > 0 &&
+    !temLacunaModelo(observacao) &&
+    !salvando;
 
   const alternar = (ids: number[], marcar: boolean) =>
     setMarcadas((atual) => {
@@ -126,14 +133,21 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
 
   // Ultimos pedidos deste cliente (um por lote).
   const lotes = useMemo(() => {
-    const m = new Map<string, AtribuicaoPagamento & { soma: number; qtd: number }>();
+    const m = new Map<
+      string,
+      AtribuicaoPagamento & { soma: number; qtd: number }
+    >();
     pedidos.forEach((p) => {
       const atual = m.get(p.lote);
       if (atual) {
         atual.soma += Number(p.valor_aprovado ?? p.valor);
         atual.qtd += 1;
       } else {
-        m.set(p.lote, { ...p, soma: Number(p.valor_aprovado ?? p.valor), qtd: 1 });
+        m.set(p.lote, {
+          ...p,
+          soma: Number(p.valor_aprovado ?? p.valor),
+          qtd: 1,
+        });
       }
     });
     return [...m.values()];
@@ -218,7 +232,8 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
                     <li className="flex items-start gap-2">
                       <MessageSquare className="h-3.5 w-3.5 mt-0.5 shrink-0 text-teal-600" />
                       <span>
-                        ter uma <strong>conversa sua registrada no Atender</strong>{" "}
+                        ter uma{" "}
+                        <strong>conversa sua registrada no Atender</strong>{" "}
                         (promessa, contato realizado, acordo…) até 30 dias antes
                         dele.
                       </span>
@@ -322,6 +337,11 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
                     placeholder="Ex.: cobrei pelo WhatsApp dia 05/11, ele prometeu pagar na loja"
                     className="mt-1 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-3 py-2 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
                   />
+                  {temLacunaModelo(observacao) && (
+                    <span className="mt-1 block text-xs text-amber-700 dark:text-amber-400">
+                      {AVISO_LACUNA_MODELO}
+                    </span>
+                  )}
                 </label>
               )}
 
@@ -380,20 +400,34 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
                       >
                         <span
                           className={`font-semibold ${
-                            l.decisao === "aprovado"
-                              ? "text-teal-600 dark:text-teal-400"
-                              : l.decisao === "recusado"
-                                ? "text-red-600 dark:text-red-400"
-                                : "text-amber-600 dark:text-amber-400"
+                            l.desfeita_em
+                              ? "text-gray-500 dark:text-dark-text-secondary"
+                              : l.decisao === "aprovado"
+                                ? "text-teal-600 dark:text-teal-400"
+                                : l.decisao === "recusado"
+                                  ? "text-red-600 dark:text-red-400"
+                                  : "text-amber-600 dark:text-amber-400"
                           }`}
                         >
-                          {l.decisao ? ROTULO_DECISAO[l.decisao] : "Em análise"}
-                          {l.excecao && " (atribuído pelo gestor)"}
+                          {l.desfeita_em
+                            ? "Desfeito pelo gestor"
+                            : l.decisao
+                              ? ROTULO_DECISAO[l.decisao]
+                              : "Em análise"}
+                          {!l.desfeita_em &&
+                            l.excecao &&
+                            " (atribuído pelo gestor)"}
                         </span>{" "}
                         · pago em {formatDate(l.data_pagamento)} ·{" "}
                         {formatCurrency(round2(l.soma))} ({l.qtd}{" "}
                         {l.qtd === 1 ? "parcela" : "parcelas"})
-                        {l.resposta && (
+                        {l.desfeita_motivo && (
+                          <span className="text-gray-800 dark:text-dark-text">
+                            {" "}
+                            — motivo: {l.desfeita_motivo}
+                          </span>
+                        )}
+                        {!l.desfeita_em && l.resposta && (
                           <span className="text-gray-800 dark:text-dark-text">
                             {" "}
                             — resposta: {l.resposta}

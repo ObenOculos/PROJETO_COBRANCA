@@ -48,6 +48,11 @@ export interface AtribuicaoPagamento {
   resposta: string | null;
   decidido_por_id: string | null;
   decidido_em: string | null;
+  /** Gestor desfez a aprovação (migration 20261130000001): não conta em
+   * lugar nenhum e a parcela fica livre de novo. */
+  desfeita_em?: string | null;
+  desfeita_por_id?: string | null;
+  desfeita_motivo?: string | null;
 }
 
 const mensagem = (e: { message?: string } | null, padrao: string): string =>
@@ -105,6 +110,20 @@ export const decidirAtribuicaoPagamento = async (p: {
   if (error) throw new Error(mensagem(error, "Falha ao registrar a decisão."));
   avisarPendenciasMudaram();
   return data as { decisao: string; parcelas: number; valor?: number };
+};
+
+/** Gestor desfaz uma atribuição aprovada (o lote inteiro), com motivo.
+ * Registro novo na linha (migration 20261130000001), nada é apagado. */
+export const desfazerAtribuicaoPagamento = async (p: {
+  lote: string;
+  motivo: string;
+}): Promise<{ parcelas: number; valor: number }> => {
+  const { data, error } = await supabase.rpc("desfazer_atribuicao_pagamento", {
+    p_lote: p.lote,
+    p_motivo: p.motivo.trim(),
+  });
+  if (error) throw new Error(mensagem(error, "Falha ao desfazer."));
+  return data as { parcelas: number; valor: number };
 };
 
 // ---------------------------------------------------------------------------
