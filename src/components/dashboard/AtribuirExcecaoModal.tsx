@@ -1,21 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { CobradorOptions } from "../common/CobradorOptions";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ShieldCheck,
-  Undo2,
-  X,
-} from "lucide-react";
+import { AlertTriangle, CheckCircle2, ShieldCheck, X } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { round2 } from "../../filters/clientStatus";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
-  AtribuicaoPagamento,
   atribuirPagamentoExcecao,
-  desfazerAtribuicaoPagamento,
-  listarAtribuicoesDoCliente,
   listarParcelasExcecao,
   ParcelaAtribuivel,
 } from "../../services/atribuicoesPagamento";
@@ -73,14 +64,6 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
   const [feito, setFeito] = useState<{ valor: number; qtd: number } | null>(
     null,
   );
-  // Desfazer atribuição aprovada direto daqui (30/11, pedido do usuário; a
-  // mesma RPC do botão em Correções). Atribuições do cliente: o gestor vê
-  // todas pela RLS; a ativa de cada parcela dá o lote a desfazer.
-  const [atribuicoes, setAtribuicoes] = useState<AtribuicaoPagamento[]>([]);
-  const [desfazendo, setDesfazendo] = useState<number | null>(null);
-  const [motivoDesfazer, setMotivoDesfazer] = useState("");
-  const [avisoDesfeito, setAvisoDesfeito] = useState<string | null>(null);
-  const [recarga, setRecarga] = useState(0);
 
   // Esc fecha (o modal fica por cima da Ficha ou da Conferência).
   useEffect(() => {
@@ -104,14 +87,9 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
     setParcelas(null);
     setMarcadas(new Set());
     setErro(null);
-    Promise.all([
-      listarParcelasExcecao(documento, cobradorId),
-      listarAtribuicoesDoCliente(documento),
-    ])
-      .then(([p, a]) => {
-        if (cancelado) return;
-        setParcelas(p);
-        setAtribuicoes(a);
+    listarParcelasExcecao(documento, cobradorId)
+      .then((p) => {
+        if (!cancelado) setParcelas(p);
       })
       .catch((e) => {
         if (cancelado) return;
@@ -121,41 +99,7 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
     return () => {
       cancelado = true;
     };
-  }, [documento, cobradorId, recarga]);
-
-  /** Atribuição aprovada e ainda valendo de cada parcela. */
-  const ativaPorParcela = useMemo(() => {
-    const m = new Map<number, AtribuicaoPagamento>();
-    atribuicoes.forEach((a) => {
-      if (a.decisao === "aprovado" && !a.desfeita_em) m.set(a.id_parcela, a);
-    });
-    return m;
-  }, [atribuicoes]);
-
-  const confirmarDesfazer = async (a: AtribuicaoPagamento) => {
-    if (!motivoDesfazer.trim()) return;
-    setSalvando(true);
-    setErro(null);
-    try {
-      const r = await desfazerAtribuicaoPagamento({
-        lote: a.lote,
-        motivo: motivoDesfazer,
-      });
-      invalidarHistoricoCliente(documento);
-      const quem =
-        users.find((u) => u.id === a.solicitado_por_id)?.name ?? "o cobrador";
-      setAvisoDesfeito(
-        `Desfeito: ${formatCurrency(Number(r.valor))} não conta mais para ${quem}.`,
-      );
-      setDesfazendo(null);
-      setRecarga((n) => n + 1);
-      onAtribuido?.();
-    } catch (e) {
-      setErro(e instanceof Error ? e.message : "Falha ao desfazer.");
-    } finally {
-      setSalvando(false);
-    }
-  };
+  }, [documento, cobradorId]);
 
   const livres = (parcelas ?? []).filter((p) => !p.bloqueio);
   const bloqueadas = (parcelas ?? []).filter((p) => !!p.bloqueio);
@@ -259,18 +203,6 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
                 </div>
               </div>
 
-              {avisoDesfeito && (
-                <div className="flex items-start justify-between gap-3 rounded-lg bg-teal-50 dark:bg-teal-900/20 px-3 py-2 text-sm text-teal-800 dark:text-teal-300">
-                  <span>{avisoDesfeito}</span>
-                  <button
-                    onClick={() => setAvisoDesfeito(null)}
-                    className="text-xs font-medium underline"
-                  >
-                    ok
-                  </button>
-                </div>
-              )}
-
               <label className="block">
                 <span className="text-xs font-semibold text-gray-700 dark:text-dark-text">
                   Cobrador que recebe o crédito
@@ -298,134 +230,54 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
                   <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
                     {[...livres, ...bloqueadas].map((p) => {
                       const livre = !p.bloqueio;
-                      const ativa = livre
-                        ? undefined
-                        : ativaPorParcela.get(p.id_parcela);
-                      const doLote = ativa
-                        ? atribuicoes.filter(
-                            (a) =>
-                              a.lote === ativa.lote &&
-                              a.decisao === "aprovado" &&
-                              !a.desfeita_em,
-                          )
-                        : [];
                       return (
-                        <React.Fragment key={p.id_parcela}>
-                          <label
-                            className={`flex items-start justify-between gap-3 px-3 py-2 text-sm ${
-                              livre
-                                ? "cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-bg/40"
-                                : "opacity-60"
-                            }`}
-                          >
-                            <span className="flex items-start gap-2 min-w-0">
-                              <input
-                                type="checkbox"
-                                className="mt-0.5"
-                                disabled={!livre}
-                                checked={marcadas.has(p.id_parcela)}
-                                onChange={() => alternar(p.id_parcela)}
-                              />
-                              <span className="min-w-0">
-                                <span className="block text-gray-800 dark:text-dark-text">
-                                  Pago em {formatDate(p.data_pagamento)} ·{" "}
-                                  {p.venda
-                                    ? `venda #${p.venda}`
-                                    : p.descricao || "parcela avulsa"}{" "}
-                                  · parcela {p.parcela ?? "—"}
-                                </span>
-                                <span
-                                  className={`block text-[11px] ${
-                                    !livre
-                                      ? "text-gray-500 dark:text-dark-text-secondary"
-                                      : p.ultimo_contato_em
-                                        ? "text-teal-700 dark:text-teal-400"
-                                        : "text-amber-700 dark:text-amber-400"
-                                  }`}
-                                >
-                                  {!livre
-                                    ? p.bloqueio
+                        <label
+                          key={p.id_parcela}
+                          className={`flex items-start justify-between gap-3 px-3 py-2 text-sm ${
+                            livre
+                              ? "cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-bg/40"
+                              : "opacity-60"
+                          }`}
+                        >
+                          <span className="flex items-start gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              className="mt-0.5"
+                              disabled={!livre}
+                              checked={marcadas.has(p.id_parcela)}
+                              onChange={() => alternar(p.id_parcela)}
+                            />
+                            <span className="min-w-0">
+                              <span className="block text-gray-800 dark:text-dark-text">
+                                Pago em {formatDate(p.data_pagamento)} ·{" "}
+                                {p.venda
+                                  ? `venda #${p.venda}`
+                                  : p.descricao || "parcela avulsa"}{" "}
+                                · parcela {p.parcela ?? "—"}
+                              </span>
+                              <span
+                                className={`block text-[11px] ${
+                                  !livre
+                                    ? "text-gray-500 dark:text-dark-text-secondary"
                                     : p.ultimo_contato_em
-                                      ? `Conversa efetiva em ${new Date(p.ultimo_contato_em).toLocaleDateString("pt-BR")}: o cobrador também poderia pedir.`
-                                      : "Sem conversa efetiva registrada (exceção)."}
-                                </span>
+                                      ? "text-teal-700 dark:text-teal-400"
+                                      : "text-amber-700 dark:text-amber-400"
+                                }`}
+                              >
+                                {!livre
+                                  ? p.pedido_decisao === "aprovado"
+                                    ? `${p.bloqueio} Para desfazer: Corrigir pagamento, na Ficha.`
+                                    : p.bloqueio
+                                  : p.ultimo_contato_em
+                                    ? `Conversa efetiva em ${new Date(p.ultimo_contato_em).toLocaleDateString("pt-BR")}: o cobrador também poderia pedir.`
+                                    : "Sem conversa efetiva registrada (exceção)."}
                               </span>
                             </span>
-                            <span className="shrink-0 flex items-center gap-2">
-                              {ativa && desfazendo !== p.id_parcela && (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    setDesfazendo(p.id_parcela);
-                                    setMotivoDesfazer("");
-                                    setErro(null);
-                                  }}
-                                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg px-2 py-0.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50"
-                                  title="Tirar este crédito do cobrador (fica registrado quem desfez e por quê)"
-                                >
-                                  <Undo2 className="h-3.5 w-3.5" />
-                                  Desfazer
-                                </button>
-                              )}
-                              <span className="font-medium text-gray-900 dark:text-dark-text">
-                                {formatCurrency(Number(p.valor))}
-                              </span>
-                            </span>
-                          </label>
-                          {ativa && desfazendo === p.id_parcela && (
-                            <div className="px-3 py-3 space-y-2 bg-gray-50 dark:bg-dark-bg/40">
-                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                                {formatCurrency(
-                                  round2(
-                                    doLote.reduce(
-                                      (s, a) =>
-                                        s + Number(a.valor_aprovado ?? a.valor),
-                                      0,
-                                    ),
-                                  ),
-                                )}{" "}
-                                deixa de contar para{" "}
-                                {users.find(
-                                  (u) => u.id === ativa.solicitado_por_id,
-                                )?.name ?? "o cobrador"}{" "}
-                                (caixa, desempenho e meta)
-                                {doLote.length > 1 &&
-                                  ` — desfaz as ${doLote.length} parcelas atribuídas juntas`}
-                                . A parcela fica livre e o registro continua no
-                                histórico.
-                              </div>
-                              <input
-                                type="text"
-                                value={motivoDesfazer}
-                                onChange={(e) =>
-                                  setMotivoDesfazer(e.target.value)
-                                }
-                                placeholder="Motivo (obrigatório). Ex.: atribuído por engano"
-                                className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                              />
-                              <div className="flex justify-end gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => setDesfazendo(null)}
-                                  className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
-                                >
-                                  Cancelar
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => void confirmarDesfazer(ativa)}
-                                  disabled={salvando || !motivoDesfazer.trim()}
-                                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
-                                >
-                                  {salvando
-                                    ? "Gravando…"
-                                    : "Confirmar desfazer"}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </React.Fragment>
+                          </span>
+                          <span className="shrink-0 font-medium text-gray-900 dark:text-dark-text">
+                            {formatCurrency(Number(p.valor))}
+                          </span>
+                        </label>
                       );
                     })}
                   </div>

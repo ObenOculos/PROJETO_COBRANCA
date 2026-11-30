@@ -21,7 +21,6 @@ import {
   AtribuicaoPagamento,
   carregarPainelAtribuicao,
   decidirAtribuicaoPagamento,
-  desfazerAtribuicaoPagamento,
   LinhaPainelAtribuicao,
   listarAtribuicoesGestor,
 } from "../../services/atribuicoesPagamento";
@@ -74,9 +73,6 @@ const PedidosAtribuicao: React.FC = () => {
   const [salvando, setSalvando] = useState(false);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  // Desfazer atribuição aprovada (30/11): lote aberto + motivo.
-  const [desfazendo, setDesfazendo] = useState<string | null>(null);
-  const [motivoDesfazer, setMotivoDesfazer] = useState("");
   // Uma secao por vez (item 38): os cards do topo escolhem qual aparece.
   const [secao, setSecao] = useState<"analise" | "decididos">("analise");
 
@@ -176,39 +172,6 @@ const PedidosAtribuicao: React.FC = () => {
       await carregar();
     } catch (e) {
       setErroAcao(e instanceof Error ? e.message : "Falha ao registrar.");
-    } finally {
-      setSalvando(false);
-    }
-  };
-
-  const abrirDesfazer = (lote: string) => {
-    setDesfazendo(lote);
-    setMotivoDesfazer("");
-    setErroAcao(null);
-  };
-
-  const desfazer = async (l: Lote) => {
-    if (!motivoDesfazer.trim()) {
-      setErroAcao("Escreva o motivo para desfazer.");
-      return;
-    }
-    setSalvando(true);
-    setErroAcao(null);
-    try {
-      invalidarHistoricoCliente(l.itens[0].documento);
-      const r = await desfazerAtribuicaoPagamento({
-        lote: l.lote,
-        motivo: motivoDesfazer,
-      });
-      setAviso(
-        `Desfeito: ${formatCurrency(Number(r.valor ?? l.total))} não conta mais para ${nome(
-          l.itens[0].solicitado_por_id,
-        )} (${l.itens[0].cliente ?? l.itens[0].documento}).`,
-      );
-      setDesfazendo(null);
-      await carregar();
-    } catch (e) {
-      setErroAcao(e instanceof Error ? e.message : "Falha ao desfazer.");
     } finally {
       setSalvando(false);
     }
@@ -573,16 +536,6 @@ const PedidosAtribuicao: React.FC = () => {
                             : ""}
                           {p0.resposta && ` — ${p0.resposta}`}
                         </div>
-                        {aprovado && desfazendo !== l.lote && (
-                          <button
-                            onClick={() => abrirDesfazer(l.lote)}
-                            className="inline-flex flex-shrink-0 items-center gap-1 self-start rounded-lg border border-gray-200 dark:border-dark-border px-2.5 py-1 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
-                            title="Tirar este crédito do cobrador (fica registrado quem desfez e por quê)"
-                          >
-                            <Undo2 className="h-3.5 w-3.5" />
-                            Desfazer
-                          </button>
-                        )}
                       </div>
                       {desfeito && (
                         <div className="text-gray-500 dark:text-dark-text-secondary">
@@ -592,50 +545,6 @@ const PedidosAtribuicao: React.FC = () => {
                             "gestor"}{" "}
                           em {dataHora(p0.desfeita_em as string)} —{" "}
                           {p0.desfeita_motivo}
-                        </div>
-                      )}
-                      {desfazendo === l.lote && (
-                        <div className="rounded-lg border border-gray-200 dark:border-dark-border p-3 space-y-2">
-                          <div className="text-[11px] text-gray-600 dark:text-dark-text-secondary">
-                            {formatCurrency(l.total)} deixa de contar para{" "}
-                            {nome(p0.solicitado_por_id)} (caixa, desempenho e
-                            meta). A parcela fica livre para um novo pedido. O
-                            registro continua no histórico.
-                          </div>
-                          <label className="block">
-                            <span className="text-[11px] font-semibold text-gray-600 dark:text-dark-text-secondary">
-                              Motivo (obrigatório)
-                            </span>
-                            <input
-                              type="text"
-                              value={motivoDesfazer}
-                              onChange={(e) =>
-                                setMotivoDesfazer(e.target.value)
-                              }
-                              placeholder="Ex.: atribuído por engano"
-                              className="mt-0.5 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-teal-500"
-                            />
-                          </label>
-                          {erroAcao && (
-                            <div className="text-xs text-red-600 dark:text-red-400">
-                              {erroAcao}
-                            </div>
-                          )}
-                          <div className="flex justify-end gap-2">
-                            <button
-                              onClick={() => setDesfazendo(null)}
-                              className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
-                            >
-                              Cancelar
-                            </button>
-                            <button
-                              onClick={() => void desfazer(l)}
-                              disabled={salvando || !motivoDesfazer.trim()}
-                              className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
-                            >
-                              {salvando ? "Gravando…" : "Confirmar desfazer"}
-                            </button>
-                          </div>
                         </div>
                       )}
                     </li>

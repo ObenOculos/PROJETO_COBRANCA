@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
-import { CheckCircle2, RotateCcw, Send, X } from "lucide-react";
+import { CheckCircle2, RotateCcw, Send, Store, Undo2, X } from "lucide-react";
 import { ClientGroup } from "../../types";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
@@ -12,6 +12,11 @@ import {
   PedidoCorrecao,
   pedirCorrecao,
 } from "../../services/pedidosCorrecao";
+import {
+  AtribuicaoPagamento,
+  desfazerAtribuicaoPagamento,
+  listarAtribuicoesDoCliente,
+} from "../../services/atribuicoesPagamento";
 
 // Item 62: "Corrigir pagamento" -- substitui o "Editar pagamentos" antigo
 // (token de autorizacao + redistribuicao do recebido da venda).
@@ -91,6 +96,66 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
     };
   }, [clientGroup.document, versao]);
 
+  // Pago na loja atribuído (30/11): a baixa é do ERP, não tem estorno -- o
+  // gestor procura aqui para corrigir, então a atribuição aparece com o
+  // Desfazer (mesma RPC de Correções → Pagos na loja).
+  const [atribuicoes, setAtribuicoes] = useState<AtribuicaoPagamento[]>([]);
+  const [desfazendo, setDesfazendo] = useState<string | null>(null);
+  const [motivoDesfazer, setMotivoDesfazer] = useState("");
+  const [avisoDesfeito, setAvisoDesfeito] = useState<string | null>(null);
+  useEffect(() => {
+    if (!gestor) return;
+    let cancelado = false;
+    listarAtribuicoesDoCliente(clientGroup.document)
+      .then((a) => {
+        if (!cancelado) setAtribuicoes(a);
+      })
+      .catch((e) => console.error("Erro ao carregar pagos na loja:", e));
+    return () => {
+      cancelado = true;
+    };
+  }, [clientGroup.document, gestor, versao]);
+
+  /** Atribuições aprovadas e valendo, por lote (parcelas aprovadas juntas). */
+  const lotesAtribuidos = useMemo(() => {
+    const m = new Map<
+      string,
+      { lote: string; itens: AtribuicaoPagamento[]; total: number }
+    >();
+    atribuicoes
+      .filter((a) => a.decisao === "aprovado" && !a.desfeita_em)
+      .forEach((a) => {
+        const l = m.get(a.lote) ?? { lote: a.lote, itens: [], total: 0 };
+        l.itens.push(a);
+        l.total = round2(l.total + Number(a.valor_aprovado ?? a.valor));
+        m.set(a.lote, l);
+      });
+    return [...m.values()];
+  }, [atribuicoes]);
+
+  const confirmarDesfazer = async (lote: string, quem: string) => {
+    if (!motivoDesfazer.trim()) return;
+    setSalvando(true);
+    setErro(null);
+    try {
+      const r = await desfazerAtribuicaoPagamento({
+        lote,
+        motivo: motivoDesfazer,
+      });
+      invalidarHistoricoCliente(clientGroup.document);
+      setAvisoDesfeito(
+        `Desfeito: ${formatCurrency(Number(r.valor))} não conta mais para ${quem}.`,
+      );
+      setDesfazendo(null);
+      setVersao((v) => v + 1);
+      onSuccess();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha ao desfazer.");
+    } finally {
+      setSalvando(false);
+    }
+  };
+
   const pedidoAbertoPorPagamento = useMemo(() => {
     const m = new Map<string, PedidoCorrecao>();
     pedidos.forEach((p) => {
@@ -135,7 +200,11 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
   // nao por parcela). Vem de recebimentos_historico (origem 'app'); pagamento
   // antigo (antes de 06/10/2026) ou fora do alcance da RLS fica sem a linha.
   const idsPagamentos = useMemo(
-    () => pagamentos.map((p) => p.id).sort().join(","),
+    () =>
+      pagamentos
+        .map((p) => p.id)
+        .sort()
+        .join(","),
     [pagamentos],
   );
   const [parcelasPorPagamento, setParcelasPorPagamento] = useState<
@@ -145,7 +214,10 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
     if (!idsPagamentos) return;
     let cancelado = false;
     // id_parcela -> "parcela 3 da venda 1248"
-    const rotuloParcela = new Map<number, { venda: number; parcela: number | null }>();
+    const rotuloParcela = new Map<
+      number,
+      { venda: number; parcela: number | null }
+    >();
     clientGroup.sales.forEach((s) =>
       s.installments.forEach((i) =>
         rotuloParcela.set(i.id_parcela, {
@@ -325,7 +397,9 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
                 }}
                 className="rounded-lg border border-gray-300 dark:border-dark-border px-4 py-2 text-sm font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
               >
-                {gestor ? "Corrigir outro pagamento" : "Pedir correção de outro pagamento"}
+                {gestor
+                  ? "Corrigir outro pagamento"
+                  : "Pedir correção de outro pagamento"}
               </button>
               <button
                 onClick={onClose}
@@ -427,6 +501,120 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
                       </button>
                     );
                   })}
+                </div>
+              )}
+
+              {gestor && avisoDesfeito && (
+                <div className="flex items-start justify-between gap-3 rounded-lg bg-teal-50 dark:bg-teal-900/20 px-3 py-2 text-sm text-teal-800 dark:text-teal-300">
+                  <span>{avisoDesfeito}</span>
+                  <button
+                    onClick={() => setAvisoDesfeito(null)}
+                    className="text-xs font-medium underline"
+                  >
+                    ok
+                  </button>
+                </div>
+              )}
+
+              {gestor && lotesAtribuidos.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text">
+                    <Store className="h-3.5 w-3.5 text-teal-600" />
+                    Pago na loja atribuído a cobrador
+                  </div>
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
+                    {lotesAtribuidos.map((l) => {
+                      const p0 = l.itens[0];
+                      const quem =
+                        nomePorId.get(p0.solicitado_por_id) ?? "o cobrador";
+                      return (
+                        <div key={l.lote} className="px-3 py-2.5 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-gray-900 dark:text-dark-text">
+                                {formatDate(p0.data_pagamento)} · pago na loja
+                                (baixa do ERP)
+                              </div>
+                              <div className="text-xs text-gray-700 dark:text-dark-text">
+                                {l.itens
+                                  .map(
+                                    (it) =>
+                                      `parcela ${it.parcela ?? "—"}${it.venda ? ` da venda ${it.venda}` : ""}`,
+                                  )
+                                  .join("; ")}
+                              </div>
+                              <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                                Crédito de {quem}
+                                {p0.excecao
+                                  ? " · exceção do gestor"
+                                  : ""} · {p0.observacao}
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 whitespace-nowrap">
+                              <div className="text-sm font-semibold text-gray-900 dark:text-dark-text">
+                                {formatCurrency(l.total)}
+                              </div>
+                              {desfazendo !== l.lote && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDesfazendo(l.lote);
+                                    setMotivoDesfazer("");
+                                    setErro(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 dark:border-dark-border px-2 py-0.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                                  title="Tirar este crédito do cobrador (fica registrado quem desfez e por quê)"
+                                >
+                                  <Undo2 className="h-3.5 w-3.5" />
+                                  Desfazer
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {desfazendo === l.lote && (
+                            <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/40 p-3 space-y-2">
+                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                                {formatCurrency(l.total)} deixa de contar para{" "}
+                                {quem} (caixa, desempenho e meta). A baixa no
+                                ERP não muda; a parcela fica livre e o registro
+                                continua no histórico.
+                              </div>
+                              <input
+                                type="text"
+                                value={motivoDesfazer}
+                                onChange={(e) =>
+                                  setMotivoDesfazer(e.target.value)
+                                }
+                                placeholder="Motivo (obrigatório). Ex.: atribuído por engano"
+                                className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDesfazendo(null)}
+                                  className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void confirmarDesfazer(l.lote, quem)
+                                  }
+                                  disabled={salvando || !motivoDesfazer.trim()}
+                                  className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-40"
+                                >
+                                  {salvando
+                                    ? "Gravando…"
+                                    : "Confirmar desfazer"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
