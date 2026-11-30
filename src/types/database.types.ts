@@ -749,6 +749,7 @@ export type Database = {
           status: string | null;
           tipo_de_cobranca: string | null;
           tipo_titulo_erp: number | null;
+          valor_perda: number | null;
           user_id: string | null;
           valor_original: number | null;
           valor_reajustado: number | null;
@@ -791,6 +792,7 @@ export type Database = {
           status?: string | null;
           tipo_de_cobranca?: string | null;
           tipo_titulo_erp?: number | null;
+          valor_perda?: number | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;
@@ -833,6 +835,7 @@ export type Database = {
           status?: string | null;
           tipo_de_cobranca?: string | null;
           tipo_titulo_erp?: number | null;
+          valor_perda?: number | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;

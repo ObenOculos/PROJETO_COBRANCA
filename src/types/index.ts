@@ -261,6 +261,9 @@ export interface Collection {
   /** NULL = Ciclone/SSÓtica; "planilha_antiga" = carga única de 30/11
    * (migration 20261130000004). */
   origem?: string | null;
+  /** Item 102: parte do desconto baixada como perda no CAIXA GERAL do
+   * Ciclone (gravada pelo sync; migration 20261130000006). */
+  valor_perda?: number | null;
 }
 
 export interface CollectionAttempt {

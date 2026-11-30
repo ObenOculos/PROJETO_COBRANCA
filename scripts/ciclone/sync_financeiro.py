@@ -264,7 +264,13 @@ WITH formas_por_baixa AS (
             WHERE bfp.fnfpt_codigo = %(forma_desconto)s
                OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
                    AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
-        ), 0) AS desconto
+        ), 0) AS desconto,
+        -- So a perda do CAIXA GERAL (ja dentro de `desconto`): vira
+        -- BANCO_DADOS.valor_perda, a etiqueta "Baixado como perda" na tela.
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+              AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[])
+        ), 0) AS perda
     FROM fn_crbaixaformapagamento bfp
     JOIN fn_crbaixa b
       ON b.pgemp_codigo = bfp.pgemp_codigo
@@ -309,7 +315,8 @@ SELECT
     reg.pgreg_descricao AS regiao_nome,
     bx.data_baixa,
     bx.principal_renegociado,
-    bx.principal_desconto
+    bx.principal_desconto,
+    bx.principal_perda
 FROM fn_crtitulo t
 LEFT JOIN pg_view_relacionaclnforfun v ON v.pgview_codigo = t.pgcln_codigo
 LEFT JOIN pg_cidade c ON c.pgcdd_codigo = v.pgview_cidade
@@ -321,7 +328,8 @@ LEFT JOIN LATERAL (
     SELECT
         MAX(b.fncrb_databaixa) AS data_baixa,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.renegociacao / NULLIF(fp.total, 0)), 0) AS principal_renegociado,
-        COALESCE(SUM(tb.fntbd_valorbaixa * fp.desconto / NULLIF(fp.total, 0)), 0) AS principal_desconto
+        COALESCE(SUM(tb.fntbd_valorbaixa * fp.desconto / NULLIF(fp.total, 0)), 0) AS principal_desconto,
+        COALESCE(SUM(tb.fntbd_valorbaixa * fp.perda / NULLIF(fp.total, 0)), 0) AS principal_perda
     FROM fn_crtitulobaixado tb
     JOIN fn_crbaixa b
       ON b.pgemp_codigo = tb.pgemp_codigo
@@ -560,6 +568,8 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     renegociado_parte = min(encerrado, como_decimal(row["principal_renegociado"])).quantize(centavo)
     desconto_parte = min(encerrado - renegociado_parte, como_decimal(row["principal_desconto"])).quantize(centavo)
     dinheiro_parte = encerrado - renegociado_parte - desconto_parte
+    # Item 102: quanto do desconto e perda do CAIXA GERAL (etiqueta na tela).
+    perda_parte = min(desconto_parte, como_decimal(row["principal_perda"])).quantize(centavo)
     # Renegociado = titulo encerrado por renegociacao SEM dinheiro na baixa.
     # Se teve dinheiro, segue como recebido pela parte em dinheiro -- nunca
     # esconde pagamento real (isForaDaCobranca tira o titulo dos totais).
@@ -624,6 +634,10 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
         # cliente fica fora da carteira dos cobradores (regra no banco,
         # clientes_condicao_cheque). Sai do lote se a coluna ainda nao existir.
         "tipo_titulo_erp": row["fntti_codigo"],
+        # Item 102: parte do desconto baixada como perda no CAIXA GERAL.
+        "valor_perda": (
+            float(perda_parte) if perda_parte > 0 and not (cancelado or agrupado) else None
+        ),
         "endereco": row["pgview_endereco"],
         "numero": row["pgview_numero"],
         "bairro": row["pgview_bairro"],
@@ -1174,6 +1188,10 @@ def main() -> None:
         "Valores por status: %s",
         {s: {k: round(x, 2) for k, x in v.items()} for s, v in sorted(valores.items())},
     )
+    perdas = [t.banco_dados["valor_perda"] for t in transformadas if t.banco_dados.get("valor_perda")]
+    logger.info(
+        "Baixado como perda (Caixa Geral): %d titulos, %.2f", len(perdas), sum(perdas)
+    )
     f_com_saldo = sum(
         1 for r in linhas_erp
         if (r["fncrt_situacao"] or "").strip() == "F" and como_decimal(r["fncrt_saldo"]) > 0
@@ -1267,6 +1285,14 @@ def main() -> None:
         )
         for linha in linhas_banco_dados:
             linha.pop("tipo_titulo_erp", None)
+    # Item 102: valor_perda veio na migration 20261130000006.
+    if linhas_banco_dados and not coluna_existe(sb, "valor_perda", "BANCO_DADOS"):
+        logger.warning(
+            "BANCO_DADOS sem a coluna valor_perda (migration 20261130000006 nao "
+            "aplicada?) -- seguindo sem ela."
+        )
+        for linha in linhas_banco_dados:
+            linha.pop("valor_perda", None)
 
     colunas_banco_dados = (
         [c for c in linhas_banco_dados[0] if c != "id_parcela"] if linhas_banco_dados else []

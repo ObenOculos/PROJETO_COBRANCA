@@ -172,6 +172,27 @@ const StatusBadge: React.FC<{
   );
 };
 
+// Item 102: parte da parcela baixada como perda no CAIXA GERAL do Ciclone
+// (o sync grava em valor_perda; ja esta dentro de `desconto`). Nao e
+// pagamento: a etiqueta deixa isso claro no lugar de "desc."/"Pago".
+const perdaDaParcela = (installment: Pick<Collection, "valor_perda">) =>
+  Number(installment.valor_perda) || 0;
+
+const TEXTO_PERDA =
+  "Baixado no Caixa Geral do Ciclone como perda: o título saiu da cobrança, mas o dinheiro não entrou.";
+
+const EtiquetaPerda: React.FC<{ valor?: number }> = ({ valor }) => (
+  <span
+    className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
+    title={TEXTO_PERDA}
+  >
+    Baixado como perda
+    {valor !== undefined && (
+      <span className="font-bold">{formatCurrency(valor)}</span>
+    )}
+  </span>
+);
+
 // Situacao de uma parcela no detalhe. Decidida pelos VALORES (saldo), nao
 // pelo texto de `status`: o Ciclone grava "recebido" (sem "pago") e ha
 // "Pago"/"Pago Parcial" com saldo -- ver hasInstallmentBalance.
@@ -1316,6 +1337,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     const temSelos =
                       !!resumo &&
                       (resumo.vencido > 0.01 || resumo.aVencer > 0.01);
+                    // Item 102: venda com parcela baixada como perda.
+                    const perdaVenda = round2(
+                      sale.installments.reduce(
+                        (soma, i) => soma + perdaDaParcela(i),
+                        0,
+                      ),
+                    );
+                    const recebidoVenda = sale.installments.reduce(
+                      (soma, i) => soma + (i.valor_recebido || 0),
+                      0,
+                    );
 
                     return (
                       <React.Fragment key={sale.saleNumber}>
@@ -1374,9 +1406,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   ) : (
                                     // Em aberto, os selos Em atraso / A
                                     // vencer ja dizem a situacao.
-                                    !temSelos && (
+                                    // Quitada so por perda: nao e "Pago".
+                                    !temSelos &&
+                                    !(perdaVenda > 0.01 && recebidoVenda < 0.01) && (
                                       <StatusBadge status={saleBalance.status} />
                                     )
+                                  )}
+                                  {perdaVenda > 0.01 && (
+                                    <EtiquetaPerda valor={perdaVenda} />
                                   )}
                                 </div>
                                 {resumo &&
@@ -1593,6 +1630,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                                 ])}
                                               </span>
                                             )}
+                                            {perdaDaParcela(installment) >
+                                              0.01 && <EtiquetaPerda />}
                                             {actualAtraso > 0 && (
                                               <span
                                                 className={`text-xs font-medium ${
@@ -1663,12 +1702,27 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                           </div>
                                         )}
+                                        {perdaDaParcela(installment) >
+                                          0.01 && (
+                                          <div
+                                            className="text-[10px] font-semibold text-amber-700"
+                                            title={TEXTO_PERDA}
+                                          >
+                                            perda{" "}
+                                            {formatCurrency(
+                                              perdaDaParcela(installment),
+                                            )}
+                                          </div>
+                                        )}
                                         {situacao !== "fora" &&
-                                          (installment.desconto || 0) > 0.01 && (
+                                          (installment.desconto || 0) -
+                                            perdaDaParcela(installment) >
+                                            0.01 && (
                                             <div className="text-[10px] text-blue-600">
                                               desc.{" "}
                                               {formatCurrency(
-                                                installment.desconto || 0,
+                                                (installment.desconto || 0) -
+                                                  perdaDaParcela(installment),
                                               )}
                                             </div>
                                           )}
@@ -1707,20 +1761,38 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                 })}
                               </div>
 
-                              {/* Informações adicionais (se houver desconto) */}
+                              {/* Informações adicionais: desconto e perda
+                                  (item 102) separados */}
                               {saleBalance.totalDiscount !== undefined &&
                                 saleBalance.totalDiscount > 0 && (
-                                  <div className="mt-2 pt-2 border-t border-gray-100">
-                                    <div className="flex justify-between items-center text-xs">
-                                      <span className="text-gray-600">
-                                        Desconto total:
-                                      </span>
-                                      <span className="font-medium text-blue-600">
-                                        {formatCurrency(
-                                          saleBalance.totalDiscount,
-                                        )}
-                                      </span>
-                                    </div>
+                                  <div className="mt-2 pt-2 border-t border-gray-100 space-y-1">
+                                    {saleBalance.totalDiscount - perdaVenda >
+                                      0.01 && (
+                                      <div className="flex justify-between items-center text-xs">
+                                        <span className="text-gray-600">
+                                          Desconto total:
+                                        </span>
+                                        <span className="font-medium text-blue-600">
+                                          {formatCurrency(
+                                            saleBalance.totalDiscount -
+                                              perdaVenda,
+                                          )}
+                                        </span>
+                                      </div>
+                                    )}
+                                    {perdaVenda > 0.01 && (
+                                      <div
+                                        className="flex justify-between items-center text-xs"
+                                        title={TEXTO_PERDA}
+                                      >
+                                        <span className="text-gray-600">
+                                          Baixado como perda:
+                                        </span>
+                                        <span className="font-semibold text-amber-700">
+                                          {formatCurrency(perdaVenda)}
+                                        </span>
+                                      </div>
+                                    )}
                                   </div>
                                 )}
                             </div>
