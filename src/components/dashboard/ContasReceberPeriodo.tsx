@@ -170,6 +170,8 @@ const COLUNAS: {
   grupo: "titulo" | "pagamento";
   valor: (x: Valores) => string;
   dica: string;
+  /** Coluna-chave: negrito nos dias (o que o gestor lê primeiro). */
+  destaque?: boolean;
 }[] = [
   {
     rotulo: "Título do Período",
@@ -185,12 +187,14 @@ const COLUNAS: {
   },
   {
     rotulo: "A Receber",
+    destaque: true,
     grupo: "titulo",
     valor: (x) => v(x.aReceber),
     dica: "Dessas parcelas, quanto falta pagar (desconto concedido não conta)",
   },
   {
     rotulo: "% Inad do Mês",
+    destaque: true,
     grupo: "titulo",
     valor: (x) => pct(x.aReceber, x.titulo),
     dica: "A Receber ÷ Título. Inclui o que ainda vai vencer",
@@ -239,11 +243,15 @@ const COLUNAS: {
   },
   {
     rotulo: "Comport%",
+    destaque: true,
     grupo: "pagamento",
     valor: (x) => pct(x.recebido, x.titulo),
     dica: "Recebido no Mês ÷ Título do Período. Acima de 100% = entrou mais do que venceu (atrasados e antecipados)",
   },
 ];
+
+/** Primeira coluna do grupo "dinheiro que entrou" (linha separadora). */
+const INICIO_PAGAMENTO = COLUNAS.findIndex((c) => c.grupo === "pagamento");
 
 const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateFrom,
@@ -530,101 +538,129 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
             Nenhum título no período.
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-border">
-            <table className="w-full min-w-[1100px] text-xs tabular-nums">
-              <thead>
-                <tr className="text-[11px] text-white">
-                  <th className="sticky left-0 z-10 bg-indigo-800 px-2 py-1" />
+          // Leitura (30/11): cabeçalho e total fixos ao rolar, fonte maior,
+          // mês em faixa cinza x dias em branco/zebra, linha mais grossa
+          // separando "títulos" de "dinheiro que entrou", colunas-chave em
+          // negrito. Cabeçalho escuro (contraste AA com texto branco).
+          <div className="max-h-[70vh] overflow-auto rounded-xl border border-gray-300 dark:border-dark-border">
+            <table className="w-full min-w-[1150px] border-separate border-spacing-0 text-[13px] tabular-nums">
+              <thead className="sticky top-0 z-20">
+                <tr className="text-xs text-white">
+                  <th className="sticky left-0 z-30 bg-slate-800 px-3 py-1.5" />
                   <th
                     colSpan={4}
-                    className="bg-indigo-800 px-2 py-1 font-semibold"
+                    className="bg-slate-800 px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
-                    Títulos que vencem no período
+                    TÍTULOS QUE VENCEM NO PERÍODO
                   </th>
                   <th
                     colSpan={8}
-                    className="bg-indigo-500 px-2 py-1 font-semibold"
+                    className="border-l-2 border-white/60 bg-teal-800 px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
-                    Dinheiro que entrou (pela data do pagamento)
+                    DINHEIRO QUE ENTROU (pela data do pagamento)
                   </th>
                 </tr>
-                <tr className="text-white">
-                  <th className="sticky left-0 z-10 bg-indigo-800 px-2 py-1.5 text-left font-semibold">
+                <tr className="text-xs text-white">
+                  <th className="sticky left-0 z-30 border-t border-white/20 bg-slate-700 px-3 py-2 text-left font-semibold">
                     Período
                   </th>
-                  {COLUNAS.map((c) => (
+                  {COLUNAS.map((c, i) => (
                     <th
                       key={c.rotulo}
                       title={c.dica}
-                      className={`px-2 py-1.5 text-right font-semibold leading-tight cursor-help ${
-                        c.grupo === "titulo" ? "bg-indigo-800" : "bg-indigo-500"
-                      }`}
+                      className={`cursor-help border-t border-white/20 px-3 py-2 text-right align-bottom font-semibold leading-tight ${
+                        c.grupo === "titulo" ? "bg-slate-700" : "bg-teal-700"
+                      } ${i === INICIO_PAGAMENTO ? "border-l-2 border-l-white/60" : ""}`}
                     >
                       {c.rotulo}
                     </th>
                   ))}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100 dark:divide-dark-border/40">
+              <tbody>
                 {meses.map(([ym, mes]) => {
                   const aberto = abertosEfetivos.has(ym);
                   return (
                     <React.Fragment key={ym}>
                       <tr
-                        className="cursor-pointer bg-white dark:bg-dark-bg-secondary font-semibold text-gray-900 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg/40"
+                        className="group cursor-pointer font-semibold text-gray-900 dark:text-dark-text"
                         onClick={() => alternar(ym)}
                       >
-                        <td className="sticky left-0 bg-inherit px-2 py-1.5 whitespace-nowrap">
+                        <td className="sticky left-0 z-10 whitespace-nowrap border-b border-gray-300 bg-slate-100 px-3 py-2 group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70">
                           <span className="inline-flex items-center gap-1">
                             {aberto ? (
-                              <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
+                              <ChevronDown className="h-4 w-4 text-gray-500" />
                             ) : (
-                              <ChevronRight className="h-3.5 w-3.5 text-gray-400" />
+                              <ChevronRight className="h-4 w-4 text-gray-500" />
                             )}
                             {rotuloMes(ym)}
                           </span>
                         </td>
-                        {COLUNAS.map((c) => (
+                        {COLUNAS.map((c, i) => (
                           <td
                             key={c.rotulo}
-                            className="px-2 py-1.5 text-right whitespace-nowrap"
+                            className={`whitespace-nowrap border-b border-gray-300 bg-slate-100 px-3 py-2 text-right group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70 ${
+                              i === INICIO_PAGAMENTO
+                                ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
+                                : ""
+                            }`}
                           >
                             {c.valor(mes.valores)}
                           </td>
                         ))}
                       </tr>
                       {aberto &&
-                        mes.dias.map(([dia, x]) => (
-                          <tr
-                            key={dia}
-                            className="bg-gray-50 dark:bg-dark-bg/40 text-gray-700 dark:text-dark-text-secondary"
-                          >
-                            <td className="sticky left-0 bg-inherit py-1 pl-7 pr-2 whitespace-nowrap">
-                              {rotuloDia(dia)}
-                            </td>
-                            {COLUNAS.map((c) => (
+                        mes.dias.map(([dia, x], n) => {
+                          const fundo =
+                            n % 2 === 0
+                              ? "bg-white dark:bg-dark-bg-secondary"
+                              : "bg-gray-50 dark:bg-dark-bg/40";
+                          return (
+                            <tr
+                              key={dia}
+                              className="group text-gray-700 dark:text-dark-text-secondary"
+                            >
                               <td
-                                key={c.rotulo}
-                                className="px-2 py-1 text-right whitespace-nowrap"
+                                className={`sticky left-0 z-10 whitespace-nowrap border-b border-gray-100 py-1.5 pl-9 pr-3 group-hover:bg-blue-50 dark:border-dark-border/40 dark:group-hover:bg-blue-900/20 ${fundo}`}
                               >
-                                {c.valor(x)}
+                                {rotuloDia(dia)}
                               </td>
-                            ))}
-                          </tr>
-                        ))}
+                              {COLUNAS.map((c, i) => (
+                                <td
+                                  key={c.rotulo}
+                                  className={`whitespace-nowrap border-b border-gray-100 px-3 py-1.5 text-right group-hover:bg-blue-50 dark:border-dark-border/40 dark:group-hover:bg-blue-900/20 ${fundo} ${
+                                    c.destaque
+                                      ? "font-semibold text-gray-900 dark:text-dark-text"
+                                      : ""
+                                  } ${
+                                    i === INICIO_PAGAMENTO
+                                      ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
+                                      : ""
+                                  }`}
+                                >
+                                  {c.valor(x)}
+                                </td>
+                              ))}
+                            </tr>
+                          );
+                        })}
                     </React.Fragment>
                   );
                 })}
               </tbody>
-              <tfoot>
-                <tr className="bg-indigo-100 dark:bg-indigo-900/30 font-bold text-gray-900 dark:text-dark-text">
-                  <td className="sticky left-0 bg-inherit px-2 py-1.5">
+              <tfoot className="sticky bottom-0 z-20">
+                <tr className="font-bold text-white">
+                  <td className="sticky left-0 z-30 bg-slate-800 px-3 py-2">
                     Total
                   </td>
-                  {COLUNAS.map((c) => (
+                  {COLUNAS.map((c, i) => (
                     <td
                       key={c.rotulo}
-                      className="px-2 py-1.5 text-right whitespace-nowrap"
+                      className={`whitespace-nowrap bg-slate-800 px-3 py-2 text-right ${
+                        i === INICIO_PAGAMENTO
+                          ? "border-l-2 border-l-white/60"
+                          : ""
+                      }`}
                     >
                       {c.valor(totalTabela)}
                     </td>
