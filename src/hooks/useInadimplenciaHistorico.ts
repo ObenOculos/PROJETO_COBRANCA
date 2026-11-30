@@ -34,7 +34,7 @@ export const buscarHistorico = async (
 
 /** Consulta com o cache de tela (voltar para a aba nao refaz a consulta).
  * `chave` identifica a consulta inteira (parametros inclusos). */
-function useConsultaCache<T>(
+export function useConsultaCache<T>(
   chave: string,
   buscar: () => Promise<T>,
   ativo: boolean,

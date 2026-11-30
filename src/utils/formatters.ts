@@ -12,7 +12,11 @@ import {
 // exibicao.
 const FORA_DA_COBRANCA_COLOR = "bg-gray-200 text-gray-600";
 const labelDoErp = (status: string | null | undefined): string | null =>
-  isAgrupado(status) ? "Agrupado" : isRenegociado(status) ? "Renegociado" : null;
+  isAgrupado(status)
+    ? "Agrupado"
+    : isRenegociado(status)
+      ? "Renegociado"
+      : null;
 
 const normalizeStatus = (
   status: string | null | undefined,
@@ -425,4 +429,15 @@ export const parseAndFormatDate = (
   }
 
   return "Data Inválida";
+};
+
+/** Valor arredondado para o numero grande: "R$ 5,7 mi", "R$ 341 mil". O
+ * valor exato fica no "ver detalhes" e ao passar o mouse. */
+export const formatValorCurto = (n: number): string => {
+  const abs = Math.abs(n);
+  if (abs >= 1_000_000)
+    return `R$ ${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+  if (abs >= 10_000)
+    return `R$ ${Math.round(n / 1000).toLocaleString("pt-BR")} mil`;
+  return formatCurrency(n, false);
 };

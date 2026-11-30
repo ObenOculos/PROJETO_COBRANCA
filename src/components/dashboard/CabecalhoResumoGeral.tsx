@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   ClipboardList,
   Gauge,
+  HandCoins,
   Info,
   Store,
   TrendingDown,
@@ -13,14 +14,22 @@ import {
 // atendimentos, carteira...), entao abre so com este cabecalho -- sem a
 // carga completa da base nem as consultas do Resumo (egress do Supabase).
 
-export type AbaResumoGeral = "geral" | "cobrador" | "loja" | "inadimplencia";
+export type AbaResumoGeral =
+  | "geral"
+  | "cobrador"
+  | "loja"
+  | "inadimplencia"
+  | "receber";
 
 const CHAVE = "resumoGeralAba";
 
 export const lerAbaResumoGeral = (): AbaResumoGeral => {
   try {
     const salva = localStorage.getItem(CHAVE);
-    return salva === "cobrador" || salva === "loja" || salva === "inadimplencia"
+    return salva === "cobrador" ||
+      salva === "loja" ||
+      salva === "inadimplencia" ||
+      salva === "receber"
       ? salva
       : "geral";
   } catch {
@@ -41,6 +50,7 @@ const ABAS = [
   ["cobrador", "Por cobrador", Users],
   ["loja", "Por loja", Store],
   ["inadimplencia", "Inadimplência", TrendingDown],
+  ["receber", "Contas a receber", HandCoins],
 ] as const;
 
 const CabecalhoResumoGeral: React.FC<{
@@ -88,6 +98,10 @@ const CabecalhoResumoGeral: React.FC<{
                 <br />
                 <strong>Inadimplência</strong>: mês a mês, se a carteira está
                 melhorando e quanto do atraso foi recuperado.
+                <br />
+                <strong>Contas a receber</strong>: a tabela do Power BI da Focco
+                (título, recebido, a receber e comportamento, mês a mês e dia a
+                dia).
                 <br />
                 <strong>Clientes</strong> e <strong>Carteira</strong>: a
                 situação de hoje. <strong>Previsão</strong>: o que vence de hoje

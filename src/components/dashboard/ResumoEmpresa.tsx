@@ -35,20 +35,13 @@ import {
   rotuloFoto,
   rotuloPeriodo,
 } from "../../filters/inadimplenciaHistorico";
-import { formatCurrency } from "../../utils/formatters";
+import {
+  formatCurrency,
+  formatValorCurto as fmtValorCurto,
+} from "../../utils/formatters";
 
 const fmtNum = (n: number): string => n.toLocaleString("pt-BR");
 const fmtValor = (n: number): string => formatCurrency(n, false);
-/** Valor arredondado para o numero grande: "R$ 5,7 mi", "R$ 341 mil". O
- * valor exato fica no "ver detalhes" e ao passar o mouse. */
-const fmtValorCurto = (n: number): string => {
-  const abs = Math.abs(n);
-  if (abs >= 1_000_000)
-    return `R$ ${(n / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
-  if (abs >= 10_000)
-    return `R$ ${Math.round(n / 1000).toLocaleString("pt-BR")} mil`;
-  return formatCurrency(n, false);
-};
 const toBr = (iso: string): string => {
   const [, m, d] = iso.split("-");
   return `${d}/${m}`;
@@ -250,7 +243,9 @@ export const CardSimples: React.FC<{
             {frase}
           </div>
         </div>
-        {extra && <div className={lado ? "lg:flex-1 min-w-0" : ""}>{extra}</div>}
+        {extra && (
+          <div className={lado ? "lg:flex-1 min-w-0" : ""}>{extra}</div>
+        )}
 
         {pilulas.length > 0 && (
           <div
@@ -374,7 +369,11 @@ const BarraPartes: React.FC<{
     </div>
     <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5">
       {partes.map((p) => (
-        <div key={p.rotulo} title={p.hint} className="flex items-baseline gap-1.5">
+        <div
+          key={p.rotulo}
+          title={p.hint}
+          className="flex items-baseline gap-1.5"
+        >
           <span
             className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${COR_PARTE[p.tom]}`}
           />
@@ -865,7 +864,10 @@ export const CardInadimplencia: React.FC<{
       ]}
       info={
         <>
-          Foto {rotuloFoto(r.inadimplenciaDia, r.hoje) === "hoje" ? "de hoje" : `do dia ${rotuloDia(r.inadimplenciaDia)}`}
+          Foto{" "}
+          {rotuloFoto(r.inadimplenciaDia, r.hoje) === "hoje"
+            ? "de hoje"
+            : `do dia ${rotuloDia(r.inadimplenciaDia)}`}
           : das parcelas que venceram nos <strong>12 meses</strong> antes,
           quanto estava sem pagar (atraso de {INADIMPLENCIA_A_PARTIR_DIAS} dias
           ou mais). O tracinho é a do fim do mês anterior.{" "}
@@ -927,7 +929,9 @@ export const CardInadimplencia: React.FC<{
           : []),
       ]}
       acao={
-        onVerMesAMes ? { rotulo: "mês a mês", onClick: onVerMesAMes } : undefined
+        onVerMesAMes
+          ? { rotulo: "mês a mês", onClick: onVerMesAMes }
+          : undefined
       }
     />
   );
@@ -977,8 +981,8 @@ export const CardRecuperacao: React.FC<{
             <>
               {" "}
               Com <strong>Tudo</strong> não existe um "antes" (o período começa
-          antes da primeira parcela): escolha um período para ver a
-          recuperação.
+              antes da primeira parcela): escolha um período para ver a
+              recuperação.
             </>
           )}
         </>
@@ -1019,7 +1023,9 @@ export const CardRecuperacao: React.FC<{
           : []
       }
       acao={
-        onVerMesAMes ? { rotulo: "mês a mês", onClick: onVerMesAMes } : undefined
+        onVerMesAMes
+          ? { rotulo: "mês a mês", onClick: onVerMesAMes }
+          : undefined
       }
     />
   );

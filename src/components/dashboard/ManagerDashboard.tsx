@@ -21,6 +21,7 @@ import { ClientAssignment } from "../ClientAssignment";
 import VisitTracking from "./VisitTracking";
 import CollectorsSummary from "./CollectorsSummary";
 import AcompanhamentoInadimplencia from "./AcompanhamentoInadimplencia";
+import ContasReceberPeriodo from "./ContasReceberPeriodo";
 import FiltroPeriodoResumo from "./FiltroPeriodoResumo";
 import { usePeriodoResumo } from "../../hooks/usePeriodoResumo";
 import CabecalhoResumoGeral, {
@@ -29,6 +30,10 @@ import CabecalhoResumoGeral, {
   salvarAbaResumoGeral,
 } from "./CabecalhoResumoGeral";
 import ConferenciaRecebimentos from "./ConferenciaRecebimentos";
+/** Abas que abrem só com o cabeçalho + consulta própria no banco (sem a
+ * carga da base inteira): Inadimplência e Contas a receber (30/11). */
+const abaResumoLeve = (aba: AbaResumoGeral): boolean =>
+  aba === "inadimplencia" || aba === "receber";
 import DailyCashReport from "./DailyCashReport";
 import AbaPedidosGestor from "./AbaPedidosGestor";
 import AcordoConfiguracaoPadrao from "./AcordoConfiguracaoPadrao";
@@ -304,7 +309,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     !(
       activeTab === "collectors-summary" &&
       summaryView === "resumo" &&
-      resumoAba === "inadimplencia"
+      abaResumoLeve(resumoAba)
     ) &&
     // A Conferencia de recebimentos tem RPC propria (conferencia_recebimentos):
     // a base inteira so servia para abrir a Ficha, que agora carrega sob
@@ -361,7 +366,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const mostrarResumo =
     activeTab === "collectors-summary" &&
     summaryView === "resumo" &&
-    resumoAba !== "inadimplencia";
+    !abaResumoLeve(resumoAba);
   useEffect(() => {
     if (mostrarResumo && !baseCarregando) setResumoMontado(true);
   }, [mostrarResumo, baseCarregando]);
@@ -578,7 +583,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
               </div>
             )}
             {summaryView === "resumo" ? (
-              resumoAba === "inadimplencia" && (
+              abaResumoLeve(resumoAba) && (
                 // Leve: so o cabecalho + a aba (nao monta o Resumo se ele
                 // ainda nao foi aberto -- sem a carga da base inteira).
                 <div className="space-y-4">
@@ -588,11 +593,18 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                       today={hojeResumo}
                     />
                   </CabecalhoResumoGeral>
-                  <AcompanhamentoInadimplencia
-                    dateFrom={periodoResumo.dateFrom}
-                    dateTo={periodoResumo.dateTo}
-                    today={hojeResumo}
-                  />
+                  {resumoAba === "receber" ? (
+                    <ContasReceberPeriodo
+                      dateFrom={periodoResumo.dateFrom}
+                      dateTo={periodoResumo.dateTo}
+                    />
+                  ) : (
+                    <AcompanhamentoInadimplencia
+                      dateFrom={periodoResumo.dateFrom}
+                      dateTo={periodoResumo.dateTo}
+                      today={hojeResumo}
+                    />
+                  )}
                 </div>
               )
             ) : summaryView === "acompanhamento" ? (
@@ -644,7 +656,9 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             {/* 26/11: Manual e Automatica ficam montadas depois da 1a vez
                 (so escondidas) -- trocar entre elas nao refaz as contas nem
                 as buscas. */}
-            {atribuicaoView === "manual" && carregandoTudo && telaCarregandoTudo}
+            {atribuicaoView === "manual" &&
+              carregandoTudo &&
+              telaCarregandoTudo}
             {((atribuicaoView === "manual" && !carregandoTudo) ||
               atribuicaoVisitadas.manual) && (
               <div className={atribuicaoView === "manual" ? "" : "hidden"}>

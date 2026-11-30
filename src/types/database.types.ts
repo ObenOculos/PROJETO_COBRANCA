@@ -2709,6 +2709,28 @@ export type Database = {
         Args: { p_inicio: string; p_fim: string };
         Returns: { collector_id: string; documento: string }[];
       };
+      contas_receber_periodo: {
+        Args: {
+          p_agrupar?: string;
+          p_ate: string;
+          p_cobradores?: string[];
+          p_de: string;
+          p_lojas?: string[];
+        };
+        Returns: {
+          a_receber: number;
+          ant_fora: number;
+          ant_no_mes: number;
+          atr_fora: number;
+          atr_no_mes: number;
+          chave: string;
+          clientes: number;
+          pago_no_dia: number;
+          recebido: number;
+          recebido_titulo: number;
+          titulo: number;
+        }[];
+      };
       inadimplencia_historico: {
         Args: {
           p_inicio: string;
