@@ -2719,6 +2719,7 @@ export type Database = {
         };
         Returns: {
           a_receber: number;
+          a_receber_vencido: number;
           ant_fora: number;
           ant_no_mes: number;
           atr_fora: number;

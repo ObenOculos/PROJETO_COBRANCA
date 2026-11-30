@@ -38,6 +38,8 @@ interface LinhaRpc {
   titulo: number | string;
   recebido_titulo: number | string;
   a_receber: number | string;
+  /** Do a receber, o que já venceu (vencimento original < hoje). */
+  a_receber_vencido: number | string;
   clientes: number;
   recebido: number | string | null;
   pago_no_dia: number | string | null;
@@ -355,6 +357,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
         .map((l) => ({
           id: l.chave ?? "",
           aReceber: num(l.a_receber),
+          vencido: Math.min(num(l.a_receber_vencido), num(l.a_receber)),
           clientes: l.clientes,
         }))
         .filter((b) => b.aReceber > 0.5)
@@ -438,6 +441,29 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           numeroHint={tv ? formatCurrency(tv.aReceber, false) : undefined}
           numeroLoading={carregando}
           frase="falta pagar"
+          pilulas={
+            t
+              ? [
+                  {
+                    valor: fmtValorCurto(num(t.a_receber_vencido)),
+                    rotulo: "vencido",
+                    tom: num(t.a_receber_vencido) > 0.5 ? "red" : "green",
+                    hint: formatCurrency(num(t.a_receber_vencido), false),
+                  },
+                  {
+                    valor: fmtValorCurto(
+                      Math.max(num(t.a_receber) - num(t.a_receber_vencido), 0),
+                    ),
+                    rotulo: "a vencer",
+                    tom: "gray",
+                    hint: formatCurrency(
+                      Math.max(num(t.a_receber) - num(t.a_receber_vencido), 0),
+                      false,
+                    ),
+                  },
+                ]
+              : []
+          }
         />
         <CardSimples
           icon={TrendingDown}
@@ -487,6 +513,16 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           <span className="font-normal text-gray-500">
             · a receber dos títulos do período
           </span>
+          {/* Legenda das partes (identidade nunca só pela cor) */}
+          <span className="ml-auto flex items-center gap-3 text-xs font-normal text-gray-600 dark:text-dark-text-secondary">
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-red-500" />
+              vencido
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="h-2 w-2 rounded-full bg-slate-400" />a vencer
+            </span>
+          </span>
         </h3>
         {!porCob.dados && !porCob.erro ? (
           <div className="py-4 text-center text-sm text-gray-500">
@@ -502,18 +538,30 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
               <li
                 key={b.id}
                 className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 text-sm"
-                title={`${nomeCobrador(b.id)}: ${formatCurrency(b.aReceber, false)} · ${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"}`}
+                title={`${nomeCobrador(b.id)}: ${formatCurrency(b.aReceber, false)} (vencido ${formatCurrency(b.vencido, false)} · a vencer ${formatCurrency(b.aReceber - b.vencido, false)}) · ${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"}`}
               >
                 <span className="truncate text-gray-700 dark:text-dark-text">
                   {nomeCobrador(b.id)}
                 </span>
                 <span className="h-3 rounded-full bg-gray-200 dark:bg-dark-border overflow-hidden">
+                  {/* Barra única dividida: vencido (vermelho) + a vencer
+                      (cinza), com 2px de respiro entre as partes. */}
                   <span
-                    className="block h-full rounded-full bg-blue-500"
+                    className="flex h-full gap-0.5"
                     style={{
                       width: `${Math.max(2, (b.aReceber / maiorBarra) * 100)}%`,
                     }}
-                  />
+                  >
+                    {b.vencido > 0.5 && (
+                      <span
+                        className="h-full rounded-full bg-red-500"
+                        style={{ width: `${(b.vencido / b.aReceber) * 100}%` }}
+                      />
+                    )}
+                    {b.aReceber - b.vencido > 0.5 && (
+                      <span className="h-full flex-1 rounded-full bg-slate-400" />
+                    )}
+                  </span>
                 </span>
                 <span className="tabular-nums font-semibold text-gray-900 dark:text-dark-text">
                   {fmtValorCurto(b.aReceber)}
