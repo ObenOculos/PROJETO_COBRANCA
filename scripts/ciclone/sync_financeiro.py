@@ -21,6 +21,9 @@ dividido pela forma de pagamento das baixas ATIVAS do titulo. Forma
 RENEGOCIACAO (acordo do financeiro, gera titulos novos) e DESCONTO nao sao
 recebimento -- vao para `desconto`; titulo encerrado so por renegociacao vira
 status "renegociado". Ver FORMA_RENEGOCIACAO/FORMA_DESCONTO abaixo.
+Baixa "dinheiro" na conta CAIXA GERAL (2026-11-30) e conta de acerto, nao
+dinheiro: as classificadas como perda/renegociado em
+ciclone_baixas_classificadas seguem a mesma regra. Ver CONTA_CAIXA_GERAL.
 
 Pagamento do app nunca regride (2026-11-18, caso real cliente Ciclone
 100116): o cobrador pode registrar um pagamento no app antes do Ciclone ter a
@@ -209,6 +212,13 @@ def conectar_cobranca() -> SupabaseRestClient:
 # seguem contando como recebido por enquanto -- pendencia em docs/PROGRESSO.md.
 FORMA_RENEGOCIACAO = 100
 FORMA_DESCONTO = 14
+# Conta CAIXA GERAL (2026-11-30): conta de acerto do Ciclone, o saldo nunca vai
+# para banco. Baixa "dinheiro" nela pode ser perda, renegociacao lancada como
+# dinheiro ou pagamento real em outra conta -- nao ha regra automatica, a
+# decisao e por baixa na tabela ciclone_baixas_classificadas (migration
+# 20261130000005): perda -> desconto; renegociado -> como a forma 100.
+# Baixa nao classificada segue como recebido.
+CONTA_CAIXA_GERAL = "110101000001"
 # Item 87 (2026-11-23): baixa paga em CHEQUE -- so alimenta as sugestoes do
 # painel "Cheques" do gestor (clientes.ultima_baixa_cheque_erp).
 FORMA_CHEQUE = 2
@@ -243,8 +253,18 @@ WITH formas_por_baixa AS (
         bfp.pgfll_codigo,
         bfp.fncrb_numerobaixa,
         SUM(bfp.fnbfp_valor) AS total,
-        COALESCE(SUM(bfp.fnbfp_valor) FILTER (WHERE bfp.fnfpt_codigo = %(forma_renegociacao)s), 0) AS renegociacao,
-        COALESCE(SUM(bfp.fnbfp_valor) FILTER (WHERE bfp.fnfpt_codigo = %(forma_desconto)s), 0) AS desconto
+        -- Baixa classificada no app (ciclone_baixas_classificadas, 2026-11-30):
+        -- a parte no CAIXA GERAL vale como a forma equivalente.
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE bfp.fnfpt_codigo = %(forma_renegociacao)s
+               OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                   AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_renegociado)s::text[]))
+        ), 0) AS renegociacao,
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE bfp.fnfpt_codigo = %(forma_desconto)s
+               OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                   AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
+        ), 0) AS desconto
     FROM fn_crbaixaformapagamento bfp
     JOIN fn_crbaixa b
       ON b.pgemp_codigo = bfp.pgemp_codigo
@@ -429,7 +449,29 @@ def extrair_ultima_baixa_cheque(conn) -> dict:
         return {str(r["pgcln_codigo"]): r["data_baixa"] for r in cur.fetchall()}
 
 
-def extrair_titulos(conn, limit: Optional[int] = None):
+def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
+    """Baixas do CAIXA GERAL classificadas no app (migration 20261130000005),
+    como {"perda": ["1-7362", ...], "renegociado": [...]} -- chave
+    "<empresa>-<numero da baixa>". "dinheiro" nao muda nada (segue recebido).
+
+    Falha ao ler (tabela ainda sem db push, rede) = listas vazias: a rodada
+    segue como antes (tudo recebido), com aviso no log -- nunca derruba o sync."""
+    classes: dict = {"perda": [], "renegociado": []}
+    try:
+        resp = sb.request(
+            "GET",
+            "ciclone_baixas_classificadas",
+            params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado)"},
+        )
+    except RuntimeError as exc:
+        logger.warning("Baixas classificadas do Caixa Geral nao lidas (seguem como recebido): %s", exc)
+        return classes
+    for r in resp:
+        classes[r["categoria"]].append(f'{r["pgemp_codigo"]}-{r["numero_baixa"]}')
+    return classes
+
+
+def extrair_titulos(conn, baixas_classificadas: dict, limit: Optional[int] = None):
     sql = QUERY_TITULOS
     if limit:
         sql += f"\nLIMIT {int(limit)}"
@@ -438,6 +480,9 @@ def extrair_titulos(conn, limit: Optional[int] = None):
             "empresas": list(EMPRESAS),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "baixas_perda": baixas_classificadas["perda"],
+            "baixas_renegociado": baixas_classificadas["renegociado"],
         })
         return cur.fetchall()
 
@@ -1074,11 +1119,21 @@ def main() -> None:
     configurar_log()
     hoje = date.today()
 
+    # Antes do Ciclone: a classificacao das baixas do CAIXA GERAL entra na
+    # query dos titulos. So leitura -- vale tambem no --dry-run.
+    logger.info("Conectando ao Supabase do Cobranca...")
+    sb = conectar_cobranca()
+    baixas_classificadas = carregar_baixas_classificadas(sb)
+    logger.info(
+        "Baixas do Caixa Geral classificadas: %d perda, %d renegociado",
+        len(baixas_classificadas["perda"]), len(baixas_classificadas["renegociado"]),
+    )
+
     logger.info("Conectando ao Ciclone...")
     conn_erp = conectar_ciclone()
     try:
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
-        linhas_erp = extrair_titulos(conn_erp, limit=args.limit)
+        linhas_erp = extrair_titulos(conn_erp, baixas_classificadas, limit=args.limit)
         logger.info("Extraindo renegociacoes...")
         renegociacoes = extrair_renegociacoes(conn_erp)
         logger.info("Extraindo ultima baixa em cheque por cliente...")
@@ -1169,10 +1224,7 @@ def main() -> None:
         logger.info("Nenhuma escrita feita (dry-run).")
         return
 
-    logger.info("Conectando ao Supabase do Cobranca...")
-    sb = conectar_cobranca()
-
-    uuids = [t.banco_dados["codigo_externo"] for t in transformadas]
+    uuids =[t.banco_dados["codigo_externo"] for t in transformadas]
     logger.info("Resolvendo id_parcela para %d titulos...", len(uuids))
     mapa_ids = resolver_ids_parcela(sb, uuids)
 
