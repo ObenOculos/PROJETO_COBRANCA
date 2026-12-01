@@ -1199,6 +1199,55 @@ const CarteiraDistribuicao: React.FC = () => {
     return m;
   }, [mapaCarteira]);
 
+  // Previsao de uma faixa (01/12, pedido do gestor): quantos clientes do
+  // mapa caem nela HOJE -- ja sao do cobrador, sem cobrador (entram na
+  // proxima distribuicao) e com outro cobrador (so saem se marcar na
+  // simulacao). "Aguardando ..." fica de fora. Estimativa: cliente que
+  // comprou em 2 lojas conta em cada uma, e acordo/agendamento ativo nao
+  // muda de mao (o plano decide na simulacao).
+  const estimarFaixa = (
+    cobradorId: string,
+    min: number | null,
+    max: number | null,
+    lojasFaixa: string[] | null,
+  ) => {
+    if (mapaCarteira === null || min == null || Number.isNaN(min)) return null;
+    const teto = max == null || Number.isNaN(max) ? Infinity : max;
+    const e = { total: 0, dele: 0, sem: 0, outro: 0 };
+    const lojasAlvo = lojasFaixa ?? Array.from(clientesPorLoja.keys());
+    lojasAlvo.forEach((loja) => {
+      (clientesPorLoja.get(loja) ?? []).forEach((x) => {
+        if (x.atraso < min || x.atraso > teto || x.aguardando) return;
+        e.total += x.n;
+        if (x.dono === cobradorId) e.dele += x.n;
+        else if (x.dono) e.outro += x.n;
+        else e.sem += x.n;
+      });
+    });
+    return e;
+  };
+  const renderEstimativa = (e: ReturnType<typeof estimarFaixa>) =>
+    e == null ? null : (
+      <span
+        className="inline-flex flex-wrap items-baseline gap-x-2 text-xs text-gray-500 dark:text-dark-text-secondary"
+        title="Estimativa pelo atraso de hoje. Cliente que comprou em mais de uma loja conta em cada uma; quem tem acordo ou agendamento ativo não muda de cobrador. O número exato sai na simulação."
+      >
+        <span>
+          ≈ <strong className="font-semibold text-gray-800 dark:text-dark-text">{e.total.toLocaleString("pt-BR")}</strong>{" "}
+          clientes
+        </span>
+        {e.dele > 0 && <span>· {e.dele.toLocaleString("pt-BR")} já dele</span>}
+        {e.sem > 0 && (
+          <span className="text-green-700 dark:text-green-400">
+            · {e.sem.toLocaleString("pt-BR")} sem cobrador (entram)
+          </span>
+        )}
+        {e.outro > 0 && (
+          <span>· {e.outro.toLocaleString("pt-BR")} com outro cobrador</span>
+        )}
+      </span>
+    );
+
   // Colunas da tabela de cobertura: fixas (pedido 2026-11-24 -- antes
   // seguiam os cortes das faixas, e cada loja ficava com colunas diferentes
   // de leitura). Uma faixa pode cobrir so parte de uma coluna: a casa conta
@@ -1818,6 +1867,10 @@ const CarteiraDistribuicao: React.FC = () => {
                             >
                               {lojasTexto(regra.lojas)}
                             </span>
+                            {regra.ativa &&
+                              renderEstimativa(
+                                estimarFaixa(c.id, regra.minDias, regra.maxDias, regra.lojas),
+                              )}
                             {!regra.ativa && (
                               <span
                                 className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-500 border border-gray-200 dark:bg-dark-bg dark:text-dark-text-secondary dark:border-dark-border"
@@ -1948,6 +2001,14 @@ const CarteiraDistribuicao: React.FC = () => {
                           />
                           Loja inteira (todos os atrasos, de 1 dia em diante)
                         </label>
+                        <div className="mt-1.5">
+                          {renderEstimativa(estimarFaixa(
+                              c.id,
+                              r.min.trim() === "" ? null : Number(r.min),
+                              r.max.trim() === "" ? null : Number(r.max),
+                              r.lojas,
+                            ))}
+                        </div>
                         {erroRegra[chave] && (
                           <p className="mt-1.5 text-xs text-red-600">{erroRegra[chave]}</p>
                         )}
