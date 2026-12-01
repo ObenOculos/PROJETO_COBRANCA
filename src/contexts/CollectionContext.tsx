@@ -1880,6 +1880,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         type: user.type as UserType,
         createdAt: user.created_at || new Date().toISOString(),
         active: user.active ?? true,
+        diasQuitadoNaCarteira: user.dias_quitado_na_carteira ?? 7,
       }));
 
       setUsers(transformedUsers);
@@ -2764,6 +2765,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       if (updates.login !== undefined) dbUpdates.login = updates.login;
       if (updates.type !== undefined) dbUpdates.type = updates.type;
       if (updates.active !== undefined) dbUpdates.active = updates.active;
+      if (updates.diasQuitadoNaCarteira !== undefined)
+        dbUpdates.dias_quitado_na_carteira = updates.diasQuitadoNaCarteira;
 
       const { error: supabaseError } = await supabase
         .from("users")

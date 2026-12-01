@@ -73,8 +73,10 @@ export const getClientPending = (collections: Collection[]): number => {
 /**
  * O cliente ainda deve? Regra unica de "carteira ativa": o cobrador so trabalha
  * (lista, rota, agendamento) quem tem saldo acima de 1 centavo. O cliente
- * quitado CONTINUA atribuido (user_id) — o Desempenho credita o que ele pagou ao
- * cobrador por esse campo —, so sai da lista de trabalho.
+ * quitado sai da lista de trabalho na hora e continua atribuido (user_id) por
+ * N dias (users.dias_quitado_na_carteira, padrao 7); depois a rotina das 7h
+ * (liberar_quitados_da_carteira, migration 20261201000006) o deixa sem
+ * cobrador e com situacao vazia.
  * Espelho no banco: cliente_tem_saldo_aberto (migration 20261005000001), que
  * cancela as visitas em aberto de quem quita.
  */
@@ -140,6 +142,7 @@ export const parcelaNoPeriodo = (
  * conta em "Sem atendimento" nem no valor da carteira. A busca acha qualquer
  * quitado do cobrador, de qualquer data.
  */
+/** Padrao; vale o prazo do cobrador (users.dias_quitado_na_carteira). */
 export const QUITADO_VISIVEL_DIAS = 7;
 
 /**

@@ -2347,6 +2347,7 @@ export type Database = {
           auth_email: string | null;
           auth_user_id: string | null;
           created_at: string | null;
+          dias_quitado_na_carteira: number;
           id: string;
           login: string;
           name: string;
@@ -2357,6 +2358,7 @@ export type Database = {
           auth_email?: string | null;
           auth_user_id?: string | null;
           created_at?: string | null;
+          dias_quitado_na_carteira?: number;
           id?: string;
           login: string;
           name: string;
@@ -2367,6 +2369,7 @@ export type Database = {
           auth_email?: string | null;
           auth_user_id?: string | null;
           created_at?: string | null;
+          dias_quitado_na_carteira?: number;
           id?: string;
           login?: string;
           name?: string;

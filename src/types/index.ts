@@ -29,6 +29,9 @@ export interface User {
   createdAt: string;
   /** false = usuário desativado (login bloqueado). Ausente/true = ativo. */
   active?: boolean;
+  /** Dias depois da quitacao em que o cliente sai da carteira deste
+   * cobrador (rotina das 7h; padrao 7). Gestor edita no cadastro. */
+  diasQuitadoNaCarteira?: number;
 }
 
 // Monthly Goal types

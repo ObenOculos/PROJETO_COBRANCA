@@ -135,6 +135,8 @@ const UserManagement: React.FC<UserManagementProps> = ({
     name: "",
     login: "",
     type: "collector" as UserRoleType,
+    // Dias depois da quitacao em que o cliente sai da carteira (01/12).
+    diasQuitado: "7",
   });
   // Só na criação: senha inicial da conta de login.
   const [senha, setSenha] = useState("");
@@ -172,10 +174,11 @@ const UserManagement: React.FC<UserManagementProps> = ({
         name: user.name,
         login: user.login,
         type: user.type,
+        diasQuitado: String(user.diasQuitadoNaCarteira ?? 7),
       });
     } else {
       setEditingUser(null);
-      setFormData({ name: "", login: "", type: "collector" });
+      setFormData({ name: "", login: "", type: "collector", diasQuitado: "7" });
     }
     setSenha("");
     setSenhaConfirma("");
@@ -204,6 +207,15 @@ const UserManagement: React.FC<UserManagementProps> = ({
         return;
       }
     }
+    const diasQuitado = Number(formData.diasQuitado);
+    if (
+      editingUser &&
+      formData.type !== "manager" &&
+      (!Number.isInteger(diasQuitado) || diasQuitado < 1 || diasQuitado > 365)
+    ) {
+      setLocalError("Dias do quitado na carteira: de 1 a 365.");
+      return;
+    }
     setIsSaving(true);
     try {
       if (editingUser) {
@@ -211,6 +223,9 @@ const UserManagement: React.FC<UserManagementProps> = ({
           name: formData.name,
           login: formData.login,
           type: formData.type,
+          ...(formData.type !== "manager"
+            ? { diasQuitadoNaCarteira: diasQuitado }
+            : {}),
         };
         await updateUser(editingUser.id, updates);
       } else {
@@ -719,6 +734,35 @@ const UserManagement: React.FC<UserManagementProps> = ({
                   ))}
                 </select>
               </div>
+              {editingUser && formData.type !== "manager" && (
+                <div>
+                  <label htmlFor="dias-quitado" className={cfgLabel}>
+                    Cliente quitado sai da carteira depois de
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      id="dias-quitado"
+                      type="number"
+                      inputMode="numeric"
+                      min={1}
+                      max={365}
+                      value={formData.diasQuitado}
+                      onWheel={(e) => e.currentTarget.blur()}
+                      onChange={(e) =>
+                        setFormData({ ...formData, diasQuitado: e.target.value })
+                      }
+                      className={`${inputClass} w-24`}
+                    />
+                    <span className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                      dias
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                    Contados do último pagamento. Depois disso o cliente fica
+                    sem cobrador e com situação vazia (rotina das 7h).
+                  </p>
+                </div>
+              )}
               <div className="flex justify-end space-x-3 pt-4">
                 <button
                   type="button"

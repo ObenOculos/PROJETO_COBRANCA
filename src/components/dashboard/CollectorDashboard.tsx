@@ -356,10 +356,16 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     acordoAtivoOverdueMap,
     acordos,
     scheduledVisits,
+    users,
     // Carga dos titulos em andamento: o lote da fila so e montado com a
     // carteira inteira em maos.
     loading: carregandoTitulos,
   } = useCollection();
+  // Janela do quitado na Carteira completa = o prazo em que ele sai da
+  // carteira deste cobrador (cadastro, padrao 7; rotina das 7h, 01/12).
+  const diasQuitadoVisivel =
+    users.find((u) => u.id === user.id)?.diasQuitadoNaCarteira ??
+    QUITADO_VISIVEL_DIAS;
 
   // Fila de Cobranca (item 39): "deixar para depois" do dia e o turno
   // (manha/tarde) que a fila do gestor usa -- reavaliado a cada minuto para
@@ -530,7 +536,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     });
     return mapa;
   }, [clientGroups]);
-  const desdeQuitado = addDaysLocalStr(todayLocalStr(), -QUITADO_VISIVEL_DIAS);
+  const desdeQuitado = addDaysLocalStr(todayLocalStr(), -diasQuitadoVisivel);
   const quitadoRecente = React.useCallback(
     (doc: string) => (quitadoEmPorDocumento.get(doc) ?? "") >= desdeQuitado,
     [quitadoEmPorDocumento, desdeQuitado],
@@ -2069,7 +2075,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
             {quitado ? (
               <span
                 className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-300"
-                title={`Pagou tudo. Fica aqui por ${QUITADO_VISIVEL_DIAS} dias depois da quitação e não entra na Fila.`}
+                title="Pagou tudo. Fica aqui alguns dias depois da quitação (prazo no cadastro do cobrador) e depois sai da carteira."
               >
                 <CheckCircle className="w-3 h-3" />
                 {quitadoEm
@@ -2387,7 +2393,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           {quitado && (
             <span
               className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700 border border-emerald-200 dark:bg-emerald-900/30 dark:text-emerald-300 dark:border-emerald-800"
-              title={`Pagou tudo. Fica aqui por ${QUITADO_VISIVEL_DIAS} dias depois da quitação e não entra na Fila.`}
+              title="Pagou tudo. Fica aqui alguns dias depois da quitação (prazo no cadastro do cobrador) e depois sai da carteira."
             >
               <CheckCircle className="w-3 h-3" />
               Quitado
