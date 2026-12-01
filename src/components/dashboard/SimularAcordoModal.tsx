@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarDays,
   Calculator,
   Check,
   ChevronDown,
   Copy,
   Handshake,
+  Pencil,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -222,7 +224,7 @@ const SimularAcordoModal: React.FC<{
     if (externo && nParcelas > maxPlanos) setNParcelas(maxPlanos);
   }, [externo, nParcelas, maxPlanos]);
   const [titulosAbertos, setTitulosAbertos] = useState(false);
-  const [mudarData, setMudarData] = useState(false);
+  const dataRef = useRef<HTMLInputElement | null>(null);
   const [verDatas, setVerDatas] = useState(false);
   // Leva o plano marcado para a vista (ao usar o + / −).
   // So quando o numero MUDA (ao abrir, nao: escondia o total no topo).
@@ -546,43 +548,63 @@ const SimularAcordoModal: React.FC<{
             )}
           </div>
 
-          {/* 1a parcela e datas: recolhidos */}
+          {/* Datas (01/12): um cartao so -- 1a e ultima parcela; tocar na
+              data abre o calendario; o cronograma abre embaixo. */}
           {conta.total > 0 && (
-            <div className="space-y-2 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-gray-600 dark:text-dark-text-secondary">
-                  1ª parcela em{" "}
-                  <strong className="text-gray-900 dark:text-dark-text">
-                    {formatDate(primeiraData)}
-                  </strong>
-                </span>
+            <div className="rounded-xl border border-gray-200 dark:border-dark-border">
+              <div className="flex items-center gap-3 px-3 py-2.5">
+                <CalendarDays className="h-5 w-5 shrink-0 text-gray-400" />
+                <div className="flex-1 text-sm">
+                  <div className="text-gray-500 dark:text-dark-text-secondary">
+                    1ª parcela
+                  </div>
+                  {demais.length > 1 && (
+                    <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                      última em{" "}
+                      <span className="font-medium text-gray-700 dark:text-dark-text">
+                        {formatDate(demais[demais.length - 1].data)}
+                      </span>
+                    </div>
+                  )}
+                </div>
                 <button
                   type="button"
-                  onClick={() => setMudarData((v) => !v)}
-                  className="text-sm font-medium text-blue-600"
+                  onClick={() => {
+                    const el = dataRef.current;
+                    if (!el) return;
+                    try {
+                      el.showPicker();
+                    } catch {
+                      el.focus();
+                    }
+                  }}
+                  className="relative inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg px-3 py-2 text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text"
+                  title="Mudar a data da 1ª parcela"
                 >
-                  {mudarData ? "pronto" : "mudar"}
+                  {formatDate(primeiraData)}
+                  <Pencil className="h-3.5 w-3.5 text-gray-400" />
+                  <input
+                    ref={dataRef}
+                    type="date"
+                    value={primeiraData}
+                    min={hoje}
+                    tabIndex={-1}
+                    aria-label="Data da 1ª parcela"
+                    onChange={(e) => {
+                      if (!e.target.value) return;
+                      setPrimeiraData(e.target.value);
+                      setDataEditada(true);
+                    }}
+                    className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
+                  />
                 </button>
               </div>
-              {mudarData && (
-                <input
-                  type="date"
-                  value={primeiraData}
-                  min={hoje}
-                  onChange={(e) => {
-                    if (!e.target.value) return;
-                    setPrimeiraData(e.target.value);
-                    setDataEditada(true);
-                  }}
-                  className={inputClass}
-                />
-              )}
               {cronograma.length > 0 && (
                 <>
                   <button
                     type="button"
                     onClick={() => setVerDatas((v) => !v)}
-                    className="inline-flex items-center gap-1 text-sm font-medium text-blue-600"
+                    className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-blue-600"
                   >
                     {verDatas ? "Esconder as datas" : `Ver as ${demais.length} datas`}
                     <ChevronDown
@@ -590,14 +612,17 @@ const SimularAcordoModal: React.FC<{
                     />
                   </button>
                   {verDatas && (
-                    <div className="rounded-lg border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
+                    <div className="border-t border-gray-100 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border text-sm">
                       {cronograma.map((p) => (
                         <div
                           key={p.numero}
-                          className="flex items-center justify-between px-3 py-1.5"
+                          className="flex items-center justify-between px-3 py-2"
                         >
                           <span className="text-gray-600 dark:text-dark-text-secondary">
-                            {p.entrada ? "Entrada" : `${p.numero - 1}ª`} · {formatDate(p.data)}
+                            <span className="inline-block w-14 font-medium text-gray-800 dark:text-dark-text">
+                              {p.entrada ? "Entrada" : `${p.numero - 1}ª`}
+                            </span>
+                            {formatDate(p.data)}
                           </span>
                           <span className="tabular-nums font-medium text-gray-900 dark:text-dark-text">
                             {formatCurrency(p.valor)}
