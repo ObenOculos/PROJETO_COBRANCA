@@ -758,6 +758,15 @@ export const CardCarteira: React.FC<{
   );
 };
 
+/** Perto das pontas da barra, o rotulo do tracinho centralizado vaza do
+ * card: encosta o rotulo para dentro (01/12). */
+const alinharMarcador = (frac: number) =>
+  frac < 0.25
+    ? "items-start"
+    : frac > 0.75
+      ? "items-end -translate-x-full"
+      : "items-center -translate-x-1/2";
+
 /** Barra cinza com o valor e um tracinho de referencia (mes passado) --
  * mesmo visual dos cards da aba Inadimplencia. */
 const BarraReferencia: React.FC<{
@@ -779,7 +788,7 @@ const BarraReferencia: React.FC<{
       </div>
       {referencia != null && (
         <div
-          className="absolute top-[-3px] flex flex-col items-center -translate-x-1/2"
+          className={`absolute top-[-3px] flex flex-col ${alinharMarcador(referencia / escala)}`}
           style={{ left: pos(referencia) }}
           title={`${rotulo}: ${formatarPct(referencia)}`}
         >

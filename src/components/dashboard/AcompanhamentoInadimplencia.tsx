@@ -632,7 +632,14 @@ const CardVisual: React.FC<{
         </div>
         {!carregando && referencia != null && (
           <div
-            className="absolute top-[-3px] flex flex-col items-center -translate-x-1/2"
+            className={`absolute top-[-3px] flex flex-col ${
+              // Perto das pontas o rotulo centralizado vaza do card (01/12).
+              referencia / escala < 0.25
+                ? "items-start"
+                : referencia / escala > 0.75
+                  ? "items-end -translate-x-full"
+                  : "items-center -translate-x-1/2"
+            }`}
             style={{ left: pos(referencia) }}
             title={`${rotuloReferencia}: ${formatarPct(referencia)}`}
           >
