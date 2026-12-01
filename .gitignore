@@ -56,3 +56,6 @@ scripts/focco/dre/execution_report_*.json
 
 # Planilhas de cobradores com dados de clientes (nao versionar)
 planilhas_*/
+
+# Consultas do Ciclone (Livro Razao) usadas como referencia no item 102; codigo do ERP, nao versionar
+SQL_Livro_Raz*.txt
