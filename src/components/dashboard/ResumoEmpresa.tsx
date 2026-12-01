@@ -639,6 +639,8 @@ export const CardDesempenho: React.FC<{
   origem?: RecebidoOrigem;
   /** Abre o recebido por loja. */
   onPorLoja?: () => void;
+  /** Mes da meta ("nov/26"): o do "Ate" do filtro, no maximo o atual. */
+  mesMeta?: string;
 }> = ({
   r,
   recebido,
@@ -647,13 +649,15 @@ export const CardDesempenho: React.FC<{
   atendimentos,
   origem,
   onPorLoja,
+  mesMeta,
 }) => {
+  const doMes = mesMeta ? `de ${mesMeta}` : "do mês";
   const pct = meta && meta.meta > 0 ? (meta.recebido / meta.meta) * 100 : 0;
   const pilulas: Pilula[] = meta
     ? [
         {
           valor: loading ? "…" : `${pct.toFixed(0)}%`,
-          rotulo: pct >= 100 ? "meta do mês batida!" : "da meta do mês",
+          rotulo: pct >= 100 ? `meta ${doMes} batida!` : `da meta ${doMes}`,
           tom: loading
             ? "gray"
             : pct >= 100
@@ -662,7 +666,7 @@ export const CardDesempenho: React.FC<{
                 ? "amber"
                 : "red",
           loading,
-          hint: `${fmtValor(meta.recebido)} de ${fmtValor(meta.meta)} no mês atual`,
+          hint: `${fmtValor(meta.recebido)} recebidos de ${fmtValor(meta.meta)} da meta ${doMes} (o mês inteiro, mesmo que o filtro pegue só parte dele)`,
         },
       ]
     : [{ valor: "—", rotulo: "sem meta definida", tom: "gray" }];
@@ -736,7 +740,17 @@ export const CardDesempenho: React.FC<{
           : []),
         ...(meta
           ? [
-              { label: "Meta do mês", value: fmtValor(meta.meta) },
+              { label: `Meta ${doMes}`, value: fmtValor(meta.meta) },
+              // So quando o filtro nao e o mes inteiro (senao repete o
+              // numero grande).
+              ...(Math.abs(meta.recebido - recebido) > 0.5
+                ? [
+                    {
+                      label: `Recebido ${doMes}`,
+                      value: fmtValor(meta.recebido),
+                    },
+                  ]
+                : []),
               {
                 label: "Falta para a meta",
                 value: fmtValor(Math.max(meta.meta - meta.recebido, 0)),

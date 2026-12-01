@@ -40,7 +40,7 @@ import ResumoEmpresa, {
 } from "./ResumoEmpresa";
 import { origemVazia, RecebidoOrigem } from "../../filters/resumoEmpresa";
 import RecebidoPorLojaModal from "./RecebidoPorLojaModal";
-import { rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
+import { rotuloMes, rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
   resumoEmpresa,
   ResumoEmpresa as ResumoClientes,
@@ -455,8 +455,14 @@ const CollectorsSummary: React.FC<{
   // Busca periodo + mes atual (meta e sempre do mes) e guarda o intervalo:
   // ao trocar de periodo o valor so aparece quando a busca NOVA chega (mesmo
   // cuidado do Meu desempenho, achado 2026-11-18).
-  const buscaAcordoDe =
-    dateFrom < inicioDoMes(today) ? dateFrom : inicioDoMes(today);
+  // Mes da meta (01/12): o mes do "Ate" do filtro, no maximo o mes atual --
+  // antes era sempre o mes atual, e com o filtro em novembro o card
+  // mostrava o recebido de novembro e a meta de dezembro lado a lado.
+  const diaMeta = dateTo && dateTo < today ? dateTo : today;
+  const mesMeta = diaMeta.slice(0, 7);
+  const buscaAcordoDe = [dateFrom, inicioDoMes(diaMeta), inicioDoMes(today)]
+    .filter(Boolean)
+    .sort()[0];
   const buscaAcordoAte = dateTo > fimDoMes(today) ? dateTo : fimDoMes(today);
   type LinhaAcordoPago = {
     collectorId: string;
@@ -1067,7 +1073,7 @@ const CollectorsSummary: React.FC<{
   // comissao (isso fica pra depois, decisao do usuario) -- so visibilidade.
   const teamGoal = useMemo(() => {
     if (!currentUser || currentUser.type !== "manager") return null;
-    const mesAtual = today.slice(0, 7);
+    const mesAtual = mesMeta;
     const teamCollectorIds = new Set(
       managerCollectorLinks
         .filter((l) => l.managerId === currentUser.id)
@@ -1096,7 +1102,7 @@ const CollectorsSummary: React.FC<{
         .reduce((sum, a) => sum + a.valor, 0) +
       Array.from(teamCollectorIds).reduce(
         (sum, id) =>
-          sum + acordoRecebido(id, inicioDoMes(today), fimDoMes(today)),
+          sum + acordoRecebido(id, inicioDoMes(diaMeta), fimDoMes(diaMeta)),
         0,
       );
 
@@ -1120,13 +1126,14 @@ const CollectorsSummary: React.FC<{
     today,
     acordoPagos,
     acordoPagosProntos,
+    mesMeta,
   ]);
 
   // Meta do MES ATUAL de cada cobrador, mesma base da meta da equipe acima
   // (salePayments do mes, valorRecebidoTotal). Mes atual e nao o periodo do
   // filtro: meta e mensal (mesma razao do teamGoal).
   const metaPorCobrador = useMemo(() => {
-    const mesAtual = today.slice(0, 7);
+    const mesAtual = mesMeta;
     const recebidoMes = new Map<string, number>();
     salePayments.forEach((p) => {
       if (!p.collectorId || !p.paymentDate.startsWith(mesAtual)) return;
@@ -1153,7 +1160,7 @@ const CollectorsSummary: React.FC<{
       if (meta <= 0) return;
       const recebido =
         (recebidoMes.get(row.id) ?? 0) +
-        acordoRecebido(row.id, inicioDoMes(today), fimDoMes(today));
+        acordoRecebido(row.id, inicioDoMes(diaMeta), fimDoMes(diaMeta));
       mapa.set(row.id, { meta, recebido, pct: (recebido / meta) * 100 });
     });
     return mapa;
@@ -1166,6 +1173,7 @@ const CollectorsSummary: React.FC<{
     today,
     acordoPagos,
     acordoPagosProntos,
+    mesMeta,
   ]);
 
   // Meta do mes somada dos cobradores VISIVEIS agora (mesma populacao de
@@ -1320,7 +1328,7 @@ const CollectorsSummary: React.FC<{
         <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border-2 border-indigo-100 dark:border-indigo-900/40 p-4 space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-gray-900 dark:text-dark-text">
-              Meta da equipe (mês atual)
+              Meta da equipe ({rotuloMes(`${mesMeta}-01`)})
             </span>
             <span className="text-xs font-normal text-gray-400 dark:text-dark-text-secondary">
               {teamGoal.collectorCount}{" "}
@@ -1420,6 +1428,7 @@ const CollectorsSummary: React.FC<{
                 origem={recebidoGeral.origem}
                 onPorLoja={() => setPorLojaAlvo("todos")}
                 meta={metaGeral.meta > 0 ? metaGeral : null}
+                mesMeta={rotuloMes(`${mesMeta}-01`)}
                 atendimentos={linhaAtendimentos(
                   totals.clientesAtendidos,
                   totals.clientesConversaram,
@@ -1552,6 +1561,7 @@ const CollectorsSummary: React.FC<{
                       origem={row.recebidoOrigem}
                       onPorLoja={() => setPorLojaAlvo(row.id)}
                       meta={metaPorCobrador.get(row.id) ?? null}
+                      mesMeta={rotuloMes(`${mesMeta}-01`)}
                       atendimentos={linhaAtendimentos(
                         row.clientesAtendidos,
                         row.clientesConversaram,
