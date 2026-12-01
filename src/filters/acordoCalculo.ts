@@ -188,3 +188,7 @@ export const lojasDosTitulos = (
     .map(([loja, saldo]) => ({ loja, saldo }))
     .sort((a, b) => b.saldo - a.saldo);
 };
+
+/** Menor parcela dos planos do cobrador externo (decisao 01/12: planos
+ * como "16x R$ 8,51" nao fazem sentido para o cliente). */
+export const PARCELA_MINIMA = 50;
