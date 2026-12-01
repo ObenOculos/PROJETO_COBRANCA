@@ -21,9 +21,32 @@ export const distinctSorted = (
     new Set(values.filter((v): v is string => Boolean(v && v.trim()))),
   ).sort((a, b) => a.localeCompare(b, "pt-BR"));
 
+/** Quantos itens DISTINTOS (pela chave) tem cada valor -- ex.: clientes por
+ * cidade, mesmo com o cliente repetido em varias parcelas (01/12). */
+export const contarDistintosPorValor = <T,>(
+  itens: T[],
+  valor: (item: T) => string | null | undefined,
+  chave: (item: T) => string | null | undefined,
+): Record<string, number> => {
+  const sets = new Map<string, Set<string>>();
+  itens.forEach((item) => {
+    const v = valor(item);
+    const k = chave(item);
+    if (!v || !v.trim() || !k) return;
+    const s = sets.get(v);
+    if (s) s.add(k);
+    else sets.set(v, new Set([k]));
+  });
+  const out: Record<string, number> = {};
+  sets.forEach((s, v) => (out[v] = s.size));
+  return out;
+};
+
 /** Opcoes categoricas disponiveis no nivel do CLIENTE (aba Atribuicao). */
 export interface ClientFacets {
   cities: string[];
+  /** Clientes por cidade (com os outros filtros aplicados). */
+  cityCounts: Record<string, number>;
   neighborhoods: string[];
   stores: string[];
   /** Values de situacao presentes; inclui o token "empty" (SITUACAO_OPTIONS). */
@@ -52,8 +75,14 @@ export const computeClientFacets = (
     (col) => !col.situacao || col.situacao.trim() === "",
   );
 
+  const daCidade = matching("city");
   return {
-    cities: distinctSorted(matching("city").map((c) => c.cidade)),
+    cities: distinctSorted(daCidade.map((c) => c.cidade)),
+    cityCounts: contarDistintosPorValor(
+      daCidade,
+      (c) => c.cidade,
+      (c) => c.documento,
+    ),
     neighborhoods: distinctSorted(
       matching("neighborhood").map((c) => c.bairro),
     ),

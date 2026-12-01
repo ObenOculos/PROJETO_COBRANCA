@@ -30,6 +30,8 @@ import {
 
 interface FilterPanelOptions {
   cities?: string[];
+  /** Clientes por cidade: aparece ao lado do nome ("Crateús (120)"). */
+  cityCounts?: Record<string, number>;
   neighborhoods?: string[];
   stores?: string[];
   /** Cobradores selecionaveis (contexto de cobranca do gerente). */
@@ -126,6 +128,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
   );
   const {
     cities = [],
+    cityCounts,
     neighborhoods = [],
     stores = [],
     collectors = [],
@@ -209,7 +212,17 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             label="Cidade"
             htmlFor="filter-city"
           >
-            {renderSelect("city", "Todas as cidades", toOptions(cities))}
+            {renderSelect(
+              "city",
+              "Todas as cidades",
+              cities.map((v) => ({
+                value: v,
+                label:
+                  cityCounts && cityCounts[v] != null
+                    ? `${v} (${cityCounts[v].toLocaleString("pt-BR")})`
+                    : v,
+              })),
+            )}
           </Field>
         )}
 

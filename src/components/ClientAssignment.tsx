@@ -1650,6 +1650,7 @@ export const ClientAssignment = React.memo(
                 excludePaymentStatus={["cancelado"]}
                 options={{
                   cities: facetOptions.cities,
+                  cityCounts: facetOptions.cityCounts,
                   neighborhoods: facetOptions.neighborhoods,
                   stores: facetOptions.stores,
                   situacoes: facetOptions.situacoes,

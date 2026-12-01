@@ -14,7 +14,7 @@ import {
   PAYMENT_STATUS_PILLS,
 } from "../../filters/filterConfig";
 import type { PillPatch } from "../filters/FilterPills";
-import { distinctSorted } from "../../filters/facets";
+import { contarDistintosPorValor, distinctSorted } from "../../filters/facets";
 import { visitOutcomeLabel } from "../../config/visitOutcomes";
 
 import { FilterOptions, UserType, isCollectorType } from "../../types";
@@ -113,6 +113,15 @@ const FilterBar: React.FC<FilterBarProps> = ({
   );
   const collectorCities = React.useMemo(
     () => distinctSorted(facetCollections("city").map((c) => c.cidade)),
+    [facetCollections],
+  );
+  const collectorCityCounts = React.useMemo(
+    () =>
+      contarDistintosPorValor(
+        facetCollections("city"),
+        (c) => c.cidade,
+        (c) => c.documento,
+      ),
     [facetCollections],
   );
   const collectorNeighborhoods = React.useMemo(
@@ -224,6 +233,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
   const panelOptions = {
     stores: withSelected(collectorStores, filters.store),
     cities: withSelected(collectorCities, filters.city),
+    cityCounts: collectorCityCounts,
     neighborhoods: withSelected(collectorNeighborhoods, filters.neighborhood),
     // Cobradores facetados: apenas os presentes no conjunto atual (mais o
     // selecionado, para permitir troca-lo).
