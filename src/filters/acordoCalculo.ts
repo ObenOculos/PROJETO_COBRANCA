@@ -72,6 +72,32 @@ export const PERIODICIDADES: { valor: Periodicidade; rotulo: string }[] = [
   { valor: "mensal", rotulo: "Mensal" },
 ];
 
+/** "diarias", "semanais"... para o resumo ("5 parcelas mensais"). */
+export const PERIODICIDADE_PLURAL: Record<Periodicidade, string> = {
+  diaria: "diárias",
+  semanal: "semanais",
+  quinzenal: "quinzenais",
+  mensal: "mensais",
+};
+
+/** Periodicidade mais proxima do "Dias entre parcelas" do padrao do gestor
+ * (ponto de partida do Fazer acordo). */
+export const periodicidadeDoIntervalo = (dias: number): Periodicidade =>
+  dias <= 3 ? "diaria" : dias <= 10 ? "semanal" : dias <= 21 ? "quinzenal" : "mensal";
+
+/** Valor digitado em reais: "1.200,50", "1200,5", "1200.50" ou "1.200"
+ * (milhar) -> numero. Campo de texto: o numerico mudava o valor ao rolar a
+ * tela com o cursor em cima. */
+export const lerValorDigitado = (txt: string): number => {
+  const limpo = (txt || "").replace(/[^\d.,]/g, "");
+  const normal = limpo.includes(",")
+    ? limpo.replace(/\./g, "").replace(",", ".")
+    : /^\d{1,3}(\.\d{3})+$/.test(limpo)
+      ? limpo.replace(/\./g, "")
+      : limpo;
+  return Math.max(0, Number(normal) || 0);
+};
+
 /** Soma dias a uma data YYYY-MM-DD no fuso local. */
 export const somarDias = (dataStr: string, dias: number): string => {
   const [y, m, d] = dataStr.split("-").map(Number);

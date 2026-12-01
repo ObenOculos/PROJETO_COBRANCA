@@ -23,6 +23,8 @@ import {
   dataDaParcela,
   DESCONTOS_EXTERNO,
   opcoesDeDesconto,
+  PERIODICIDADE_PLURAL,
+  lerValorDigitado,
   PARCELA_MINIMA,
   DescontoBase,
   dividirEmParcelas,
@@ -59,22 +61,8 @@ import type { SimulacaoAcordo } from "./AcordoModal";
  * maximo da configuracao/liberacao (+ "Outro"; acima disso, pedir
  * liberacao); gestor sem limite.
  */
-const PLURAL: Record<Periodicidade, string> = {
-  diaria: "diárias",
-  semanal: "semanais",
-  quinzenal: "quinzenais",
-  mensal: "mensais",
-};
-
-/** "1.200,50", "1200,5" ou "1200.50" -> 1200.5 (campo de texto: o campo
- * numerico mudava o valor ao rolar a tela com o cursor em cima). */
-const lerValor = (txt: string): number => {
-  const limpo = txt.replace(/[^\d.,]/g, "");
-  const normal = limpo.includes(",")
-    ? limpo.replace(/\./g, "").replace(",", ".")
-    : limpo;
-  return Math.max(0, Number(normal) || 0);
-};
+const PLURAL = PERIODICIDADE_PLURAL;
+const lerValor = lerValorDigitado;
 
 const inputClass =
   "w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-3 py-2 text-sm text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500/50";
@@ -293,6 +281,7 @@ const SimularAcordoModal: React.FC<{
       titulos: Array.from(selecionados),
       descontoPercentual: desconto,
       descontoBase,
+      periodicidade,
       // Tudo escolhido aqui: o Fazer acordo abre na forma de pagamento. Acima
       // do maximo, abre na etapa do desconto, onde se pede a liberacao.
       // Interno (usuario, 01/12): segue o fluxo antigo inteiro (etapa 1 em
