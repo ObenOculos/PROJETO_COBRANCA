@@ -19,7 +19,7 @@ const SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
 const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 
-const LARGURA = 304;
+const LARGURA = 264;
 
 const SeletorData: React.FC<{
   valor: string;
@@ -112,7 +112,7 @@ const SeletorData: React.FC<{
       className={
         celular
           ? "fixed inset-x-0 bottom-0 z-[131] rounded-t-2xl bg-white dark:bg-dark-bg-secondary px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-2xl"
-          : "fixed z-[131] rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary p-3 shadow-2xl"
+          : "fixed z-[131] rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary p-2.5 shadow-xl"
       }
       style={celular ? undefined : { width: LARGURA, top: pos?.top ?? -9999, left: pos?.left ?? -9999 }}
     >
@@ -120,7 +120,7 @@ const SeletorData: React.FC<{
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-gray-300 dark:bg-dark-border" />
       )}
       {titulo && (
-        <div className="mb-1 text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+        <div className="mb-0.5 text-[11px] font-semibold text-gray-500 dark:text-dark-text-secondary">
           {titulo}
         </div>
       )}
@@ -130,30 +130,30 @@ const SeletorData: React.FC<{
           onClick={() => mudarMes(-1)}
           disabled={mesAnteriorBloqueado}
           aria-label="Mês anterior"
-          className="flex h-9 w-9 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
         >
-          <ChevronLeft className="h-5 w-5" />
+          <ChevronLeft className="h-4 w-4" />
         </button>
-        <div className="text-base font-semibold text-gray-900 dark:text-dark-text">
+        <div className="text-sm font-semibold text-gray-900 dark:text-dark-text">
           {MESES[mes.m]} <span className="text-gray-400">{mes.y}</span>
         </div>
         <button
           type="button"
           onClick={() => mudarMes(1)}
           aria-label="Próximo mês"
-          className="flex h-9 w-9 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
         >
-          <ChevronRight className="h-5 w-5" />
+          <ChevronRight className="h-4 w-4" />
         </button>
       </div>
-      <div className="mt-2 grid grid-cols-7 text-center text-[11px] font-semibold text-gray-400">
+      <div className="mt-1 grid grid-cols-7 text-center text-[10px] font-semibold text-gray-400">
         {SEMANA.map((s, i) => (
-          <div key={i} className="py-1">
+          <div key={i} className="py-0.5">
             {s}
           </div>
         ))}
       </div>
-      <div className="grid grid-cols-7 gap-y-1 text-center">
+      <div className="grid grid-cols-7 gap-y-0.5 text-center">
         {dias.map((d, i) => {
           if (!d) return <div key={i} />;
           const bloqueado = !!min && d < min;
@@ -167,7 +167,7 @@ const SeletorData: React.FC<{
                 onClick={() => escolher(d)}
                 aria-label={formatDate(d)}
                 aria-pressed={escolhido}
-                className={`relative flex h-10 w-10 items-center justify-center rounded-full text-sm tabular-nums transition-colors ${
+                className={`relative flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full text-sm sm:text-[13px] tabular-nums transition-colors ${
                   escolhido
                     ? "bg-indigo-600 font-bold text-white shadow-sm"
                     : bloqueado
@@ -177,7 +177,7 @@ const SeletorData: React.FC<{
               >
                 {Number(d.slice(8))}
                 {marcados.has(d) && !escolhido && (
-                  <span className="absolute bottom-1 h-1 w-1 rounded-full bg-amber-500" />
+                  <span className="absolute bottom-1 sm:bottom-0.5 h-1 w-1 rounded-full bg-amber-500" />
                 )}
               </button>
             </div>
@@ -185,7 +185,7 @@ const SeletorData: React.FC<{
         })}
       </div>
       {(destaques?.length ?? 0) > 0 && (
-        <div className="mt-2 flex items-center gap-1.5 border-t border-gray-100 dark:border-dark-border pt-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+        <div className="mt-1.5 flex items-center gap-1.5 border-t border-gray-100 dark:border-dark-border pt-1.5 text-[10px] text-gray-500 dark:text-dark-text-secondary">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
           Datas das parcelas
         </div>
