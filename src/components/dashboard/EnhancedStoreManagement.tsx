@@ -89,7 +89,10 @@ interface StoreStats {
   totalAmount: number;
   receivedAmount: number;
   pendingAmount: number;
+  /** Desconto negociado (sem a perda, que vem em perdaAmount). */
   discountAmount: number;
+  /** Item 102: baixado como perda no Caixa Geral do Ciclone. */
+  perdaAmount: number;
   overdueAmount: number; // saldo em aberto de parcelas já vencidas
   overdueTitles: number; // nº de parcelas vencidas com saldo
   /** Quantos clientes/vendas/títulos têm saldo em aberto (por parcela). */
@@ -348,7 +351,8 @@ const EnhancedStoreManagement: React.FC = () => {
         totalAmount: comp.vendido,
         receivedAmount: comp.recebido,
         pendingAmount: comp.emAberto,
-        discountAmount: comp.desconto,
+        discountAmount: comp.desconto - comp.perda,
+        perdaAmount: comp.perda,
         overdueAmount: comp.vencido,
         overdueTitles,
         openCounts: {
@@ -803,6 +807,20 @@ const EnhancedStoreManagement: React.FC = () => {
                           {formatCurrency(store.discountAmount)}
                         </span>
                       </div>
+                      {store.perdaAmount > 0.01 && (
+                        <div
+                          className="flex items-center justify-between gap-1.5 min-w-0"
+                          title="Baixado no Caixa Geral do Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
+                        >
+                          <span className="flex items-center gap-1 min-w-0 text-gray-500 dark:text-dark-text-secondary">
+                            <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-amber-500" />
+                            <span className="truncate">perda</span>
+                          </span>
+                          <span className="shrink-0 text-amber-700 dark:text-amber-400">
+                            {formatCurrency(store.perdaAmount)}
+                          </span>
+                        </div>
+                      )}
                     </div>
                     <ContagemMini c={store.paidCounts} />
                   </div>

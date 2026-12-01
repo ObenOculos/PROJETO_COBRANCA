@@ -38,6 +38,7 @@ import {
   clientStoresForDisplay,
   hasInstallmentBalance,
   round2,
+  valorPerda,
 } from "../../filters/clientStatus";
 import { parseAndNormalizeDate } from "../../filters/dates";
 import {
@@ -175,8 +176,7 @@ const StatusBadge: React.FC<{
 // Item 102: parte da parcela baixada como perda no CAIXA GERAL do Ciclone
 // (o sync grava em valor_perda; ja esta dentro de `desconto`). Nao e
 // pagamento: a etiqueta deixa isso claro no lugar de "desc."/"Pago".
-const perdaDaParcela = (installment: Pick<Collection, "valor_perda">) =>
-  Number(installment.valor_perda) || 0;
+const perdaDaParcela = valorPerda;
 
 const TEXTO_PERDA =
   "Baixado no Caixa Geral do Ciclone como perda: o título saiu da cobrança, mas o dinheiro não entrou.";

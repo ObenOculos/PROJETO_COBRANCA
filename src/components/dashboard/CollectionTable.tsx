@@ -37,6 +37,7 @@ import {
 import {
   clientBalanceSplit,
   getClientPaymentStatus,
+  valorPerda,
 } from "../../filters/clientStatus";
 import { SaldoAberto } from "../common/SaldoAberto";
 import { countVendas, resolveSaleKey } from "../../filters/sales";
@@ -1429,16 +1430,42 @@ export const CollectionTable = React.forwardRef<
                               {formatCurrency(clientGroup.totalReceived)}
                             </span>
                           )}
-                          {!!clientGroup.totalDiscount &&
-                            clientGroup.totalDiscount > 0 && (
-                              <span
-                                title="Desconto já dado"
-                                className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-400 border border-blue-200/20"
-                              >
-                                <TrendingDown className="h-3 w-3 mr-1.5" />
-                                {formatCurrency(clientGroup.totalDiscount)}
-                              </span>
-                            )}
+                          {(() => {
+                            // Item 102: a perda (Caixa Geral) sai do chip de
+                            // desconto e ganha o seu.
+                            const perda = clientGroup.sales.reduce(
+                              (soma, venda) =>
+                                soma +
+                                venda.installments.reduce(
+                                  (s2, i) => s2 + valorPerda(i),
+                                  0,
+                                ),
+                              0,
+                            );
+                            const desconto =
+                              (clientGroup.totalDiscount || 0) - perda;
+                            return (
+                              <>
+                                {desconto > 0.01 && (
+                                  <span
+                                    title="Desconto já dado"
+                                    className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-100 dark:bg-blue-900/20 text-blue-800 dark:text-blue-400 border border-blue-200/20"
+                                  >
+                                    <TrendingDown className="h-3 w-3 mr-1.5" />
+                                    {formatCurrency(desconto)}
+                                  </span>
+                                )}
+                                {perda > 0.01 && (
+                                  <span
+                                    title="Baixado no Caixa Geral do Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
+                                    className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-400 border border-amber-300"
+                                  >
+                                    Perda {formatCurrency(perda)}
+                                  </span>
+                                )}
+                              </>
+                            );
+                          })()}
                           {/* Vencido x a vencer (padrao, ver SaldoAberto). */}
                           <SaldoAberto
                             saldo={clientBalanceSplit(clientGroup, acordoAtivoOverdueMap)}

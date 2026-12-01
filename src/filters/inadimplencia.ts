@@ -25,6 +25,7 @@
 import { Collection } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
 import { addDiasStr } from "./periodo";
+import { valorPerda } from "./clientStatus";
 
 export const INADIMPLENCIA_A_PARTIR_DIAS = 3;
 export const INADIMPLENCIA_CORTE_DIAS = INADIMPLENCIA_A_PARTIR_DIAS - 1;
@@ -301,7 +302,10 @@ export const periodoAnterior = (
 export interface ComposicaoCarteira {
   vendido: number;
   recebido: number;
+  /** Inclui a perda (abaixo): tudo que encerrou sem dinheiro. */
   desconto: number;
+  /** Item 102: parte do desconto baixada como perda no Caixa Geral. */
+  perda: number;
   aVencer: number;
   atrasoRecente: number;
   inadJanela: number;
@@ -322,12 +326,14 @@ export const composicaoCarteira = (
   const atrasoDias = opcoes.atrasoDias ?? calculateOverdueDays;
   let vendido = 0;
   let desconto = 0;
+  let perda = 0;
   let aVencer = 0;
   let atrasoRecente = 0;
   let inadTotal = 0;
   titulos.forEach((c) => {
     vendido += Number(c.valor_original || 0);
     desconto += Number(c.desconto || 0);
+    perda += valorPerda(c);
     const aberto = saldoAberto(c);
     if (aberto <= 0.01) return;
     const atraso = atrasoDias(c.data_vencimento);
@@ -344,6 +350,7 @@ export const composicaoCarteira = (
     vendido,
     recebido: vendido - desconto - emAberto,
     desconto,
+    perda,
     aVencer,
     atrasoRecente,
     inadJanela,

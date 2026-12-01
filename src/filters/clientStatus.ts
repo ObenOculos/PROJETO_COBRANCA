@@ -94,6 +94,14 @@ export const hasInstallmentBalance = (
   );
 
 /**
+ * Item 102: parte do `desconto` que foi baixada como PERDA no Caixa Geral do
+ * Ciclone (gravada pelo sync em `valor_perda`). Nao e dinheiro nem desconto
+ * negociado: a tela mostra "Baixado como perda" separado do desconto.
+ */
+export const valorPerda = (c: Pick<Collection, "valor_perda">): number =>
+  Number(c.valor_perda) || 0;
+
+/**
  * Parcela com saldo, recortada por vencimento (de..ate, YYYY-MM-DD; vazio =
  * sem limite daquele lado). Fonte unica do Resumo por Cobrador e do card
  * Valores da Atribuicao de Cobradores com filtro de vencimento -- antes cada
