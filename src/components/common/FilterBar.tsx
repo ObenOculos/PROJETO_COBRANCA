@@ -207,7 +207,8 @@ const FilterBar: React.FC<FilterBarProps> = ({
     if ("maxAmount" in patch) next.maxAmount = patch.maxAmount;
     if ("store" in patch) next.store = patch.store || undefined;
     if ("collector" in patch) next.collector = patch.collector || undefined;
-    if ("city" in patch) next.city = patch.city || undefined;
+    if ("city" in patch)
+      next.city = patch.city && patch.city.length ? patch.city : undefined;
     if ("neighborhood" in patch)
       next.neighborhood = patch.neighborhood || undefined;
     if ("visitsOnly" in patch) next.visitsOnly = patch.visitsOnly || undefined;
@@ -232,7 +233,10 @@ const FilterBar: React.FC<FilterBarProps> = ({
 
   const panelOptions = {
     stores: withSelected(collectorStores, filters.store),
-    cities: withSelected(collectorCities, filters.city),
+    cities: (filters.city ?? []).reduce(
+      (lista, c) => withSelected(lista, c),
+      collectorCities,
+    ),
     cityCounts: collectorCityCounts,
     neighborhoods: withSelected(collectorNeighborhoods, filters.neighborhood),
     // Cobradores facetados: apenas os presentes no conjunto atual (mais o
@@ -275,9 +279,9 @@ const FilterBar: React.FC<FilterBarProps> = ({
       label: `Cobrador: ${collectors.find((c) => c.id === filters.collector)?.name ?? ""}`,
       onClear: () => onFilterChange({ ...filters, collector: undefined }),
     });
-  if (filters.city)
+  if (filters.city && filters.city.length > 0)
     activeFilterChips.push({
-      label: `Cidade: ${filters.city}`,
+      label: `Cidade: ${filters.city.length <= 2 ? filters.city.join(", ") : `${filters.city.length} cidades`}`,
       onClear: () => onFilterChange({ ...filters, city: undefined }),
     });
   if (filters.neighborhood)

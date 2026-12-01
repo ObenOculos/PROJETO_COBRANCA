@@ -32,7 +32,8 @@ export interface FilterValues {
   aging?: string;
   // Status de atribuicao (Atribuicao) -> "" | "with_collector" | "without_collector".
   assignment?: string;
-  city?: string;
+  /** Uma ou mais cidades (01/12). */
+  city?: string[];
   neighborhood?: string;
   store?: string;
   situacao?: string;

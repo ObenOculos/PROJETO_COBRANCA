@@ -16,6 +16,18 @@ import { NOT_SCHEDULED_FILTER_VALUE } from "../config/visitStatus";
 import { documentoCombina } from "./documento";
 
 /** Forma minima de cliente que os predicados precisam para filtrar. */
+
+/** Filtro de cidade com varias cidades (01/12). Aceita tambem o formato
+ * antigo (uma string) por seguranca. Vazio/ausente = todas. */
+export const cidadeCombina = (
+  cidade: string | null | undefined,
+  filtro: string[] | string | null | undefined,
+): boolean => {
+  if (!filtro || filtro.length === 0) return true;
+  const lista = Array.isArray(filtro) ? filtro : [filtro];
+  return !!cidade && lista.includes(cidade);
+};
+
 export interface FilterableClient {
   cliente?: string | null;
   documento: string;
@@ -36,7 +48,8 @@ export interface ClientFilters {
   search?: string;
   collector?: string;
   assignment?: AssignmentFilter;
-  city?: string;
+  /** Uma ou mais cidades (01/12); vazio = todas. */
+  city?: string[];
   neighborhood?: string;
   store?: string;
   /** Valor de situacao, ou a marca especial "empty" para sem situacao. */
@@ -305,7 +318,7 @@ export const clientMatchesFilters = (
     matchesSearch(client, filters.search) &&
     (!filters.collector || client.collectorId === filters.collector) &&
     matchesAssignment(client, filters.assignment) &&
-    (!filters.city || client.cidade === filters.city) &&
+    cidadeCombina(client.cidade, filters.city) &&
     (!filters.neighborhood || client.bairro === filters.neighborhood) &&
     (!filters.store ||
       client.collections.some((c) => c.nome_da_loja === filters.store)) &&

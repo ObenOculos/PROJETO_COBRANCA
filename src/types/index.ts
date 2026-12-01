@@ -1049,7 +1049,8 @@ export interface FilterOptions {
   dueDate?: string;
   collector?: string;
   store?: string;
-  city?: string;
+  /** Uma ou mais cidades (01/12). */
+  city?: string[];
   neighborhood?: string;
   search?: string;
   dateFrom?: string;

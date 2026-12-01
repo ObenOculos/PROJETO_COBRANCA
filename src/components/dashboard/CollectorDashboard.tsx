@@ -3599,7 +3599,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
       : sortedCities.slice(0, 4);
 
     const handleCityClick = (city: string) => {
-      setFilters((prevFilters) => ({ ...prevFilters, city: city }));
+      setFilters((prevFilters) => ({ ...prevFilters, city: [city] }));
       if (onTabChange) {
         onTabChange("collections");
       }

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import CampoData from "../common/CampoData";
 import {
   AlertCircle,
@@ -13,6 +13,8 @@ import {
   CalendarRange,
   ClipboardList,
   CalendarCheck,
+  Check,
+  ChevronDown,
 } from "lucide-react";
 import { VISIT_OUTCOME_OPTIONS } from "../../config/visitOutcomes";
 import { VISIT_STATUS_OPTIONS } from "../../config/visitStatus";
@@ -107,6 +109,121 @@ const DateInput: React.FC<{
     className={className}
   />
 );
+
+/** Cidades com caixas de marcar (01/12): uma, varias ou todas (nenhuma
+ * marcada). Mostra quantos clientes tem cada cidade. */
+const CidadesSelect: React.FC<{
+  cidades: string[];
+  contagem?: Record<string, number>;
+  valor: string[];
+  onChange: (v: string[]) => void;
+}> = ({ cidades, contagem, valor, onChange }) => {
+  const [aberto, setAberto] = useState(false);
+  const [busca, setBusca] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!aberto) {
+      setBusca("");
+      return;
+    }
+    const fechar = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setAberto(false);
+    };
+    document.addEventListener("mousedown", fechar);
+    return () => document.removeEventListener("mousedown", fechar);
+  }, [aberto]);
+  const marcadas = new Set(valor);
+  const rotulo =
+    valor.length === 0
+      ? "Todas as cidades"
+      : valor.length === 1
+        ? valor[0]
+        : `${valor.length} cidades`;
+  const sem = (t: string) =>
+    t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  const termo = sem(busca.trim());
+  // Marcadas primeiro, para nao se perderem numa lista longa.
+  const visiveis = cidades
+    .filter((c) => !termo || sem(c).includes(termo))
+    .sort((a, b) => Number(marcadas.has(b)) - Number(marcadas.has(a)));
+  const alternar = (c: string) =>
+    onChange(marcadas.has(c) ? valor.filter((v) => v !== c) : [...valor, c]);
+  const qtd = (c: string) =>
+    contagem && contagem[c] != null ? contagem[c].toLocaleString("pt-BR") : null;
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        id="filter-city"
+        onClick={() => setAberto((v) => !v)}
+        aria-expanded={aberto}
+        className={`${selectClass} flex items-center justify-between gap-2 text-left`}
+      >
+        <span className="truncate">{rotulo}</span>
+        <ChevronDown className="h-4 w-4 shrink-0 text-gray-400" />
+      </button>
+      {aberto && (
+        <div className="absolute z-30 mt-1 w-full min-w-[14rem] max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg py-1">
+          {cidades.length > 8 && (
+            <div className="sticky top-0 z-10 bg-white dark:bg-dark-bg-secondary px-2 pb-1 pt-0.5">
+              <input
+                type="text"
+                value={busca}
+                onChange={(e) => setBusca(e.target.value)}
+                placeholder="Buscar cidade..."
+                autoFocus
+                className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg px-2.5 py-1.5 text-sm dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500/50"
+              />
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => onChange([])}
+            className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left hover:bg-gray-50 dark:hover:bg-dark-bg"
+          >
+            <span
+              className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${valor.length === 0 ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 dark:border-dark-border"}`}
+            >
+              {valor.length === 0 && <Check className="h-3 w-3" />}
+            </span>
+            <span className="font-medium text-gray-900 dark:text-dark-text">
+              Todas as cidades
+            </span>
+          </button>
+          <div className="my-1 border-t border-gray-100 dark:border-dark-border" />
+          {visiveis.map((c) => {
+            const on = marcadas.has(c);
+            return (
+              <button
+                key={c}
+                type="button"
+                onClick={() => alternar(c)}
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left hover:bg-gray-50 dark:hover:bg-dark-bg"
+              >
+                <span
+                  className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 dark:border-dark-border"}`}
+                >
+                  {on && <Check className="h-3 w-3" />}
+                </span>
+                <span className="min-w-0 flex-1 truncate text-gray-800 dark:text-dark-text">
+                  {c}
+                </span>
+                {qtd(c) && (
+                  <span className="text-xs tabular-nums text-gray-400 dark:text-dark-text-secondary">
+                    {qtd(c)}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+          {visiveis.length === 0 && (
+            <p className="px-3 py-2 text-xs text-gray-500">Nenhuma cidade.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};
 
 /**
  * Painel de filtros avancados compartilhado. Renderiza o grid de campos de
@@ -212,17 +329,12 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             label="Cidade"
             htmlFor="filter-city"
           >
-            {renderSelect(
-              "city",
-              "Todas as cidades",
-              cities.map((v) => ({
-                value: v,
-                label:
-                  cityCounts && cityCounts[v] != null
-                    ? `${v} (${cityCounts[v].toLocaleString("pt-BR")})`
-                    : v,
-              })),
-            )}
+            <CidadesSelect
+              cidades={cities}
+              contagem={cityCounts}
+              valor={values.city ?? []}
+              onChange={(v) => onChange({ city: v.length ? v : undefined })}
+            />
           </Field>
         )}
 
@@ -236,7 +348,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
               "neighborhood",
               "Todos os bairros",
               toOptions(neighborhoods),
-              { disabled: !values.city },
+              { disabled: !values.city?.length },
             )}
           </Field>
         )}

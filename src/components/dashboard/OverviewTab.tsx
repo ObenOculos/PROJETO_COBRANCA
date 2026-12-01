@@ -447,7 +447,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
     );
 
     const handleCityClick = (city: string) => {
-      setFilters((prevFilters) => ({ ...prevFilters, city: city }));
+      setFilters((prevFilters) => ({ ...prevFilters, city: [city] }));
       setActiveTab("collections");
     };
 

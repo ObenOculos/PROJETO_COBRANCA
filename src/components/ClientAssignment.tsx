@@ -280,7 +280,7 @@ export const ClientAssignment = React.memo(
     const [filterStatus, setFilterStatus] = useState<string>(
       initialAssignmentFilter ?? "",
     ); // 'with_collector', 'without_collector', ''
-    const [filterCity, setFilterCity] = useState<string>("");
+    const [filterCity, setFilterCity] = useState<string[]>([]);
     const [filterNeighborhood, setFilterNeighborhood] = useState<string>("");
     const [filterStore, setFilterStore] = useState<string>("");
     const [filterSituacao, setFilterSituacao] = useState<string>("");
@@ -484,10 +484,10 @@ export const ClientAssignment = React.memo(
           onClear: () => setFilterStatus(""),
         });
       }
-      if (filterCity) {
+      if (filterCity.length > 0) {
         chips.push({
-          label: `Cidade: ${filterCity}`,
-          onClear: () => setFilterCity(""),
+          label: `Cidade: ${filterCity.length <= 2 ? filterCity.join(", ") : `${filterCity.length} cidades`}`,
+          onClear: () => setFilterCity([]),
         });
       }
       if (filterNeighborhood) {
@@ -1290,7 +1290,7 @@ export const ClientAssignment = React.memo(
       setSearchTerm("");
       setFilterCollector("");
       setFilterStatus("");
-      setFilterCity("");
+      setFilterCity([]);
       setFilterNeighborhood("");
       setFilterStore("");
       setFilterSituacao("");
@@ -1336,7 +1336,7 @@ export const ClientAssignment = React.memo(
     const handleFilterPanelChange = (patch: Partial<FilterValues>) => {
       if ("assignment" in patch) setFilterStatus(patch.assignment ?? "");
       if ("city" in patch) {
-        setFilterCity(patch.city ?? "");
+        setFilterCity(patch.city ?? []);
         setFilterNeighborhood(""); // dependencia: trocar cidade reseta o bairro
       }
       if ("neighborhood" in patch)

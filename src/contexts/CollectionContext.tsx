@@ -76,6 +76,7 @@ import {
 } from "../filters/clientStatus";
 import { jurosDosEstornos, resolveSaleKey } from "../filters/sales";
 import { documentoCombina } from "../filters/documento";
+import { cidadeCombina } from "../filters/predicates";
 import { toYYYYMMDD } from "../filters/dates";
 import {
   ClientesRegistry,
@@ -3208,8 +3209,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       filtered = filtered.filter((c) => c.nome_da_loja === filters.store);
     }
 
-    if (filters.city) {
-      filtered = filtered.filter((c) => c.cidade === filters.city);
+    if (filters.city && filters.city.length > 0) {
+      filtered = filtered.filter((c) => cidadeCombina(c.cidade, filters.city));
     }
 
     if (filters.neighborhood) {
