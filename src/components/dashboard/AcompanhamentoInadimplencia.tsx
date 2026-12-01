@@ -622,7 +622,7 @@ const CardVisual: React.FC<{
         </div>
       )}
       <div className="relative mt-2 mb-4">
-        <div className="h-3 rounded-full bg-gray-300/70 dark:bg-dark-border overflow-hidden">
+        <div className="h-3 rounded-full bg-gray-300/70 dark:bg-dark-border border border-gray-400/60 dark:border-gray-600 overflow-hidden">
           {!carregando && (
             <div
               className={`h-full rounded-full ${t.barra}`}

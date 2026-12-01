@@ -780,7 +780,7 @@ const BarraReferencia: React.FC<{
     `${Math.max(0, Math.min(100, (v / escala) * 100))}%`;
   return (
     <div className="relative mt-2 mb-4">
-      <div className="h-3 rounded-full bg-gray-300/70 dark:bg-dark-border overflow-hidden">
+      <div className="h-3 rounded-full bg-gray-300/70 dark:bg-dark-border border border-gray-400/60 dark:border-gray-600 overflow-hidden">
         <div
           className={`h-full rounded-full ${cor}`}
           style={{ width: pos(pct) }}
