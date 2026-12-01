@@ -721,11 +721,6 @@ const ConferenciaRecebimentos: React.FC = () => {
 
   const resumo = useMemo(() => {
     const r = {
-      base: 0,
-      app: 0,
-      cedrus: 0,
-      loja: 0,
-      juros: 0,
       comConversa: 0,
       porGrupo: {
         acao: 0,
@@ -746,11 +741,6 @@ const ConferenciaRecebimentos: React.FC = () => {
       } as Record<ConferenciaSituacao, number>,
     };
     escopo.forEach((c) => {
-      r.base += c.baseValor;
-      r.app += c.appValor;
-      r.cedrus += c.appCedrus;
-      r.loja += c.lojaAprovado;
-      r.juros += c.appJuros;
       const grupo = grupoDe(c);
       r.porGrupo[grupo]++;
       // Sub-chips de situacao contam so dentro do grupo escolhido.
@@ -781,6 +771,21 @@ const ConferenciaRecebimentos: React.FC = () => {
             Math.abs(a.appValor - a.baseValor),
       );
   }, [escopo, grupoFiltro, situacaoFiltro, soComConversa]);
+
+  // Totais do card = a lista que esta na tela (01/12: antes seguiam so o
+  // cobrador e a busca, e nao mudavam ao escolher grupo/situacao).
+  const totais = useMemo(() => {
+    const t = { base: 0, app: 0, cedrus: 0, loja: 0, juros: 0 };
+    lista.forEach((c) => {
+      t.base += c.baseValor;
+      t.app += c.appValor;
+      t.cedrus += c.appCedrus;
+      t.loja += c.lojaAprovado;
+      t.juros += c.appJuros;
+    });
+    return t;
+  }, [lista]);
+  const listaFiltrada = lista.length !== escopo.length;
 
   const escolherGrupo = (g: GrupoTela | "todos") => {
     setGrupoFiltro(g);
@@ -1084,14 +1089,20 @@ const ConferenciaRecebimentos: React.FC = () => {
           </div>
 
           {/* Totais do recorte: um card, tres colunas (26/11). A
-              diferenca e a resposta; base e app explicam. Notas em cinza. */}
+              diferenca e a resposta; base e app explicam. Notas em cinza.
+              Seguem os filtros da lista (01/12). */}
+          {listaFiltrada && (
+            <div className="-mb-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+              Totais dos {lista.length} clientes filtrados (de {escopo.length})
+            </div>
+          )}
           <div className="grid grid-cols-3 divide-x divide-gray-200 dark:divide-dark-border rounded-xl border border-gray-200 dark:border-dark-border bg-gray-100 dark:bg-dark-bg">
             <div className="px-3 sm:px-4 py-3">
               <div className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
                 Baixado na base
               </div>
               <div className="mt-1 text-lg sm:text-2xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
-                {formatCurrency(resumo.base)}
+                {formatCurrency(totais.base)}
               </div>
             </div>
             <div className="px-3 sm:px-4 py-3">
@@ -1101,20 +1112,20 @@ const ConferenciaRecebimentos: React.FC = () => {
               {/* Total com os juros: o mesmo valor do Desempenho no Resumo
                   por Cobrador. A diferenca ao lado usa so o principal. */}
               <div className="mt-1 text-lg sm:text-2xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
-                {formatCurrency(resumo.app + resumo.juros)}
+                {formatCurrency(totais.app + totais.juros)}
               </div>
               <div className="mt-0.5 space-y-0.5 text-[11px] leading-tight text-gray-500 dark:text-dark-text-secondary">
-                {resumo.cedrus !== 0 && (
-                  <div>{formatCurrency(resumo.cedrus)} do Cedrus</div>
+                {totais.cedrus !== 0 && (
+                  <div>{formatCurrency(totais.cedrus)} do Cedrus</div>
                 )}
-                {resumo.loja > 0 && (
+                {totais.loja > 0 && (
                   <div title="Pagos na loja depois da cobrança, aprovados em Correções: contam como registrados pelo cobrador.">
-                    {formatCurrency(resumo.loja)} pago na loja (aprovado)
+                    {formatCurrency(totais.loja)} pago na loja (aprovado)
                   </div>
                 )}
-                {Math.abs(resumo.juros) > 0.005 && (
+                {Math.abs(totais.juros) > 0.005 && (
                   <div title="Juros que o cobrador recebeu junto com as parcelas: entram no total (como no Desempenho do Resumo por Cobrador), mas ficam fora da diferença, porque a base só guarda o principal.">
-                    {formatCurrency(resumo.juros)} de juros (fora da diferença)
+                    {formatCurrency(totais.juros)} de juros (fora da diferença)
                   </div>
                 )}
               </div>
@@ -1124,11 +1135,11 @@ const ConferenciaRecebimentos: React.FC = () => {
                 Diferença{" "}
                 <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
                   (app − base
-                  {Math.abs(resumo.juros) > 0.005 ? ", sem os juros" : ""})
+                  {Math.abs(totais.juros) > 0.005 ? ", sem os juros" : ""})
                 </span>
               </div>
               <div className="mt-1 text-lg sm:text-2xl font-extrabold tracking-tight tabular-nums">
-                <Diferenca valor={resumo.app - resumo.base} />
+                <Diferenca valor={totais.app - totais.base} />
               </div>
             </div>
           </div>
