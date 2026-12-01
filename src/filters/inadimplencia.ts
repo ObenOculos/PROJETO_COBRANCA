@@ -17,10 +17,14 @@
 //   Quando a tela ja recorta por vencimento (filtro do usuario), passe
 //   `janelaDias: null` e vale o recorte dele.
 // - Desconto concedido reduz o saldo em aberto (nao e inadimplencia).
+// - Baixa como PERDA no Caixa Geral do Ciclone (item 102; valor_perda, que
+//   o sync grava DENTRO do desconto) e NAO paga: fica em aberto para sempre
+//   em toda conta deste arquivo (descontoConcedido). O saldo em aberto da
+//   carteira (Vencido x A vencer, composicaoCarteira) nao muda: o titulo
+//   saiu da cobranca. Mesma regra nas RPCs (migration 20261201000001).
 // - Cancelados/agrupados/renegociados ja chegam fora (isForaDaCobranca).
-// - Pendente (item 63 / pergunta 7 ao financeiro): baixa por PERCAS (perda)
-//   hoje vem do Ciclone como recebida e por isso conta como paga; o correto
-//   e contar como nao paga. Ajustar aqui quando o financeiro confirmar.
+// - Pendente (item 63): a forma PERCAS (99) do Ciclone ainda conta como
+//   recebida; quando entrar, cai em valor_perda e vale a mesma regra.
 
 import { Collection } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
@@ -40,6 +44,8 @@ export interface Inadimplencia {
   pct: number;
   /** Saldo em aberto das parcelas vencidas ha 1..corte dias (so atraso). */
   atrasoRecente: number;
+  /** Parte de naoPago que e perda (item 102): nao esta na carteira. */
+  perda: number;
 }
 
 export interface OpcoesInadimplencia {
@@ -51,6 +57,11 @@ export interface OpcoesInadimplencia {
   atrasoDias?: (vencimento: string | null | undefined) => number;
 }
 
+/** Desconto de verdade: o desconto sem a parte baixada como perda. */
+const descontoConcedido = (c: Collection) =>
+  Number(c.desconto || 0) - valorPerda(c);
+
+/** Saldo da carteira (o que ainda se cobra): perda ja saiu. */
 const saldoAberto = (c: Collection) =>
   Number(c.valor_original || 0) -
   Number(c.valor_recebido || 0) -
@@ -67,23 +78,28 @@ export const inadimplenciaDe = (
   let venceu = 0;
   let naoPago = 0;
   let atrasoRecente = 0;
+  let perda = 0;
   titulos.forEach((c) => {
     const atraso = atrasoDias(c.data_vencimento);
     if (atraso <= 0) return;
     if (janelaDias != null && atraso > janelaDias) return;
-    const aberto = saldoAberto(c);
+    const aberto = saldoAberto(c) + valorPerda(c);
     if (atraso <= corteDias) {
       if (aberto > 0.01) atrasoRecente += aberto;
       return;
     }
     venceu += Number(c.valor_original || 0);
-    if (aberto > 0.01) naoPago += aberto;
+    if (aberto > 0.01) {
+      naoPago += aberto;
+      perda += valorPerda(c);
+    }
   });
   return {
     venceu,
     naoPago,
     pct: venceu > 0 ? (naoPago / venceu) * 100 : 0,
     atrasoRecente,
+    perda,
   };
 };
 
@@ -108,11 +124,12 @@ export const inadimplenciaFotoEm = (
   let venceu = 0;
   let naoPago = 0;
   let atrasoRecente = 0;
+  let perda = 0;
   titulos.forEach((c) => {
     const v = c.data_vencimento?.slice(0, 10);
     if (!v || v < de || v >= dia) return;
     const original = Number(c.valor_original || 0);
-    const desconto = Number(c.desconto || 0);
+    const desconto = descontoConcedido(c);
     const pago = c.data_de_recebimento?.slice(0, 10) || null;
     const aberto =
       !pago || pago <= dia
@@ -123,13 +140,17 @@ export const inadimplenciaFotoEm = (
       return;
     }
     venceu += original;
-    if (aberto > 0.01) naoPago += aberto;
+    if (aberto > 0.01) {
+      naoPago += aberto;
+      perda += valorPerda(c);
+    }
   });
   return {
     venceu,
     naoPago,
     pct: venceu > 0 ? (naoPago / venceu) * 100 : 0,
     atrasoRecente,
+    perda,
   };
 };
 
@@ -177,7 +198,7 @@ export const safraDe = (
     const v = c.data_vencimento?.slice(0, 10);
     if (!v || v < de || v > ate || v >= hoje) return;
     const original = Number(c.valor_original || 0);
-    const desconto = Number(c.desconto || 0);
+    const desconto = descontoConcedido(c);
     const resto = Math.max(
       original - Number(c.valor_recebido || 0) - desconto,
       0,
@@ -256,7 +277,7 @@ export const recuperacaoDe = (
     const v = c.data_vencimento?.slice(0, 10);
     if (!v || v > venceuAte) return;
     const original = Number(c.valor_original || 0);
-    const desconto = Number(c.desconto || 0);
+    const desconto = descontoConcedido(c);
     const cheio = original - desconto;
     const resto = Math.max(original - Number(c.valor_recebido || 0) - desconto, 0);
     const pago = c.data_de_recebimento?.slice(0, 10) || null;
@@ -295,8 +316,8 @@ export const periodoAnterior = (
  *
  * Tudo por PARCELA (saldo aberto = original - recebido - desconto; saldo de
  * ate 1 centavo ou negativo conta como quitado, mesmo corte da
- * inadimplenciaDe). `inadJanela` e exatamente o `naoPago` da
- * inadimplencia do recorte; `inadAntigo` e o saldo com atraso > corte que
+ * inadimplenciaDe). `inadJanela` e o `naoPago` da inadimplencia do
+ * recorte sem a perda (item 102: a perda conta no %, nao na carteira); `inadAntigo` e o saldo com atraso > corte que
  * ficou fora da janela (zero sem janela).
  */
 export interface ComposicaoCarteira {
@@ -342,7 +363,8 @@ export const composicaoCarteira = (
     else inadTotal += aberto;
   });
   const inadimplencia = inadimplenciaDe(titulos, { ...opcoes, atrasoDias });
-  const inadJanela = inadimplencia.naoPago;
+  // So a parte que ainda se cobra (a perda entra no % mas nao na carteira).
+  const inadJanela = inadimplencia.naoPago - inadimplencia.perda;
   const inadAntigo = Math.max(0, inadTotal - inadJanela);
   const vencido = atrasoRecente + inadTotal;
   const emAberto = aVencer + vencido;
