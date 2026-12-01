@@ -296,6 +296,10 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     if (!status) return false;
     return Array.isArray(status) ? status.includes("pago") : status === "pago";
   })();
+  // Busca por nome/CPF/CNPJ tambem procura quem ja quitou tudo (30/11): sem
+  // isto, cliente sem saldo (ex.: baixado como perda) so aparecia depois de
+  // sair e voltar da aba, quando outra tela tinha carregado os quitados.
+  const filterHasSearch = (filters.search ?? "").trim().length >= 3;
 
   // O Relatorio do Caixa vive dentro da aba de cobrancas, mas soma recebimentos
   // do dia — inclui clientes que quitaram tudo. Entra na mesma regra.
@@ -318,7 +322,9 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const needsFullScope =
     tabNeedsFullScope ||
     (activeTab === "collections" &&
-      (collectionsView === "cash-report" || filterWantsSettledClients));
+      (collectionsView === "cash-report" ||
+        filterWantsSettledClients ||
+        filterHasSearch));
 
   // Motivo da promoção, pra quem clicou num filtro ou abriu uma aba entender
   // por que a tela parou pra carregar tudo em vez de só trocar de conteúdo.
@@ -328,7 +334,9 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
       ? "para montar o Relatório de Caixa"
       : filterWantsSettledClients
         ? "para mostrar os clientes que já quitaram tudo"
-        : "";
+        : filterHasSearch
+          ? "para procurar também os clientes que já quitaram tudo"
+          : "";
 
   useEffect(() => {
     // ensureSettledCollections cobre todo caso de needsFullScope: o
