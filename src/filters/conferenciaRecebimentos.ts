@@ -25,10 +25,10 @@ export const CONFERENCIA_JANELA_DIAS = 45;
 
 export const CONFERENCIA_SITUACAO_LABEL: Record<ConferenciaSituacao, string> = {
   confere: "Confere",
-  sem_registro_app: "Pagou sem registro no app",
+  sem_registro_app: "Sem nenhum registro no app",
   sem_baixa_base: "Registrado, sem baixa na base",
   app_maior: "App maior que a base",
-  base_maior: "Base maior que o app",
+  base_maior: "Registro a menor que a base",
   so_data: "Diferença só de data",
   pago_direto: "Pago direto (sem cobrador)",
 };
@@ -36,13 +36,13 @@ export const CONFERENCIA_SITUACAO_LABEL: Record<ConferenciaSituacao, string> = {
 export const CONFERENCIA_SITUACAO_DICA: Record<ConferenciaSituacao, string> = {
   confere: "Valor do app igual ao baixado na base.",
   sem_registro_app:
-    "A base baixou pagamento deste cliente e ninguém registrou no app (ex.: pagou na loja sem avisar o cobrador).",
+    "A base baixou pagamento e o app não tem NENHUM registro deste cliente no mês (ex.: pagou na loja sem avisar o cobrador).",
   sem_baixa_base:
     "O cobrador registrou e a base ainda não baixou neste período (baixa atrasada ou em outro mês).",
   app_maior:
     "O app tem mais que a base. Diferença pequena costuma ser juros (a base só guarda o principal).",
   base_maior:
-    "A base baixou mais do que o cobrador registrou (parcela paga sem registro ou registro a menor).",
+    "O cobrador registrou algo, mas MENOS do que a base baixou (ex.: registrou uma parcela e o cliente pagou duas).",
   so_data:
     "O mês não bate, mas de 45 dias antes a 45 dias depois base e app batem: a baixa ou o registro caiu no mês vizinho.",
   pago_direto:
@@ -105,7 +105,7 @@ export const CONFERENCIA_GRUPO_LABEL: Record<ConferenciaGrupo, string> = {
 };
 
 export const CONFERENCIA_GRUPO_DICA: Record<ConferenciaGrupo, string> = {
-  acao: "Pagou sem registro no app, registrado sem baixa na base ou base maior que o app.",
+  acao: "Sem nenhum registro no app, registro a menor que a base ou registrado sem baixa na base.",
   juros:
     "O app tem mais que a base. Diferença pequena costuma ser juros (a base só guarda o principal).",
   data: "O mês não bate, mas na janela de 45 dias antes e depois base e app batem: baixa ou registro no mês vizinho.",

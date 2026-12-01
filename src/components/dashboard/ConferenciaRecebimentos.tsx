@@ -9,6 +9,7 @@ import {
   FileText,
   Hourglass,
   Info,
+  Check,
   MessageCircle,
   Printer,
   Scale,
@@ -743,9 +744,11 @@ const ConferenciaRecebimentos: React.FC = () => {
     escopo.forEach((c) => {
       const grupo = grupoDe(c);
       r.porGrupo[grupo]++;
-      // Sub-chips de situacao contam so dentro do grupo escolhido.
+      // Sub-chips de situacao contam so dentro do grupo escolhido e, com
+      // "Com conversa" ligado, so quem tem conversa (01/12: a lista
+      // diminuia e as contagens nao).
       if (grupoFiltro === "todos" || grupo === grupoFiltro) {
-        r.porSituacao[c.situacao]++;
+        if (!soComConversa || c.loja?.conversa) r.porSituacao[c.situacao]++;
         if (
           c.loja?.conversa &&
           (situacaoFiltro === null || c.situacao === situacaoFiltro)
@@ -754,7 +757,7 @@ const ConferenciaRecebimentos: React.FC = () => {
       }
     });
     return r;
-  }, [escopo, grupoFiltro, situacaoFiltro]);
+  }, [escopo, grupoFiltro, situacaoFiltro, soComConversa]);
 
   const lista = useMemo(() => {
     return escopo
@@ -874,6 +877,14 @@ const ConferenciaRecebimentos: React.FC = () => {
     grupoFiltro === "todos" || grupoFiltro === "conferido"
       ? []
       : SITUACOES.filter((s) => CONFERENCIA_GRUPO[s] === grupoFiltro);
+  // Situacao sem ninguem some (01/12), a nao ser a escolhida.
+  const situacoesVisiveis = situacoesDoGrupo.filter(
+    (s) => resumo.porSituacao[s] > 0 || situacaoFiltro === s,
+  );
+  const totalSituacoes = situacoesDoGrupo.reduce(
+    (t, s) => t + resumo.porSituacao[s],
+    0,
+  );
 
   return (
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
@@ -1213,7 +1224,7 @@ const ConferenciaRecebimentos: React.FC = () => {
                 </button>
               )}
             </div>
-            {situacoesDoGrupo.length > 1 && (
+            {situacoesVisiveis.length > 1 && (
               <div className="flex flex-wrap gap-1.5">
                 <button
                   onClick={() => setSituacaoFiltro(null)}
@@ -1223,9 +1234,9 @@ const ConferenciaRecebimentos: React.FC = () => {
                       : "bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-200 dark:hover:bg-dark-border"
                   }`}
                 >
-                  Todas
+                  Todas ({totalSituacoes})
                 </button>
-                {situacoesDoGrupo.map((s) => (
+                {situacoesVisiveis.map((s) => (
                   <button
                     key={s}
                     onClick={() =>
@@ -1243,21 +1254,34 @@ const ConferenciaRecebimentos: React.FC = () => {
                 ))}
               </div>
             )}
+            {/* Interruptor que SE SOMA a situacao (01/12): separado por
+                uma linha e em outro formato, para nao parecer mais uma
+                opcao da mesma escolha. */}
             {(resumo.comConversa > 0 || soComConversa) && (
-              <button
-                onClick={() => setSoComConversa((v) => !v)}
-                title="Só clientes que conversaram com um cobrador nos 30 dias antes do pagamento (ex.: o cobrador tratou e o cliente pagou na loja)."
-                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium transition-colors ${
-                  soComConversa
-                    ? "bg-blue-600 text-white"
-                    : "bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-200 dark:hover:bg-dark-border"
-                }`}
-              >
-                <MessageCircle
-                  className={`h-3 w-3 ${soComConversa ? "" : "text-teal-600 dark:text-teal-400"}`}
-                />
-                Com conversa de cobrador ({resumo.comConversa})
-              </button>
+              <div className="flex items-center gap-2 sm:border-l sm:border-gray-200 sm:dark:border-dark-border sm:pl-3">
+                <button
+                  onClick={() => setSoComConversa((v) => !v)}
+                  aria-pressed={soComConversa}
+                  title="Só clientes que conversaram com um cobrador nos 30 dias antes do pagamento (ex.: o cobrador tratou e o cliente pagou na loja). Soma com a situação escolhida."
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-medium transition-colors ${
+                    soComConversa
+                      ? "border-teal-600 bg-teal-50 text-teal-800 dark:border-teal-500 dark:bg-teal-900/30 dark:text-teal-200"
+                      : "border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-50 dark:hover:bg-dark-border"
+                  }`}
+                >
+                  <span
+                    className={`flex h-3.5 w-3.5 items-center justify-center rounded border ${
+                      soComConversa
+                        ? "border-teal-600 bg-teal-600 text-white"
+                        : "border-gray-300 dark:border-dark-border"
+                    }`}
+                  >
+                    {soComConversa && <Check className="h-2.5 w-2.5" />}
+                  </span>
+                  <MessageCircle className="h-3 w-3 text-teal-600 dark:text-teal-400" />
+                  Só com conversa de cobrador ({resumo.comConversa})
+                </button>
+              </div>
             )}
           </div>
 
