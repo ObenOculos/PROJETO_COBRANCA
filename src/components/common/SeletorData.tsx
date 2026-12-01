@@ -192,7 +192,9 @@ const SeletorData: React.FC<{
       </div>
       <div className="grid grid-cols-7 gap-y-0.5 text-center">
         {dias.map((d, i) => {
-          if (!d) return <div key={i} />;
+          // Casa vazia com a mesma altura do dia: senao a linha toda vazia
+          // (fim de mes curto) some e o calendario muda de tamanho.
+          if (!d) return <div key={i} className="h-10 sm:h-8" />;
           const bloqueado = (!!min && d < min) || (!!max && d > max);
           const escolhido = d === valor;
           const ehHoje = d === hoje;
