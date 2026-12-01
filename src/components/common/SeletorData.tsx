@@ -117,7 +117,9 @@ const SeletorData: React.FC<{
     const total = new Date(mes.y, mes.m + 1, 0).getDate();
     const lista: (string | null)[] = Array.from({ length: inicio }, () => null);
     for (let d = 1; d <= total; d++) lista.push(ymd(mes.y, mes.m, d));
-    while (lista.length % 7 !== 0) lista.push(null);
+    // Sempre 6 linhas (42 casas): o calendario nao muda de altura entre
+    // meses de 4, 5 ou 6 semanas.
+    while (lista.length < 42) lista.push(null);
     return lista;
   }, [mes]);
 
