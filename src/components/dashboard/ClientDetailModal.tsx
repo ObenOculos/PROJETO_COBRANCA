@@ -12,7 +12,6 @@ import {
   MessageCircle,
   PhoneCall,
   Handshake,
-  Calculator,
   MoreHorizontal,
   Store,
   Copy,
@@ -69,7 +68,6 @@ import {
   USER_TYPE_LABELS,
   isWalletCollectorType,
   podeFazerAcordo,
-  podeSimularAcordo,
 } from "../../config/profiles";
 
 interface ClientDetailModalProps {
@@ -663,19 +661,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
   const mostrarAcordo =
     podeFazerAcordo(userType) && (!!acordoAtivo || hasRealPendingValue);
-  // Externo (01/12): o acordo dele comeca na simulacao (botoes, sem digitar
-  // desconto) -- "Fazer acordo" abre ela, e nao ha botao separado.
-  const acordoPelaSimulacao = userType === "collector";
+  // O acordo comeca na simulacao para todos (01/12): "Fazer acordo" abre
+  // ela, e nao ha botao "Simular" separado.
   const abrirAcordo = () => {
     if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
-    else if (acordoPelaSimulacao) setIsSimularOpen(true);
-    else setIsAcordoOpen(true);
+    else setIsSimularOpen(true);
   };
-  const mostrarSimular =
-    podeSimularAcordo(userType) &&
-    hasRealPendingValue &&
-    !acordoAtivo &&
-    !acordoPelaSimulacao;
   const temRecebido = clientSales.some((sale) => sale.totalReceived > 0);
   // Gestor sempre tem o menu (marcar/desmarcar "Paga em cheque").
   const mostrarMenuMais =
@@ -983,7 +974,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 mostrarAtender ||
                 mostrarReceber ||
                 mostrarAcordo ||
-                mostrarSimular ||
                 mostrarMenuMais;
               if (!mostrarLancarComo && !temBotoes) return null;
               return (
@@ -1028,17 +1018,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         >
                           <Handshake className="h-4 w-4 text-amber-600" />
                           {acordoAtivo ? "Ver acordo" : "Fazer acordo"}
-                        </button>
-                      )}
-                      {mostrarSimular && (
-                        <button
-                          type="button"
-                          onClick={() => setIsSimularOpen(true)}
-                          className="flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 text-gray-700 bg-white rounded-lg hover:bg-gray-50 text-sm font-medium"
-                          title="Ver quanto fica o acordo (entrada, parcelas, diário/semanal/mensal) sem gravar nada"
-                        >
-                          <Calculator className="h-4 w-4 text-amber-600" />
-                          Simular acordo
                         </button>
                       )}
                       {mostrarMenuMais && (
@@ -1854,7 +1833,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           {(mostrarAtender ||
             mostrarReceber ||
             mostrarAcordo ||
-            mostrarSimular ||
             mostrarMenuMais) && (
             <div className="sm:hidden shrink-0 border-t border-gray-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             {seletorLancarComo && <div className="mb-2">{seletorLancarComo}</div>}
@@ -1894,17 +1872,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   aria-label={acordoAtivo ? "Ver acordo" : "Fazer acordo"}
                 >
                   <Handshake className="h-5 w-5" />
-                </button>
-              )}
-              {mostrarSimular && (
-                <button
-                  type="button"
-                  onClick={() => setIsSimularOpen(true)}
-                  className="flex items-center justify-center w-11 h-11 rounded-xl border border-gray-200 text-amber-600 bg-white shrink-0"
-                  title="Simular acordo"
-                  aria-label="Simular acordo"
-                >
-                  <Calculator className="h-5 w-5" />
                 </button>
               )}
               <div className="flex-1 flex items-center justify-end gap-2 min-w-0">

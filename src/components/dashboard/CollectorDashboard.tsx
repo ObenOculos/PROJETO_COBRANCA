@@ -117,7 +117,8 @@ import CancelContactModal from "./CancelContactModal";
 import ContactScheduler from "./ContactScheduler";
 import MeuDesempenho, { FiltroDesempenho } from "./MeuDesempenho";
 import ClientDetailModal from "./ClientDetailModal";
-import AcordoModal from "./AcordoModal";
+import AcordoModal, { type SimulacaoAcordo } from "./AcordoModal";
+import SimularAcordoModal from "./SimularAcordoModal";
 import AcordoDetailModal from "./AcordoDetailModal";
 
 // Lucide so tem icones genericos (sem logos de marca); o WhatsApp precisa
@@ -3153,6 +3154,10 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
   const [selectedClientForDetail, setSelectedClientForDetail] =
     useState<any>(null);
   const [isAcordoModalOpen, setIsAcordoModalOpen] = useState(false);
+  // O acordo comeca na simulacao (01/12, igual a Ficha).
+  const [isSimularAcordoOpen, setIsSimularAcordoOpen] = useState(false);
+  const [simulacaoAcordo, setSimulacaoAcordo] =
+    useState<SimulacaoAcordo | null>(null);
   const [selectedClientForAcordo, setSelectedClientForAcordo] =
     useState<ClientGroup | null>(null);
   const [selectedAcordoId, setSelectedAcordoId] = useState<string | null>(
@@ -3931,7 +3936,8 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
             setSelectedAcordoId(ativo.id);
           } else {
             setSelectedClientForAcordo(client);
-            setIsAcordoModalOpen(true);
+            setSimulacaoAcordo(null);
+            setIsSimularAcordoOpen(true);
           }
         }}
       />
@@ -4447,15 +4453,33 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
         />
       )}
 
+      {isSimularAcordoOpen && selectedClientForAcordo && (
+        <SimularAcordoModal
+          client={selectedClientForAcordo}
+          onClose={() => {
+            setIsSimularAcordoOpen(false);
+            setSelectedClientForAcordo(null);
+          }}
+          onFecharAcordo={(sim) => {
+            setSimulacaoAcordo(sim);
+            setIsSimularAcordoOpen(false);
+            setIsAcordoModalOpen(true);
+          }}
+        />
+      )}
+
       {isAcordoModalOpen && selectedClientForAcordo && (
         <AcordoModal
           client={selectedClientForAcordo}
+          simulacao={simulacaoAcordo}
           onClose={() => {
             setIsAcordoModalOpen(false);
+            setSimulacaoAcordo(null);
             setSelectedClientForAcordo(null);
           }}
           onSuccess={() => {
             setIsAcordoModalOpen(false);
+            setSimulacaoAcordo(null);
             setSelectedClientForAcordo(null);
             setVersaoRegistros((v) => v + 1);
           }}

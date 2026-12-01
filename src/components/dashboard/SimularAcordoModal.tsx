@@ -22,6 +22,7 @@ import { nomeCurtoLoja } from "../../config/lojas";
 import {
   dataDaParcela,
   DESCONTOS_EXTERNO,
+  opcoesDeDesconto,
   PARCELA_MINIMA,
   DescontoBase,
   dividirEmParcelas,
@@ -47,11 +48,15 @@ import type { SimulacaoAcordo } from "./AcordoModal";
  * gestor, desconto ate o maximo de quem simula. Nada e gravado; "Fechar
  * acordo com isto" abre o Fazer acordo ja preenchido.
  *
- * Cobrador externo (gestor, 01/12): quase nada para digitar. Desconto em
- * botoes (10..50%) SO sobre multa e juros, sem pedir liberacao; parcelas
- * numa lista de planos como simulador de emprestimo de banco (1 a 12 +
- * "outro numero"); so a entrada e digitada (comeca vazia). Para ele esta
- * tela e a porta do acordo: "Fechar acordo" vai direto a forma de pagamento.
+ * Mesmo desenho para todos os perfis (usuario, 01/12 -- nasceu para o
+ * cobrador externo): desconto em botoes, parcelas numa lista de planos como
+ * simulador de emprestimo de banco, so a entrada digitada (comeca vazia).
+ * Esta tela e a porta do acordo: "Fechar acordo" vai direto a forma de
+ * pagamento (cobrador interno: abre o Fazer acordo da etapa 1, preenchido --
+ * o fluxo antigo dele, usuario 01/12). O que muda por perfil e so a regra do desconto: externo ate
+ * 50% SO sobre multa e juros, sem liberacao; demais sobre o total, ate o
+ * maximo da configuracao/liberacao (+ "Outro"; acima disso, pedir
+ * liberacao); gestor sem limite.
  */
 const PLURAL: Record<Periodicidade, string> = {
   diaria: "diárias",
@@ -85,6 +90,7 @@ const SimularAcordoModal: React.FC<{
   const isGestor = user?.type === "manager";
   const externo = user?.type === "collector";
   const descontoBase: DescontoBase = externo ? "encargos" : "total";
+  const fluxoCompleto = user?.type === "internal_collector";
 
   const titulos = useMemo(
     () => titulosAbertosDoCliente(client, calculateOverdueDays),
@@ -141,8 +147,14 @@ const SimularAcordoModal: React.FC<{
     : externo
       ? 50
       : Math.max(acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0, liberado ?? 0);
-  const desconto = Math.min(Math.max(Number(descontoInput) || 0, 0), 100);
+  const desconto = Math.min(lerValor(descontoInput), 100);
   const descontoExcede = desconto > descontoMax + 0.001;
+  // Mesmo desenho para todos (01/12): botoes; quem nao e externo tem ainda
+  // "Outro" para digitar (acima do maximo = pedir liberacao ao gestor).
+  const opcoesDesconto = externo ? DESCONTOS_EXTERNO : opcoesDeDesconto(descontoMax);
+  const [outroAberto, setOutroAberto] = useState(false);
+  const descontoNaLista = opcoesDesconto.some((d) => Math.abs(d - desconto) < 0.001);
+  const mostrarOutro = !externo && (outroAberto || !descontoNaLista);
 
   const conta = useMemo(() => {
     let saldo = 0;
@@ -184,11 +196,8 @@ const SimularAcordoModal: React.FC<{
     if (!dataEditada) setPrimeiraData(primeiraDataSugerida(hoje, p));
   };
 
-  // Entrada acompanha o total (uma parte igual) ate o cobrador digitar.
-  // Externo: comeca vazia -- e o unico campo que ele digita.
-  const [entradaInput, setEntradaInput] = useState<string | null>(
-    externo ? "" : null,
-  );
+  // Entrada comeca vazia (01/12, todos): e o campo que se digita.
+  const [entradaInput, setEntradaInput] = useState<string | null>("");
   const entradaSugerida = dividirEmParcelas(conta.total, nParcelas + 1)[0] ?? 0;
   const entrada =
     entradaInput === null
@@ -196,7 +205,7 @@ const SimularAcordoModal: React.FC<{
       : lerValor(entradaInput);
   const entradaInvalida = !(entrada > 0) || entrada >= conta.total;
 
-  // Planos prontos (externo): todos com parcela de pelo menos
+  // Planos prontos: todos com parcela de pelo menos
   // PARCELA_MINIMA (decisao 01/12: "16x R$ 8,51" nao serve), no maximo 120.
   // A lista mostra 4 e o marcado; "ver mais" abre todos.
   const restoPlanos = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
@@ -221,8 +230,8 @@ const SimularAcordoModal: React.FC<{
     : planos.filter((p) => p.n <= 4 || p.n === nParcelas);
   // Plano marcado acima do possivel (entrada maior, desconto): cai no maior.
   useEffect(() => {
-    if (externo && nParcelas > maxPlanos) setNParcelas(maxPlanos);
-  }, [externo, nParcelas, maxPlanos]);
+    if (nParcelas > maxPlanos) setNParcelas(maxPlanos);
+  }, [nParcelas, maxPlanos]);
   const [titulosAbertos, setTitulosAbertos] = useState(false);
   const dataRef = useRef<HTMLInputElement | null>(null);
   const [verDatas, setVerDatas] = useState(false);
@@ -285,7 +294,12 @@ const SimularAcordoModal: React.FC<{
       titulos: Array.from(selecionados),
       descontoPercentual: desconto,
       descontoBase,
-      travada: externo,
+      // Tudo escolhido aqui: o Fazer acordo abre na forma de pagamento. Acima
+      // do maximo, abre na etapa do desconto, onde se pede a liberacao.
+      // Interno (usuario, 01/12): segue o fluxo antigo inteiro (etapa 1 em
+      // diante, ja preenchido) -- confere titulos, multa/juros e entrada.
+      travada: !descontoExcede && !fluxoCompleto,
+      pedirLiberacao: descontoExcede,
       parcelas: cronograma.map((p) => ({
         numero: p.numero,
         valor: p.valor,
@@ -302,9 +316,6 @@ const SimularAcordoModal: React.FC<{
     return () => document.removeEventListener("keydown", esc);
   }, [onClose]);
 
-  const todosMarcados =
-    titulosDaLoja.length > 0 &&
-    titulosDaLoja.every((t) => selecionados.has(t.collectionId));
 
   return (
     <div
@@ -312,18 +323,21 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`w-full ${externo ? "sm:max-w-lg md:max-w-4xl" : "sm:max-w-4xl"} h-[100dvh] sm:h-auto sm:max-h-[95vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`w-full sm:max-w-lg md:max-w-4xl h-[100dvh] sm:h-auto sm:max-h-[95vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}
         <div className="flex items-start justify-between gap-3 border-b border-gray-200 dark:border-dark-border px-4 sm:px-6 py-3">
           <div className="min-w-0">
-            <div className="flex items-center gap-2 text-base sm:text-lg font-semibold text-gray-900 dark:text-dark-text">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base sm:text-lg font-semibold text-gray-900 dark:text-dark-text">
               <Calculator className="h-5 w-5 text-amber-600" />
               Simular acordo
+              <span className="rounded-full border border-dashed border-amber-500 bg-amber-50 dark:bg-amber-900/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-300">
+                Simulação · nada é gravado
+              </span>
             </div>
             <div className="truncate text-xs text-gray-500 dark:text-dark-text-secondary">
-              {client.client} · simulação, nada é gravado
+              {client.client} · mostre ao cliente; se ele topar, feche o acordo
             </div>
           </div>
           <button
@@ -336,7 +350,6 @@ const SimularAcordoModal: React.FC<{
           </button>
         </div>
 
-        {externo ? (
         <div className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-6 md:items-start space-y-5 md:space-y-0">
           {/* Coluna 1 (no computador): total, desconto e entrada */}
           <div className="space-y-5">
@@ -364,21 +377,22 @@ const SimularAcordoModal: React.FC<{
                 className={`h-3.5 w-3.5 transition-transform ${titulosAbertos ? "rotate-180" : ""}`}
               />
             </button>
+            {lojas.length > 1 && (
+              <select
+                value={loja}
+                onChange={(e) => trocarLoja(e.target.value)}
+                aria-label="Loja (um acordo por loja)"
+                className={`${inputClass} mt-2`}
+              >
+                {lojas.map((l) => (
+                  <option key={l.loja} value={l.loja}>
+                    Loja {nomeCurtoLoja(l.loja) || "sem nome"} · {formatCurrency(l.saldo)}
+                  </option>
+                ))}
+              </select>
+            )}
             {titulosAbertos && (
               <div className="mt-2 space-y-2">
-                {lojas.length > 1 && (
-                  <select
-                    value={loja}
-                    onChange={(e) => trocarLoja(e.target.value)}
-                    className={inputClass}
-                  >
-                    {lojas.map((l) => (
-                      <option key={l.loja} value={l.loja}>
-                        {nomeCurtoLoja(l.loja) || "Sem loja"} · {formatCurrency(l.saldo)}
-                      </option>
-                    ))}
-                  </select>
-                )}
                 <div className="max-h-48 overflow-y-auto minimal-scrollbar rounded-lg border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
                   {titulosDaLoja.map((t) => {
                     const on = selecionados.has(t.collectionId);
@@ -402,7 +416,7 @@ const SimularAcordoModal: React.FC<{
                           {on && <Check className="h-3.5 w-3.5" />}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-dark-text">
-                          {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
+                          {t.saleLabel} · {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
                           {t.vencido && (
                             <span className="ml-1 text-red-600">({t.diasAtraso} d)</span>
                           )}
@@ -418,27 +432,81 @@ const SimularAcordoModal: React.FC<{
             )}
           </div>
 
-          {/* Desconto: so botoes */}
+          {/* Desconto: botoes (externo: so eles; demais: + "Outro") */}
           <div>
-            <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-              Desconto na multa e juros
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                {externo ? "Desconto na multa e juros" : "Desconto no total"}
+              </div>
+              {!externo && (
+                <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                  {isGestor
+                    ? "sem limite"
+                    : liberado != null && liberado >= descontoMax
+                      ? `até ${descontoMax}% (liberado pelo gestor)`
+                      : `até ${descontoMax}%`}
+                </span>
+              )}
             </div>
-            <div className="mt-1.5 grid grid-cols-6 gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg p-1">
-              {DESCONTOS_EXTERNO.map((d) => (
+            <div
+              className="mt-1.5 grid gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg p-1"
+              style={{
+                gridTemplateColumns: `repeat(${opcoesDesconto.length + (externo ? 0 : 1)}, minmax(0, 1fr))`,
+              }}
+            >
+              {opcoesDesconto.map((d) => (
                 <button
                   key={d}
                   type="button"
-                  onClick={() => setDescontoInput(String(d))}
+                  onClick={() => {
+                    setDescontoInput(String(d));
+                    setOutroAberto(false);
+                  }}
                   className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
-                    desconto === d
+                    !mostrarOutro && Math.abs(desconto - d) < 0.001
                       ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
                       : "text-gray-600 dark:text-dark-text-secondary"
                   }`}
                 >
-                  {d === 0 ? "Sem" : `${d}%`}
+                  {d === 0 ? "Sem" : `${String(d).replace(".", ",")}%`}
                 </button>
               ))}
+              {!externo && (
+                <button
+                  type="button"
+                  onClick={() => setOutroAberto(true)}
+                  className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
+                    mostrarOutro
+                      ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
+                      : "text-gray-600 dark:text-dark-text-secondary"
+                  }`}
+                >
+                  Outro
+                </button>
+              )}
             </div>
+            {mostrarOutro && (
+              <div className="relative mt-1.5">
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  aria-label="Desconto em %"
+                  value={descontoInput}
+                  onChange={(e) => setDescontoInput(e.target.value)}
+                  className={`${inputClass} pr-8 py-2.5 text-base font-semibold tabular-nums ${descontoExcede ? "border-amber-400" : ""}`}
+                />
+                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
+                  %
+                </span>
+              </div>
+            )}
+            {descontoExcede && (
+              <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                Passa do seu máximo ({descontoMax}%). Para fechar com este
+                desconto, peça a liberação ao gestor (botão embaixo).
+              </p>
+            )}
           </div>
 
           {/* Entrada: o unico campo digitado */}
@@ -637,284 +705,7 @@ const SimularAcordoModal: React.FC<{
           )}
           </div>
         </div>
-        ) : (
-          <div className="flex-1 overflow-y-auto minimal-scrollbar grid grid-cols-1 md:grid-cols-2 gap-5 px-4 sm:px-6 py-4">
-            {/* Coluna 1: o que entra e como paga */}
-            <div className="space-y-4">
-              {lojas.length > 1 && (
-                <div>
-                  <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    Loja (um acordo por loja)
-                  </label>
-                  <select
-                    value={loja}
-                    onChange={(e) => trocarLoja(e.target.value)}
-                    className={`${inputClass} mt-1`}
-                  >
-                    {lojas.map((l) => (
-                      <option key={l.loja} value={l.loja}>
-                        {nomeCurtoLoja(l.loja) || "Sem loja"} · {formatCurrency(l.saldo)}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    Títulos ({selecionados.size} de {titulosDaLoja.length})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelecionados(
-                        todosMarcados
-                          ? new Set()
-                          : new Set(titulosDaLoja.map((t) => t.collectionId)),
-                      )
-                    }
-                    className="text-xs font-medium text-blue-600 hover:text-blue-700"
-                  >
-                    {todosMarcados ? "Desmarcar todos" : "Marcar todos"}
-                  </button>
-                </div>
-                <div className="mt-1 max-h-44 overflow-y-auto minimal-scrollbar rounded-lg border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
-                  {titulosDaLoja.map((t) => {
-                    const on = selecionados.has(t.collectionId);
-                    return (
-                      <button
-                        key={t.collectionId}
-                        type="button"
-                        onClick={() =>
-                          setSelecionados((prev) => {
-                            const n = new Set(prev);
-                            if (n.has(t.collectionId)) n.delete(t.collectionId);
-                            else n.add(t.collectionId);
-                            return n;
-                          })
-                        }
-                        className="w-full flex items-center gap-2 px-3 py-1.5 text-left text-sm hover:bg-gray-50 dark:hover:bg-dark-bg"
-                      >
-                        <span
-                          className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${on ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 dark:border-dark-border"}`}
-                        >
-                          {on && <Check className="h-3 w-3" />}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-dark-text">
-                          {t.saleLabel} · {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
-                          {t.vencido && (
-                            <span className="ml-1 text-red-600">({t.diasAtraso} d)</span>
-                          )}
-                        </span>
-                        <span className="tabular-nums text-gray-900 dark:text-dark-text">
-                          {formatCurrency(t.saldo)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    Desconto (%)
-                  </label>
-                  <input
-                    type="number"
-                    onWheel={(e) => e.currentTarget.blur()}
-                    min={0}
-                    max={100}
-                    step="0.5"
-                    value={descontoInput}
-                    onChange={(e) => setDescontoInput(e.target.value)}
-                    className={`${inputClass} mt-1 ${descontoExcede ? "border-red-400" : ""}`}
-                  />
-                  <div className="mt-0.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                    {isGestor ? "sem limite (gestor)" : `até ${descontoMax}%`}
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    Entrada hoje (R$)
-                  </label>
-                  <input
-                    type="number"
-                    onWheel={(e) => e.currentTarget.blur()}
-                    min={0}
-                    step="0.01"
-                    value={entradaInput ?? entradaSugerida.toFixed(2)}
-                    onChange={(e) => setEntradaInput(e.target.value)}
-                    className={`${inputClass} mt-1 ${entradaInvalida && conta.total > 0 ? "border-red-400" : ""}`}
-                  />
-                  {entradaInput !== null && (
-                    <button
-                      type="button"
-                      onClick={() => setEntradaInput(null)}
-                      className="mt-0.5 text-[11px] text-blue-600 hover:text-blue-700"
-                    >
-                      usar parte igual
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              <div>
-                <span className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                  Como paga o resto
-                </span>
-                <div className="mt-1 grid grid-cols-4 gap-1 rounded-lg bg-gray-100 dark:bg-dark-bg p-1">
-                  {PERIODICIDADES.map((p) => (
-                    <button
-                      key={p.valor}
-                      type="button"
-                      onClick={() => escolherPeriodicidade(p.valor)}
-                      className={`rounded-md py-1.5 text-sm font-medium transition-colors ${
-                        periodicidade === p.valor
-                          ? "bg-white dark:bg-dark-bg-secondary text-gray-900 dark:text-dark-text shadow-sm"
-                          : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900"
-                      }`}
-                    >
-                      {p.rotulo}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    Nº de parcelas (além da entrada)
-                  </label>
-                  <div className="mt-1 flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => setNParcelas((n) => Math.max(1, n - 1))}
-                      className="h-9 w-9 rounded-lg border border-gray-200 dark:border-dark-border text-lg text-gray-700 dark:text-dark-text"
-                      aria-label="Menos parcelas"
-                    >
-                      −
-                    </button>
-                    <input
-                      type="number"
-                    onWheel={(e) => e.currentTarget.blur()}
-                      min={1}
-                      max={120}
-                      value={nParcelas}
-                      onChange={(e) =>
-                        setNParcelas(Math.min(120, Math.max(1, Number(e.target.value) || 1)))
-                      }
-                      className={`${inputClass} text-center`}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setNParcelas((n) => Math.min(120, n + 1))}
-                      className="h-9 w-9 rounded-lg border border-gray-200 dark:border-dark-border text-lg text-gray-700 dark:text-dark-text"
-                      aria-label="Mais parcelas"
-                    >
-                      +
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    1ª parcela em
-                  </label>
-                  <input
-                    type="date"
-                    value={primeiraData}
-                    min={hoje}
-                    onChange={(e) => {
-                      if (!e.target.value) return;
-                      setPrimeiraData(e.target.value);
-                      setDataEditada(true);
-                    }}
-                    className={`${inputClass} mt-1`}
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Coluna 2: resultado */}
-            <div className="space-y-3">
-              <div className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg px-4 py-3">
-                <div className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
-                  Total do acordo
-                </div>
-                <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
-                  {formatCurrency(conta.total)}
-                </div>
-                <div className="mt-2 space-y-0.5 text-xs text-gray-600 dark:text-dark-text-secondary">
-                  <div className="flex justify-between">
-                    <span>Saldo dos títulos</span>
-                    <span className="tabular-nums">{formatCurrency(conta.saldo)}</span>
-                  </div>
-                  <div className="flex justify-between" title={`Multa ${multa}% + juros ${juros}% a.m. pelos dias de atraso (padrão do gestor)`}>
-                    <span>+ Multa e juros</span>
-                    <span className="tabular-nums">{formatCurrency(conta.encargos)}</span>
-                  </div>
-                  {conta.descontoValor > 0 && (
-                    <div className="flex justify-between text-green-700 dark:text-green-400">
-                      <span>− Desconto ({desconto}%)</span>
-                      <span className="tabular-nums">{formatCurrency(conta.descontoValor)}</span>
-                    </div>
-                  )}
-                </div>
-                {cronograma.length > 0 && (
-                  <div className="mt-3 border-t border-gray-200 dark:border-dark-border pt-2 text-sm text-gray-800 dark:text-dark-text">
-                    <strong>{formatCurrency(entrada)}</strong> hoje +{" "}
-                    <strong>
-                      {nParcelas}× {formatCurrency(demais[0]?.valor ?? 0)}
-                    </strong>{" "}
-                    {nParcelas > 1 ? PLURAL[periodicidade] : ""}
-                  </div>
-                )}
-              </div>
-
-              {descontoExcede && (
-                <p className="text-xs text-red-600">
-                  O desconto passa do seu máximo ({descontoMax}%). Para fechar
-                  assim, peça a liberação ao gestor no "Fazer acordo".
-                </p>
-              )}
-              {conta.total > 0 && entradaInvalida && (
-                <p className="text-xs text-red-600">
-                  A entrada precisa ser maior que zero e menor que o total.
-                </p>
-              )}
-              {conta.total <= 0 && (
-                <p className="text-xs text-gray-500">Marque ao menos um título.</p>
-              )}
-
-              {cronograma.length > 0 && (
-                <div className="rounded-xl border border-gray-200 dark:border-dark-border">
-                  <div className="px-3 py-2 text-xs font-semibold text-gray-600 dark:text-dark-text-secondary border-b border-gray-100 dark:border-dark-border">
-                    Cronograma
-                  </div>
-                  <div className="max-h-56 overflow-y-auto minimal-scrollbar divide-y divide-gray-100 dark:divide-dark-border">
-                    {cronograma.map((p) => (
-                      <div
-                        key={p.numero}
-                        className="flex items-center justify-between px-3 py-1.5 text-sm"
-                      >
-                        <span className="text-gray-600 dark:text-dark-text-secondary">
-                          {p.entrada ? "Entrada" : `${p.numero - 1}ª`} ·{" "}
-                          {formatDate(p.data)}
-                        </span>
-                        <span className="tabular-nums font-medium text-gray-900 dark:text-dark-text">
-                          {formatCurrency(p.valor)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        {externo ? (
-          <>
+        <>
             {/* Rodape fixo: o resultado junto do botao */}
             <div className="border-t border-gray-200 dark:border-dark-border px-4 md:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:py-3 md:flex md:items-center md:justify-between md:gap-4">
               <div className="mb-2 md:mb-0 text-sm text-gray-800 dark:text-dark-text">
@@ -955,40 +746,12 @@ const SimularAcordoModal: React.FC<{
                     className="flex-1 md:flex-none md:px-8 h-12 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 text-base font-semibold text-white hover:bg-amber-700 active:bg-amber-700 disabled:opacity-40"
                   >
                     <Handshake className="h-5 w-5" />
-                    Fechar acordo
+                    {descontoExcede ? "Pedir liberação" : "Fechar acordo"}
                   </button>
                 )}
               </div>
             </div>
-          </>
-        ) : (
-          <>
-            {/* Rodape */}
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 border-t border-gray-200 dark:border-dark-border px-4 sm:px-6 py-3">
-              <button
-                type="button"
-                onClick={copiar}
-                disabled={!textoCliente}
-                className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-2 text-sm font-medium text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg disabled:opacity-50"
-                title="Copia a proposta em texto para mandar ao cliente"
-              >
-                {copiado ? <Check className="h-4 w-4 text-green-600" /> : <Copy className="h-4 w-4" />}
-                {copiado ? "Copiado" : "Copiar para o cliente"}
-              </button>
-              {onFecharAcordo && (
-                <button
-                  type="button"
-                  onClick={fechar}
-                  disabled={cronograma.length === 0}
-                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-amber-600 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
-                >
-                  <Handshake className="h-4 w-4" />
-                  Fechar acordo com isto
-                </button>
-              )}
-            </div>
-          </>
-        )}
+        </>
       </div>
     </div>
   );

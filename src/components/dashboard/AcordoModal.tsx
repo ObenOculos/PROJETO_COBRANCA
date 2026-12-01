@@ -70,9 +70,12 @@ export interface SimulacaoAcordo {
   descontoPercentual: number;
   /** Sobre o que o desconto incide (externo: so multa e juros). */
   descontoBase?: DescontoBase;
-  /** Externo (01/12): tudo foi escolhido na simulacao -- abre direto na
-   * forma de pagamento e "Voltar" ali fecha (volta para a simulacao). */
+  /** Tudo foi escolhido na simulacao (01/12, todos os perfis) -- abre direto
+   * na forma de pagamento e "Voltar" ali fecha (volta para a simulacao). */
   travada?: boolean;
+  /** Desconto acima do maximo de quem simula: abre na etapa do desconto,
+   * onde se pede a liberacao ao gestor. */
+  pedirLiberacao?: boolean;
   /** Parcela 1 = entrada (hoje); valor em reais. */
   parcelas: { numero: number; valor: number; data: string }[];
 }
@@ -197,7 +200,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [aVencerPendentes, setAVencerPendentes] = useState<TituloAberto[]>([]);
-  const [step, setStep] = useState<Etapa>(simulacao?.travada ? 4 : 1);
+  const [step, setStep] = useState<Etapa>(
+    simulacao?.pedirLiberacao ? 2 : simulacao?.travada ? 4 : 1,
+  );
   const descontoBase: DescontoBase = simulacao?.descontoBase ?? "total";
   // O botao "Criar Acordo" nasce na mesma posicao em que "Continuar" estava:
   // num toque rapido (ghost click/replay de touch em mobile) o clique que
@@ -1040,8 +1045,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       <div className="bg-white dark:bg-dark-bg rounded-2xl w-full max-w-2xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 max-h-[90vh] flex flex-col">
         <div className="px-6 py-4 border-b border-gray-100 dark:border-dark-border flex items-center justify-between bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
           <div>
-            <h3 className="font-bold text-gray-900 dark:text-dark-text">
+            <h3 className="flex flex-wrap items-center gap-2 font-bold text-gray-900 dark:text-dark-text">
               Novo Acordo
+              {/* Separar de vez da simulacao (usuario, 01/12). */}
+              <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                Acordo de verdade · será gravado
+              </span>
             </h3>
             <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
               {client.client}

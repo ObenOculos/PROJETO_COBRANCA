@@ -24,6 +24,20 @@ export type DescontoBase = "total" | "encargos";
 /** Descontos em botao do cobrador externo (so em multa e juros). */
 export const DESCONTOS_EXTERNO = [0, 10, 20, 30, 40, 50];
 
+/** Botoes de desconto da simulacao (01/12, mesmo desenho para todos):
+ * externo = DESCONTOS_EXTERNO; gestor (sem limite) = 0..50 de 10 em 10 +
+ * "outro"; demais = de 0 ate o maximo dele (configuracao ou liberacao do
+ * gestor), no maximo 6 botoes, sempre terminando no proprio maximo. */
+export const opcoesDeDesconto = (maximo: number): number[] => {
+  if (!Number.isFinite(maximo)) return DESCONTOS_EXTERNO;
+  if (maximo <= 0) return [0];
+  const passo = Math.max(5, Math.ceil(maximo / 25) * 5);
+  const lista = [0];
+  for (let d = passo; d < maximo - 0.001; d += passo) lista.push(d);
+  lista.push(Math.round(maximo * 100) / 100);
+  return lista;
+};
+
 /** Multa e juros pelo atraso do titulo, e o desconto (%) sobre o total
  * bruto ou so sobre os encargos -- regra congelada em acordo_titulos
  * (migration 20261104000003); o banco confere em criar_acordo. */
