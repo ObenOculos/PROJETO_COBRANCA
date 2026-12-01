@@ -6,7 +6,6 @@ import {
   ChevronDown,
   Copy,
   Handshake,
-  Pencil,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -41,6 +40,7 @@ import {
   liberacaoAcordoVigente,
 } from "../../services/pedidosDesconto";
 import type { SimulacaoAcordo } from "./AcordoModal";
+import SeletorData from "../common/SeletorData";
 
 /**
  * Simular acordo (01/12): tela unica para o cobrador mostrar ao cliente
@@ -220,7 +220,6 @@ const SimularAcordoModal: React.FC<{
     if (nParcelas > maxPlanos) setNParcelas(maxPlanos);
   }, [nParcelas, maxPlanos]);
   const [titulosAbertos, setTitulosAbertos] = useState(false);
-  const dataRef = useRef<HTMLInputElement | null>(null);
   const [verDatas, setVerDatas] = useState(false);
   // Leva o plano marcado para a vista (ao usar o + / −).
   // So quando o numero MUDA (ao abrir, nao: escondia o total no topo).
@@ -616,37 +615,17 @@ const SimularAcordoModal: React.FC<{
                     </div>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    const el = dataRef.current;
-                    if (!el) return;
-                    try {
-                      el.showPicker();
-                    } catch {
-                      el.focus();
-                    }
+                <SeletorData
+                  valor={primeiraData}
+                  min={hoje}
+                  titulo="Data da 1ª parcela"
+                  ariaLabel="Mudar a data da 1ª parcela"
+                  destaques={demais.map((p) => p.data)}
+                  onChange={(d) => {
+                    setPrimeiraData(d);
+                    setDataEditada(true);
                   }}
-                  className="relative inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg px-3 py-2 text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text"
-                  title="Mudar a data da 1ª parcela"
-                >
-                  {formatDate(primeiraData)}
-                  <Pencil className="h-3.5 w-3.5 text-gray-400" />
-                  <input
-                    ref={dataRef}
-                    type="date"
-                    value={primeiraData}
-                    min={hoje}
-                    tabIndex={-1}
-                    aria-label="Data da 1ª parcela"
-                    onChange={(e) => {
-                      if (!e.target.value) return;
-                      setPrimeiraData(e.target.value);
-                      setDataEditada(true);
-                    }}
-                    className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
-                  />
-                </button>
+                />
               </div>
               {cronograma.length > 0 && (
                 <>

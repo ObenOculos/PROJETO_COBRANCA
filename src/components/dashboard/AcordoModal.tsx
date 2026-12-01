@@ -17,7 +17,6 @@ import {
   CalendarDays,
   Check,
   ChevronDown,
-  Pencil,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -54,6 +53,7 @@ import {
   razaoSocialDistinta,
 } from "../../utils/clienteNome";
 import { abrirWhatsApp } from "../../utils/whatsapp";
+import SeletorData from "../common/SeletorData";
 import {
   buscarPedidoDescontoAcordo,
   liberacaoAcordoVigente,
@@ -507,7 +507,6 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     setDataEditada(true);
     redatar(d, periodicidade);
   };
-  const dataPrimeiraRef = useRef<HTMLInputElement | null>(null);
 
   // Planos prontos (como na simulacao): parcela de pelo menos
   // PARCELA_MINIMA, no maximo 120; lista com rolagem propria. O numero que
@@ -1528,33 +1527,14 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const el = dataPrimeiraRef.current;
-                      if (!el) return;
-                      try {
-                        el.showPicker();
-                      } catch {
-                        el.focus();
-                      }
-                    }}
-                    className="relative inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg-secondary px-3 py-2 text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text"
-                    title="Mudar a data da 1ª parcela"
-                  >
-                    {formatDate(dataPrimeiraParcela)}
-                    <Pencil className="h-3.5 w-3.5 text-gray-400" />
-                    <input
-                      ref={dataPrimeiraRef}
-                      type="date"
-                      value={dataPrimeiraParcela}
-                      min={hoje}
-                      tabIndex={-1}
-                      aria-label="Data da 1ª parcela"
-                      onChange={(e) => escolherPrimeiraData(e.target.value)}
-                      className="pointer-events-none absolute inset-0 h-full w-full opacity-0"
-                    />
-                  </button>
+                  <SeletorData
+                    valor={dataPrimeiraParcela}
+                    min={hoje}
+                    titulo="Data da 1ª parcela"
+                    ariaLabel="Mudar a data da 1ª parcela"
+                    destaques={parcelas.slice(1).map((p) => p.data)}
+                    onChange={escolherPrimeiraData}
+                  />
                 </div>
                 <button
                   type="button"
