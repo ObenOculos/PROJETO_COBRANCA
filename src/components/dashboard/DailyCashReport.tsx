@@ -26,7 +26,11 @@ import { Collection, isCollectorType } from "../../types";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { supabase } from "../../lib/supabase";
 import { useCollection } from "../../contexts/CollectionContext";
-import { resolveSaleKey, valorRecebidoTotal } from "../../filters/sales";
+import {
+  isAjusteOuEstorno,
+  resolveSaleKey,
+  valorRecebidoTotal,
+} from "../../filters/sales";
 import { useAuth } from "../../contexts/AuthContext";
 import ClientDetailModal from "./ClientDetailModal";
 import SummaryCard from "../common/SummaryCard";
@@ -92,6 +96,8 @@ interface DailyReportData {
     collectorId: string;
     collector: string;
     paymentMethod: string;
+    /** Estorno/ajuste: de onde veio o valor (observacao + motivo). */
+    observacao?: string;
     installments: {
       collectionId: number | string;
       originalValue: number;
@@ -101,6 +107,27 @@ interface DailyReportData {
     clientDocument: string;
   }[];
 }
+
+// Estorno e ajuste no Caixa (01/12): mostra o porque junto da linha, para
+// ninguem precisar perguntar de onde veio o valor. Pagamento comum: nada.
+const observacaoAjuste = (p: {
+  paymentAmount: number;
+  paymentMethod?: string | null;
+  estornoDe?: string | null;
+  notes?: string | null;
+  motivo?: string | null;
+}): string | undefined => {
+  if (!isAjusteOuEstorno(p)) return undefined;
+  const motivo = p.motivo?.trim();
+  const partes = [p.notes?.trim(), motivo ? `Motivo: ${motivo}` : ""].filter(
+    Boolean,
+  );
+  return partes.length > 0 ? partes.join(" · ") : undefined;
+};
+
+// Texto digitado pelo gestor (motivo) vai para o HTML da impressao.
+const textoHtml = (t: string) =>
+  t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Helper function to get current date in Brazilian timezone
 const getCurrentDateBR = (): string => {
@@ -968,6 +995,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
             users.find((u) => u.id === payment.collectorId)?.name ||
             "Não atribuído",
           paymentMethod: payment.paymentMethod || "Não informado",
+          observacao: observacaoAjuste(payment),
           installments: [],
         });
       }
@@ -1206,6 +1234,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         "Total da Dívida",
         "Pendente Atual",
         "Data Pagamento",
+        "Observação",
       ],
     ];
 
@@ -1223,6 +1252,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       p.totalDebt,
       p.remainingDebt,
       formatDate(p.receivedDate),
+      p.observacao ?? "",
     ]);
 
     const detailsWS = XLSX.utils.aoa_to_sheet([
@@ -1244,6 +1274,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       { wch: 15 }, // Total Dívida
       { wch: 15 }, // Pendente
       { wch: 15 }, // Data
+      { wch: 60 }, // Observacao (estorno/ajuste)
     ];
 
     const wb = XLSX.utils.book_new();
@@ -1781,6 +1812,11 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
                             · {payment.clientDocument}
                           </span>
                         </div>
+                        {payment.observacao && (
+                          <div className="mt-0.5 max-w-md text-[11px] text-amber-700 dark:text-amber-400">
+                            {payment.observacao}
+                          </div>
+                        )}
                       </td>
                       <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary tabular-nums whitespace-nowrap">
                         {formatDate(payment.receivedDate)}
@@ -1911,6 +1947,7 @@ const generateReportContent = (
         `Valor Recebido: ${formatCurrency(payment.totalReceivedValue)}${payment.paymentJuros > 0 ? ` (juros ${formatCurrency(payment.paymentJuros)})` : ""} | Desconto: ${formatCurrency(payment.paymentDiscount)}`,
         `Total da Dívida: ${formatCurrency(payment.totalDebt)} | Pendente Atual: ${payment.remainingDebt > 0 ? formatCurrency(payment.remainingDebt) : "Quitado"}`,
         `Cobrador: ${payment.collector}`,
+        ...(payment.observacao ? [`Observação: ${payment.observacao}`] : []),
         "",
       );
     });
@@ -2241,7 +2278,7 @@ const generatePrintableReport = (
             (p) => `
           <tr>
             <td style="white-space: nowrap;">${formatDate(p.receivedDate)}</td>
-            <td>${p.client}</td>
+            <td>${p.client}${p.observacao ? `<div class="small-text">${textoHtml(p.observacao)}</div>` : ""}</td>
             <td>${p.clientDocument}</td>
             <td>${p.saleNumber ? `#${p.saleNumber}` : "Sem número"}</td>
             <td>${p.store}</td>
