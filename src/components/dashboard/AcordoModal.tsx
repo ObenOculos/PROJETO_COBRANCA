@@ -1840,7 +1840,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5">
+        <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5 relative z-10 bg-white dark:bg-dark-bg shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)]">
           {/* Resumo em todas as etapas (01/12, como na simulacao) */}
           {liberacaoEnviada == null && (
             <div className="flex items-center justify-between gap-3 text-sm text-gray-800 dark:text-dark-text">
