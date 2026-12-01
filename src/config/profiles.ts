@@ -47,13 +47,16 @@ export const isWalletCollectorType = (
 ): boolean =>
   !!type && WALLET_COLLECTOR_TYPES.includes(type as Exclude<UserType, "manager">);
 
-/** Simular acordo (01/12): gestor, cobradores de carteira e o externo, que
- * negocia na rua. So simula -- quem cria acordo segue a regra do banco
- * (criar_acordo). */
-export const podeSimularAcordo = (
+/** Quem faz acordo de renegociacao (01/12: o externo tambem, que negocia
+ * na rua). O banco repete a regra em criar_acordo (migration
+ * 20261201000003). */
+export const podeFazerAcordo = (
   type: UserType | null | undefined,
 ): boolean =>
   type === "manager" || type === "collector" || isWalletCollectorType(type);
+
+/** Simular acordo (01/12): os mesmos que fazem acordo. */
+export const podeSimularAcordo = podeFazerAcordo;
 
 /** "Quitar tudo com desconto" (item 69, decisao do usuario 2026-11-16): so o
  * gestor e o cobrador externo, que negocia na rua. Interno/terceirizado/

@@ -68,6 +68,7 @@ import { useCondicaoCheque } from "../../hooks/useCondicaoCheque";
 import {
   USER_TYPE_LABELS,
   isWalletCollectorType,
+  podeFazerAcordo,
   podeSimularAcordo,
 } from "../../config/profiles";
 
@@ -394,9 +395,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     souGestor && emNomeDoCobrador && cobradorDaCarteira
       ? cobradorDaCarteira.id
       : null;
-  // Acordo em nome de cobrador de visita nao existe (perfil sem acordo).
+  // Acordo em nome de quem faz acordo (01/12: o externo tambem).
   const acordoEmNomeDe =
-    emNomeDe && cobradorDaCarteira && isWalletCollectorType(cobradorDaCarteira.type)
+    emNomeDe &&
+    cobradorDaCarteira &&
+    cobradorDaCarteira.type !== "manager" &&
+    podeFazerAcordo(cobradorDaCarteira.type)
       ? emNomeDe
       : null;
   // Ver `onClose`: criar acordo ou abrir o detalhe de um (cancelamento).
@@ -657,7 +661,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       setIsGeneralPaymentModalOpen(true);
     }
   };
-  const mostrarAcordo = podeAtender && (!!acordoAtivo || hasRealPendingValue);
+  const mostrarAcordo =
+    podeFazerAcordo(userType) && (!!acordoAtivo || hasRealPendingValue);
   const abrirAcordo = () => {
     if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
     else setIsAcordoOpen(true);
@@ -1998,7 +2003,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           client={clienteCompleto}
           onClose={() => setIsSimularOpen(false)}
           onFecharAcordo={
-            podeAtender
+            podeFazerAcordo(userType)
               ? (sim) => {
                   setSimulacaoAcordo(sim);
                   setIsSimularOpen(false);
