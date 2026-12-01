@@ -12,6 +12,7 @@ import {
   MessageCircle,
   PhoneCall,
   Handshake,
+  Calculator,
   MoreHorizontal,
   Store,
   Copy,
@@ -58,12 +59,17 @@ import AtribuirPagamentoModal from "./AtribuirPagamentoModal";
 import AtribuirExcecaoModal from "./AtribuirExcecaoModal";
 import LogContactModal from "./LogContactModal";
 import CancelContactModal from "./CancelContactModal";
-import AcordoModal from "./AcordoModal";
+import AcordoModal, { SimulacaoAcordo } from "./AcordoModal";
+import SimularAcordoModal from "./SimularAcordoModal";
 import AcordoDetailModal from "./AcordoDetailModal";
 import LinhaDoTempoCliente from "./LinhaDoTempoCliente";
 import { PainelChequeFicha, SeloCheque } from "./SeloChequeFicha";
 import { useCondicaoCheque } from "../../hooks/useCondicaoCheque";
-import { USER_TYPE_LABELS, isWalletCollectorType } from "../../config/profiles";
+import {
+  USER_TYPE_LABELS,
+  isWalletCollectorType,
+  podeSimularAcordo,
+} from "../../config/profiles";
 
 interface ClientDetailModalProps {
   clientGroup: ClientGroup;
@@ -417,6 +423,11 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [isAcordoOpen, setIsAcordoOpen] = useState(false);
+  // Simular acordo (01/12): tela unica; "Fechar acordo com isto" abre o
+  // Fazer acordo ja preenchido.
+  const [isSimularOpen, setIsSimularOpen] = useState(false);
+  const [simulacaoAcordo, setSimulacaoAcordo] =
+    useState<SimulacaoAcordo | null>(null);
   const [acordoDetalheId, setAcordoDetalheId] = useState<string | null>(null);
   useEffect(() => {
     if (acordoDetalheId) acordoMexeuRef.current = true;
@@ -631,7 +642,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     isGeneralPaymentModalOpen ||
     isGeneralEditModalOpen ||
     isAtenderOpen ||
-    isAcordoOpen;
+    isAcordoOpen ||
+    isSimularOpen;
 
   // Acoes da Ficha: no computador ficam no cabecalho; no celular, numa barra
   // fixa embaixo (perto do polegar). Mesmas condicoes nos dois.
@@ -650,6 +662,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
     else setIsAcordoOpen(true);
   };
+  const mostrarSimular =
+    podeSimularAcordo(userType) && hasRealPendingValue && !acordoAtivo;
   const temRecebido = clientSales.some((sale) => sale.totalReceived > 0);
   // Gestor sempre tem o menu (marcar/desmarcar "Paga em cheque").
   const mostrarMenuMais =
@@ -954,7 +968,11 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 na barra de baixo. Editar pagamentos e cheque no menu. */}
             {(() => {
               const temBotoes =
-                mostrarAtender || mostrarReceber || mostrarAcordo || mostrarMenuMais;
+                mostrarAtender ||
+                mostrarReceber ||
+                mostrarAcordo ||
+                mostrarSimular ||
+                mostrarMenuMais;
               if (!mostrarLancarComo && !temBotoes) return null;
               return (
                 <div className="hidden sm:flex sm:ml-auto mt-4 flex-col items-end gap-2 shrink-0">
@@ -998,6 +1016,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         >
                           <Handshake className="h-4 w-4 text-amber-600" />
                           {acordoAtivo ? "Ver acordo" : "Fazer acordo"}
+                        </button>
+                      )}
+                      {mostrarSimular && (
+                        <button
+                          type="button"
+                          onClick={() => setIsSimularOpen(true)}
+                          className="flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 text-gray-700 bg-white rounded-lg hover:bg-gray-50 text-sm font-medium"
+                          title="Ver quanto fica o acordo (entrada, parcelas, diário/semanal/mensal) sem gravar nada"
+                        >
+                          <Calculator className="h-4 w-4 text-amber-600" />
+                          Simular acordo
                         </button>
                       )}
                       {mostrarMenuMais && (
@@ -1810,7 +1839,11 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
           {/* Celular: acoes numa barra fixa embaixo. O menu "Mais" abre para
               cima. */}
-          {(mostrarAtender || mostrarReceber || mostrarAcordo || mostrarMenuMais) && (
+          {(mostrarAtender ||
+            mostrarReceber ||
+            mostrarAcordo ||
+            mostrarSimular ||
+            mostrarMenuMais) && (
             <div className="sm:hidden shrink-0 border-t border-gray-200 bg-white px-3 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
             {seletorLancarComo && <div className="mb-2">{seletorLancarComo}</div>}
             <div className="flex items-center gap-2">
@@ -1849,6 +1882,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                   aria-label={acordoAtivo ? "Ver acordo" : "Fazer acordo"}
                 >
                   <Handshake className="h-5 w-5" />
+                </button>
+              )}
+              {mostrarSimular && (
+                <button
+                  type="button"
+                  onClick={() => setIsSimularOpen(true)}
+                  className="flex items-center justify-center w-11 h-11 rounded-xl border border-gray-200 text-amber-600 bg-white shrink-0"
+                  title="Simular acordo"
+                  aria-label="Simular acordo"
+                >
+                  <Calculator className="h-5 w-5" />
                 </button>
               )}
               <div className="flex-1 flex items-center justify-end gap-2 min-w-0">
@@ -1949,14 +1993,34 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           onSuccess={() => setCancelarContato(null)}
         />
       )}
+      {isSimularOpen && (
+        <SimularAcordoModal
+          client={clienteCompleto}
+          onClose={() => setIsSimularOpen(false)}
+          onFecharAcordo={
+            podeAtender
+              ? (sim) => {
+                  setSimulacaoAcordo(sim);
+                  setIsSimularOpen(false);
+                  setIsAcordoOpen(true);
+                }
+              : undefined
+          }
+        />
+      )}
       {isAcordoOpen && (
         <AcordoModal
           client={clienteCompleto}
           emNomeDe={acordoEmNomeDe}
-          onClose={() => setIsAcordoOpen(false)}
+          simulacao={simulacaoAcordo}
+          onClose={() => {
+            setIsAcordoOpen(false);
+            setSimulacaoAcordo(null);
+          }}
           onSuccess={() => {
             acordoMexeuRef.current = true;
             setIsAcordoOpen(false);
+            setSimulacaoAcordo(null);
           }}
         />
       )}

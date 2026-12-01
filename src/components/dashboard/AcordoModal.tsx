@@ -17,14 +17,18 @@ import {
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
-import { hasInstallmentBalance } from "../../filters/clientStatus";
 import {
   formatCurrency,
   formatDate,
   calculateOverdueDays,
 } from "../../utils/formatters";
 import { todayLocalStr } from "../../config/visitStatus";
-import { encargosPorAtraso } from "../../config/encargos";
+import {
+  encargoDoTituloAcordo,
+  lojasDosTitulos,
+  TituloAberto,
+  titulosAbertosDoCliente,
+} from "../../filters/acordoCalculo";
 import { ClientGroup } from "../../types";
 import { gerarPixCopiaECola } from "../../utils/pix";
 import { resolverCredorAcordo } from "../../utils/credorAcordo";
@@ -54,6 +58,17 @@ interface AcordoModalProps {
   /** Gestor: acordo em nome do cobrador da carteira (null/ausente = de
    * quem esta logado). */
   emNomeDe?: string | null;
+  /** Vindo da "Simular acordo" (01/12): abre ja preenchido com a loja, os
+   * titulos, o desconto, a entrada e o cronograma simulados. */
+  simulacao?: SimulacaoAcordo | null;
+}
+
+export interface SimulacaoAcordo {
+  loja: string;
+  titulos: number[];
+  descontoPercentual: number;
+  /** Parcela 1 = entrada (hoje); valor em reais. */
+  parcelas: { numero: number; valor: number; data: string }[];
 }
 
 interface ParcelaDraft {
@@ -62,17 +77,6 @@ interface ParcelaDraft {
   data: string;
 }
 
-interface TituloAberto {
-  collectionId: number;
-  saldo: number;
-  vencimento: string | null;
-  saleNumber: number;
-  saleLabel: string;
-  vencido: boolean;
-  diasAtraso: number;
-  /** Loja do título: o acordo só junta títulos de uma loja (item 91). */
-  loja: string | null;
-}
 
 type Etapa = 1 | 2 | 3 | 4 | 5;
 
@@ -109,6 +113,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   onClose,
   onSuccess,
   emNomeDe,
+  simulacao,
 }) => {
   const {
     criarAcordo,
@@ -127,46 +132,20 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const nomeDevedor = nomeJuridicoCliente(razaoSocialCadastro, client.client);
   const razaoSocial = razaoSocialDistinta(razaoSocialCadastro, client.client);
 
-  const titulosEmAberto = useMemo<TituloAberto[]>(() => {
-    const list: TituloAberto[] = [];
-    client.sales?.forEach((sale) => {
-      sale.installments?.forEach((inst) => {
-        if (hasInstallmentBalance(inst)) {
-          const diasAtraso = calculateOverdueDays(inst.data_vencimento);
-          list.push({
-            collectionId: inst.id_parcela,
-            saldo:
-              (inst.valor_original || 0) -
-              (inst.valor_recebido || 0) -
-              (inst.desconto || 0),
-            vencimento: inst.data_vencimento,
-            saleNumber: sale.saleNumber,
-            saleLabel: sale.description || `Venda ${sale.titleNumber}`,
-            vencido: diasAtraso > 0,
-            diasAtraso,
-            loja: inst.nome_da_loja ?? null,
-          });
-        }
-      });
-    });
-    return list;
-  }, [client]);
+  const titulosEmAberto = useMemo<TituloAberto[]>(
+    () => titulosAbertosDoCliente(client, calculateOverdueDays),
+    [client],
+  );
 
   // Um acordo por loja (item 91, decisão de 24/11): cada loja tem seu Pix e
   // seu CNPJ, então o acordo só junta títulos de uma loja. Cliente com
   // títulos em mais de uma escolhe a loja; abre na de maior saldo.
-  const lojasDoCliente = useMemo(() => {
-    const map = new Map<string, number>();
-    titulosEmAberto.forEach((t) => {
-      const k = t.loja ?? "";
-      map.set(k, (map.get(k) ?? 0) + t.saldo);
-    });
-    return Array.from(map.entries())
-      .map(([loja, saldo]) => ({ loja, saldo }))
-      .sort((a, b) => b.saldo - a.saldo);
-  }, [titulosEmAberto]);
+  const lojasDoCliente = useMemo(
+    () => lojasDosTitulos(titulosEmAberto),
+    [titulosEmAberto],
+  );
   const [lojaAcordo, setLojaAcordo] = useState<string>(
-    () => lojasDoCliente[0]?.loja ?? "",
+    () => simulacao?.loja ?? lojasDoCliente[0]?.loja ?? "",
   );
   const titulosDaLoja = useMemo(
     () => titulosEmAberto.filter((t) => (t.loja ?? "") === lojaAcordo),
@@ -192,7 +171,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   }, [titulosDaLoja]);
 
   const [selecionados, setSelecionados] = useState<Set<number>>(
-    () => new Set(titulosDaLoja.map((t) => t.collectionId)),
+    () =>
+      new Set(simulacao?.titulos ?? titulosDaLoja.map((t) => t.collectionId)),
   );
   const trocarLojaAcordo = (loja: string) => {
     setLojaAcordo(loja);
@@ -204,7 +184,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       ),
     );
   };
-  const [numeroParcelas, setNumeroParcelas] = useState(2);
+  const [numeroParcelas, setNumeroParcelas] = useState(() =>
+    simulacao ? Math.max(simulacao.parcelas.length - 1, 1) : 2,
+  );
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [aVencerPendentes, setAVencerPendentes] = useState<TituloAberto[]>([]);
@@ -229,7 +211,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     String(acordoConfiguracaoPadrao?.jurosPercentualAm ?? 0),
   );
   const [descontoPercentual, setDescontoPercentual] = useState(() =>
-    String(acordoConfiguracaoPadrao?.descontoPadraoPercentual ?? 0),
+    String(
+      simulacao?.descontoPercentual ??
+        acordoConfiguracaoPadrao?.descontoPadraoPercentual ??
+        0,
+    ),
   );
   const descontoMaximoConfig =
     acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0;
@@ -305,18 +291,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     const desconto = Number(descontoPercentual) || 0;
     return titulosEmAberto
       .filter((t) => selecionados.has(t.collectionId))
-      .map((t) => {
-        const { multa: multaValor, juros: jurosValor } = encargosPorAtraso(
-          t.saldo,
-          t.diasAtraso,
-          multa,
-          juros,
-        );
-        const totalBruto = t.saldo + multaValor + jurosValor;
-        const descontoValor = Math.round(totalBruto * (desconto / 100) * 100) / 100;
-        const totalFinal = Math.round((totalBruto - descontoValor) * 100) / 100;
-        return { ...t, multaValor, jurosValor, descontoValor, totalFinal };
-      });
+      .map((t) => ({
+        ...t,
+        ...encargoDoTituloAcordo(t.saldo, t.diasAtraso, multa, juros, desconto),
+      }));
   }, [titulosEmAberto, selecionados, multaPercentual, jurosPercentualAm, descontoPercentual]);
 
   const totalNegociado = useMemo(
@@ -410,6 +388,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // igualmente entre as N demais (igual um desconto aplicado no inicio da
   // conta). Em todo caso, entrada + soma das demais == total negociado.
   const [valorEntradaInput, setValorEntradaInput] = useState<string>(() => {
+    if (simulacao?.parcelas[0]) return simulacao.parcelas[0].valor.toFixed(2);
     const base = gerarParcelas(totalNegociado, numeroParcelas);
     return base[0]?.valor ?? "0.00";
   });
@@ -436,7 +415,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // recalculadas (nunca ficam desatualizadas) mas avisamos em vez de
   // descartar silenciosamente a edicao.
   const [parcelas, setParcelas] = useState<ParcelaDraft[]>(() =>
-    montarParcelasComEntrada(parseFloat(valorEntradaInput) || 0, numeroParcelas),
+    simulacao
+      ? simulacao.parcelas.map((p) => ({
+          numero: p.numero,
+          valor: p.valor.toFixed(2),
+          data: p.data,
+        }))
+      : montarParcelasComEntrada(parseFloat(valorEntradaInput) || 0, numeroParcelas),
   );
   const [parcelasDirty, setParcelasDirty] = useState(false);
   const [recalcNotice, setRecalcNotice] = useState(false);
@@ -448,14 +433,22 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     () =>
       parcelas[1]?.data ?? addDaysLocal(todayLocalStr(), diasEntreParcelasPadrao),
   );
-  const isFirstRender = useRef(true);
+  // Ultimos valores que geraram as parcelas: so recalcula quando um deles
+  // MUDA de fato (01/12: com "isFirstRender", o StrictMode rodava o efeito
+  // duas vezes na abertura e jogava fora o cronograma vindo da simulacao).
+  const baseParcelasRef = useRef({ totalNegociado, numeroParcelas, valorEntrada });
   const PARCELAS_VISIVEIS = 3;
 
   useEffect(() => {
-    if (isFirstRender.current) {
-      isFirstRender.current = false;
+    const base = baseParcelasRef.current;
+    if (
+      Math.abs(base.totalNegociado - totalNegociado) < 0.005 &&
+      base.numeroParcelas === numeroParcelas &&
+      Math.abs(base.valorEntrada - valorEntrada) < 0.005
+    ) {
       return;
     }
+    baseParcelasRef.current = { totalNegociado, numeroParcelas, valorEntrada };
     const novasParcelas = montarParcelasComEntrada(valorEntrada, numeroParcelas);
     setParcelas(novasParcelas);
     setDataPrimeiraParcela(

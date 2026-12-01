@@ -1,0 +1,179 @@
+// Contas do acordo de renegociacao -- fonte unica para o "Fazer acordo"
+// (AcordoModal) e a "Simular acordo" (01/12). A simulacao tem que dar o
+// MESMO valor do acordo real: o que o cliente ouve e o que vai valer.
+
+import { encargosPorAtraso } from "../config/encargos";
+import { hasInstallmentBalance } from "./clientStatus";
+import { ClientGroup } from "../types";
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+export interface TituloComEncargo {
+  multaValor: number;
+  jurosValor: number;
+  descontoValor: number;
+  /** saldo + multa + juros - desconto */
+  totalFinal: number;
+}
+
+/** Multa e juros pelo atraso do titulo, e o desconto (%) sobre o total
+ * bruto -- regra congelada em acordo_titulos (migration 20261104000003). */
+export const encargoDoTituloAcordo = (
+  saldo: number,
+  diasAtraso: number,
+  multaPercentual: number,
+  jurosPercentualAm: number,
+  descontoPercentual: number,
+): TituloComEncargo => {
+  const { multa: multaValor, juros: jurosValor } = encargosPorAtraso(
+    saldo,
+    diasAtraso,
+    multaPercentual,
+    jurosPercentualAm,
+  );
+  const totalBruto = saldo + multaValor + jurosValor;
+  const descontoValor = r2(totalBruto * ((descontoPercentual || 0) / 100));
+  const totalFinal = r2(totalBruto - descontoValor);
+  return { multaValor, jurosValor, descontoValor, totalFinal };
+};
+
+/** Intervalo entre as parcelas da simulacao (pedido 01/12). */
+export type Periodicidade = "diaria" | "semanal" | "quinzenal" | "mensal";
+
+export const PERIODICIDADES: { valor: Periodicidade; rotulo: string }[] = [
+  { valor: "diaria", rotulo: "Diário" },
+  { valor: "semanal", rotulo: "Semanal" },
+  { valor: "quinzenal", rotulo: "Quinzenal" },
+  { valor: "mensal", rotulo: "Mensal" },
+];
+
+/** Soma dias a uma data YYYY-MM-DD no fuso local. */
+export const somarDias = (dataStr: string, dias: number): string => {
+  const [y, m, d] = dataStr.split("-").map(Number);
+  const dt = new Date(y, m - 1, d + dias);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+};
+
+/** Mesmo dia nos meses seguintes; dia 31 em mes curto cai no ultimo dia. */
+const somarMeses = (dataStr: string, meses: number): string => {
+  const [y, m, d] = dataStr.split("-").map(Number);
+  const ultimo = new Date(y, m - 1 + meses + 1, 0).getDate();
+  const dt = new Date(y, m - 1 + meses, Math.min(d, ultimo));
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+};
+
+/** Data da parcela i (0 = a primeira) a partir da data da primeira. */
+export const dataDaParcela = (
+  primeira: string,
+  i: number,
+  periodicidade: Periodicidade,
+): string =>
+  periodicidade === "mensal"
+    ? somarMeses(primeira, i)
+    : somarDias(
+        primeira,
+        i * (periodicidade === "diaria" ? 1 : periodicidade === "semanal" ? 7 : 15),
+      );
+
+/** Primeira data sugerida depois da entrada (hoje + 1 intervalo). */
+export const primeiraDataSugerida = (
+  hoje: string,
+  periodicidade: Periodicidade,
+): string => dataDaParcela(hoje, 1, periodicidade);
+
+/** Divide o total em n parcelas iguais; a ultima absorve os centavos
+ * (mesma conta do AcordoModal). */
+export const dividirEmParcelas = (total: number, n: number): number[] => {
+  if (n < 1 || total <= 0) return [];
+  const base = Math.floor((total / n) * 100) / 100;
+  const out: number[] = [];
+  let acumulado = 0;
+  for (let i = 0; i < n; i++) {
+    const v = i === n - 1 ? r2(total - acumulado) : base;
+    acumulado = r2(acumulado + v);
+    out.push(v);
+  }
+  return out;
+};
+
+export interface ParcelaSimulada {
+  numero: number;
+  valor: number;
+  data: string;
+  entrada: boolean;
+}
+
+/** Cronograma: entrada hoje (parcela 1) + n parcelas na periodicidade. */
+export const montarCronograma = (args: {
+  total: number;
+  entrada: number;
+  nParcelas: number;
+  periodicidade: Periodicidade;
+  primeiraData: string;
+  hoje: string;
+}): ParcelaSimulada[] => {
+  const { total, entrada, nParcelas, periodicidade, primeiraData, hoje } = args;
+  const restante = r2(total - entrada);
+  const demais = dividirEmParcelas(restante, nParcelas).map((valor, i) => ({
+    numero: i + 2,
+    valor,
+    data: dataDaParcela(primeiraData, i, periodicidade),
+    entrada: false,
+  }));
+  return [{ numero: 1, valor: r2(entrada), data: hoje, entrada: true }, ...demais];
+};
+
+/** Titulo em aberto que pode entrar no acordo (mesma lista do "Fazer
+ * acordo" e da simulacao). */
+export interface TituloAberto {
+  collectionId: number;
+  saldo: number;
+  vencimento: string | null;
+  saleNumber: number;
+  saleLabel: string;
+  vencido: boolean;
+  diasAtraso: number;
+  /** Loja do titulo: o acordo so junta titulos de uma loja (item 91). */
+  loja: string | null;
+}
+
+export const titulosAbertosDoCliente = (
+  client: ClientGroup,
+  diasDeAtraso: (vencimento: string | null | undefined) => number,
+): TituloAberto[] => {
+  const list: TituloAberto[] = [];
+  client.sales?.forEach((sale) => {
+    sale.installments?.forEach((inst) => {
+      if (!hasInstallmentBalance(inst)) return;
+      const diasAtraso = diasDeAtraso(inst.data_vencimento);
+      list.push({
+        collectionId: inst.id_parcela,
+        saldo:
+          (inst.valor_original || 0) -
+          (inst.valor_recebido || 0) -
+          (inst.desconto || 0),
+        vencimento: inst.data_vencimento,
+        saleNumber: sale.saleNumber,
+        saleLabel: sale.description || `Venda ${sale.titleNumber}`,
+        vencido: diasAtraso > 0,
+        diasAtraso,
+        loja: inst.nome_da_loja ?? null,
+      });
+    });
+  });
+  return list;
+};
+
+/** Lojas do cliente com saldo, a de maior saldo primeiro. */
+export const lojasDosTitulos = (
+  titulos: TituloAberto[],
+): { loja: string; saldo: number }[] => {
+  const map = new Map<string, number>();
+  titulos.forEach((t) => {
+    const k = t.loja ?? "";
+    map.set(k, (map.get(k) ?? 0) + t.saldo);
+  });
+  return Array.from(map.entries())
+    .map(([loja, saldo]) => ({ loja, saldo }))
+    .sort((a, b) => b.saldo - a.saldo);
+};
