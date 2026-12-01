@@ -2865,7 +2865,12 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             <button
               id="confirm-button"
               type="submit"
-              disabled={loading || (etapa === 3 && precisaConferir && !conferido)}
+              disabled={
+                loading ||
+                // Sem valor digitado nao ha o que continuar (botao cinza).
+                (etapa === 1 && !(amountToDistribute > 0)) ||
+                (etapa === 3 && precisaConferir && !conferido)
+              }
               className={`flex-1 px-4 py-2.5 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
                 etapa === 3
                   ? "bg-emerald-600 hover:bg-emerald-700"
