@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, Check, Copy, Handshake, X } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -176,10 +176,12 @@ const SimularAcordoModal: React.FC<{
       : Math.max(0, Number(entradaInput.replace(",", ".")) || 0);
   const entradaInvalida = !(entrada > 0) || entrada >= conta.total;
 
-  // Planos prontos (externo): 1 a 12 parcelas depois da entrada.
+  // Planos prontos (externo): 1 a 12 parcelas depois da entrada; com
+  // "outro numero" acima de 12, a lista cresce ate ele (01/12: o numero
+  // subia, mas nao aparecia na lista e parecia que nada acontecia).
   const planos = useMemo(() => {
     const resto = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
-    return Array.from({ length: 12 }, (_, i) => {
+    return Array.from({ length: Math.max(12, nParcelas) }, (_, i) => {
       const n = i + 1;
       const valores = dividirEmParcelas(resto, n);
       return {
@@ -188,7 +190,12 @@ const SimularAcordoModal: React.FC<{
         ultima: dataDaParcela(primeiraData, n - 1, periodicidade),
       };
     });
-  }, [conta.total, entrada, entradaInvalida, primeiraData, periodicidade]);
+  }, [conta.total, entrada, entradaInvalida, primeiraData, periodicidade, nParcelas]);
+  // Leva o plano marcado para a vista (ao usar o + / −).
+  const planoMarcadoRef = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    planoMarcadoRef.current?.scrollIntoView({ block: "nearest" });
+  }, [nParcelas]);
 
   const cronograma = useMemo(
     () =>
@@ -585,6 +592,7 @@ const SimularAcordoModal: React.FC<{
                     return (
                       <button
                         key={pl.n}
+                        ref={on ? planoMarcadoRef : undefined}
                         type="button"
                         onClick={() => setNParcelas(pl.n)}
                         className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${on ? "bg-amber-50 dark:bg-amber-900/20" : "hover:bg-gray-50 dark:hover:bg-dark-bg"}`}
