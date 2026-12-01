@@ -38,6 +38,9 @@ import ResumoEmpresa, {
   CardRecuperacao,
   CardSimples,
 } from "./ResumoEmpresa";
+import { origemVazia, RecebidoOrigem } from "../../filters/resumoEmpresa";
+import RecebidoPorLojaModal from "./RecebidoPorLojaModal";
+import { rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
   resumoEmpresa,
   ResumoEmpresa as ResumoClientes,
@@ -125,6 +128,9 @@ interface CollectorRow {
   resumo: ResumoClientes;
   // Documentos dos clientes com pagamento do cobrador no periodo.
   pagosDocs: Set<string>;
+  /** Recebido dividido por origem e por loja (01/12). */
+  recebidoOrigem: RecebidoOrigem;
+  recebidoPorLoja: Map<string, RecebidoOrigem>;
 }
 
 
@@ -314,8 +320,10 @@ const CollectorsSummary: React.FC<{
     data: string;
     /** Cliente (para o recorte por loja do Resumo Geral). */
     documento: string;
+    /** Venda da parcela (loja do recebido, 01/12). */
+    venda: number | null;
   };
-  const CHAVE_ATRIBUICOES = "atribuicoesVigentes|todas|doc";
+  const CHAVE_ATRIBUICOES = "atribuicoesVigentes|todas|doc|venda";
   const [atribuicoesEstado, setAtribuicoesEstado] = useState<
     AtribuicaoAprovada[] | null
   >(() => lerCacheTela<AtribuicaoAprovada[]>(CHAVE_ATRIBUICOES)?.valor ?? null);
@@ -330,7 +338,9 @@ const CollectorsSummary: React.FC<{
     buscarComCacheTela(CHAVE_ATRIBUICOES, async () => {
       const { data, error } = await supabase
         .from("atribuicoes_pagamento_vigentes")
-        .select("solicitado_por_id, valor_vigente, data_pagamento, documento");
+        .select(
+          "solicitado_por_id, valor_vigente, data_pagamento, documento, venda",
+        );
       if (error) throw error;
       return (data || [])
         .filter((r) => r.solicitado_por_id && r.data_pagamento)
@@ -339,6 +349,7 @@ const CollectorsSummary: React.FC<{
           valor: Number(r.valor_vigente) || 0,
           data: String(r.data_pagamento).slice(0, 10),
           documento: r.documento ?? "",
+          venda: r.venda == null ? null : Number(r.venda),
         }));
     })
       .then((lista) => {
@@ -566,6 +577,30 @@ const CollectorsSummary: React.FC<{
     [scheduledVisits],
   );
 
+  // Loja de um recebimento (01/12): a da venda paga; sem venda (Cedrus,
+  // acordo), a loja onde o cliente comprou -- ou "Várias lojas" se comprou
+  // em mais de uma. sale_payments.store_name vem sempre vazio.
+  const lojaDoRecebido = useMemo(() => {
+    const porVenda = new Map<string, string>();
+    const porCliente = new Map<string, Set<string>>();
+    collections.forEach((c) => {
+      const loja = c.nome_da_loja?.trim();
+      if (!loja || !c.documento) return;
+      if (c.venda_n != null) porVenda.set(`${c.documento}|${c.venda_n}`, loja);
+      const s = porCliente.get(c.documento);
+      if (s) s.add(loja);
+      else porCliente.set(c.documento, new Set([loja]));
+    });
+    return (documento: string, venda: number | null | undefined): string => {
+      const daVenda =
+        venda != null ? porVenda.get(`${documento}|${venda}`) : undefined;
+      if (daVenda) return daVenda;
+      const lojas = porCliente.get(documento);
+      if (!lojas || lojas.size === 0) return "Sem loja";
+      return lojas.size === 1 ? Array.from(lojas)[0] : "Várias lojas";
+    };
+  }, [collections]);
+
   const allCollectors = useMemo(
     () => users.filter((u) => isCollectorType(u.type) && u.active !== false),
     [users],
@@ -640,16 +675,52 @@ const CollectorsSummary: React.FC<{
           }
         });
 
+        // Recebido por origem e por loja (01/12). A soma das tres origens e
+        // o mesmo recebidoPeriodo de antes.
+        const recebidoOrigem = origemVazia();
+        const recebidoPorLoja = new Map<string, RecebidoOrigem>();
+        const somar = (
+          campo: "direto" | "naLoja" | "acordo",
+          documento: string,
+          venda: number | null | undefined,
+          valor: number,
+        ) => {
+          const conta = valor > 0 ? 1 : 0;
+          recebidoOrigem[campo] += valor;
+          recebidoOrigem.qtd += conta;
+          const loja = lojaDoRecebido(documento, venda);
+          const o = recebidoPorLoja.get(loja) ?? origemVazia();
+          o[campo] += valor;
+          o.qtd += conta;
+          recebidoPorLoja.set(loja, o);
+        };
+        salePayments.forEach((p) => {
+          if (p.collectorId !== collector.id || !inPeriod(p.paymentDate)) {
+            return;
+          }
+          somar(
+            "direto",
+            p.clientDocument,
+            p.saleNumber,
+            valorRecebidoTotal(p),
+          );
+        });
+        atribuicoesAprovadas.forEach((a) => {
+          if (a.collectorId !== collector.id || !inPeriod(a.data)) return;
+          somar("naLoja", a.documento, a.venda, a.valor);
+        });
+        (acordoPagosProntos ? acordoPagos!.linhas : []).forEach((l) => {
+          if (
+            l.collectorId !== collector.id ||
+            l.data < dateFrom ||
+            l.data > dateTo
+          ) {
+            return;
+          }
+          somar("acordo", l.documento, null, l.valor);
+        });
         const recebidoPeriodo =
-          salePayments
-            .filter(
-              (p) => p.collectorId === collector.id && inPeriod(p.paymentDate),
-            )
-            .reduce((sum, p) => sum + valorRecebidoTotal(p), 0) +
-          atribuicoesAprovadas
-            .filter((a) => a.collectorId === collector.id && inPeriod(a.data))
-            .reduce((sum, a) => sum + a.valor, 0) +
-          acordoRecebido(collector.id, dateFrom, dateTo);
+          recebidoOrigem.direto + recebidoOrigem.naLoja + recebidoOrigem.acordo;
 
         const myVisits = scheduledVisits.filter(
           (v) => v.collectorId === collector.id,
@@ -771,6 +842,8 @@ const CollectorsSummary: React.FC<{
           reincidentes,
           resumo,
           pagosDocs,
+          recebidoOrigem,
+          recebidoPorLoja,
         };
       })
       .sort((a, b) => {
@@ -802,7 +875,31 @@ const CollectorsSummary: React.FC<{
     acordoAtivoOverdueMap,
     estornados,
     acionados,
+    lojaDoRecebido,
   ]);
+
+  // Soma das origens/lojas dos cobradores visiveis (Visao geral).
+  const recebidoGeral = useMemo(() => {
+    const origem = origemVazia();
+    const porLoja = new Map<string, RecebidoOrigem>();
+    const juntar = (a: RecebidoOrigem, b: RecebidoOrigem) => {
+      a.direto += b.direto;
+      a.naLoja += b.naLoja;
+      a.acordo += b.acordo;
+      a.qtd += b.qtd;
+    };
+    rows.forEach((r) => {
+      juntar(origem, r.recebidoOrigem);
+      r.recebidoPorLoja.forEach((o, loja) => {
+        const atual = porLoja.get(loja) ?? origemVazia();
+        juntar(atual, o);
+        porLoja.set(loja, atual);
+      });
+    });
+    return { origem, porLoja };
+  }, [rows]);
+  // Janela "Recebido por loja": id do cobrador ou "todos" (Visao geral).
+  const [porLojaAlvo, setPorLojaAlvo] = useState<string | null>(null);
 
   // Secao dos cobradores somada: a MESMA conta do painel Empresa sobre os
   // titulos dos cobradores marcados (cliente com 2 cobradores conta 1 vez).
@@ -1320,6 +1417,8 @@ const CollectorsSummary: React.FC<{
                 r={resumoCobradores}
                 recebido={totals.recebidoPeriodo}
                 loading={!atribuicoesProntas || !acordoPagosProntos}
+                origem={recebidoGeral.origem}
+                onPorLoja={() => setPorLojaAlvo("todos")}
                 meta={metaGeral.meta > 0 ? metaGeral : null}
                 atendimentos={linhaAtendimentos(
                   totals.clientesAtendidos,
@@ -1450,6 +1549,8 @@ const CollectorsSummary: React.FC<{
                       r={row.resumo}
                       recebido={row.recebidoPeriodo}
                       loading={!atribuicoesProntas || !acordoPagosProntos}
+                      origem={row.recebidoOrigem}
+                      onPorLoja={() => setPorLojaAlvo(row.id)}
                       meta={metaPorCobrador.get(row.id) ?? null}
                       atendimentos={linhaAtendimentos(
                         row.clientesAtendidos,
@@ -1904,6 +2005,22 @@ const CollectorsSummary: React.FC<{
           onModo={setModo}
         />
       )}
+
+      {porLojaAlvo &&
+        (() => {
+          const row =
+            porLojaAlvo === "todos"
+              ? null
+              : rows.find((r) => r.id === porLojaAlvo);
+          if (porLojaAlvo !== "todos" && !row) return null;
+          return (
+            <RecebidoPorLojaModal
+              titulo={`${row ? row.name : rows.length === 1 ? rows[0].name : `${rows.length} cobradores`} · ${rotuloPeriodo(dateFrom, dateTo, today)}`}
+              porLoja={row ? row.recebidoPorLoja : recebidoGeral.porLoja}
+              onClose={() => setPorLojaAlvo(null)}
+            />
+          );
+        })()}
 
       {saidasCobrador && (
         <SaidasSemAcaoModal

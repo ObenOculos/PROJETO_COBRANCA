@@ -378,3 +378,20 @@ export const lojasDaBase = (collections: Collection[]): string[] =>
         .filter((l): l is string => !!l && !!l.trim()),
     ),
   ).sort((a, b) => a.localeCompare(b, "pt-BR"));
+
+/** De onde veio o recebido do cobrador (01/12): o que ele mesmo lancou no
+ * app, o pago na loja atribuido a ele e as parcelas de acordo dele. Somam o
+ * "recebido" do card. `qtd` = pagamentos (estorno nao conta). */
+export interface RecebidoOrigem {
+  direto: number;
+  naLoja: number;
+  acordo: number;
+  qtd: number;
+}
+
+export const origemVazia = (): RecebidoOrigem => ({
+  direto: 0,
+  naLoja: 0,
+  acordo: 0,
+  qtd: 0,
+});

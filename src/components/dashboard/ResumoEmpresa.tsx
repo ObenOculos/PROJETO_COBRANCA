@@ -22,6 +22,7 @@ import {
   resumoEmpresa,
   lojasDaBase,
   ResumoEmpresa as Resumo,
+  RecebidoOrigem,
 } from "../../filters/resumoEmpresa";
 import {
   formatarInadimplencia,
@@ -634,7 +635,19 @@ export const CardDesempenho: React.FC<{
   meta: { meta: number; recebido: number } | null;
   /** Linhas de atendimento (acionados/acionamentos) para o "ver detalhes". */
   atendimentos: SummaryCardRow[];
-}> = ({ r, recebido, loading = false, meta, atendimentos }) => {
+  /** Divisao do recebido (barra "ele mesmo" x "pago na loja"). */
+  origem?: RecebidoOrigem;
+  /** Abre o recebido por loja. */
+  onPorLoja?: () => void;
+}> = ({
+  r,
+  recebido,
+  loading = false,
+  meta,
+  atendimentos,
+  origem,
+  onPorLoja,
+}) => {
   const pct = meta && meta.meta > 0 ? (meta.recebido / meta.meta) * 100 : 0;
   const pilulas: Pilula[] = meta
     ? [
@@ -665,6 +678,31 @@ export const CardDesempenho: React.FC<{
       hint: clientesAtend.hint,
     });
   }
+  // 01/12: o recebido em duas partes -- o que ele mesmo recebeu (inclui
+  // acordo) e o pago na loja atribuido a ele.
+  const eleMesmo = origem ? origem.direto + origem.acordo : 0;
+  const barraOrigem =
+    origem && !loading && eleMesmo + origem.naLoja > 0 ? (
+      <BarraPartes
+        total={eleMesmo + origem.naLoja}
+        partes={[
+          {
+            qtd: Math.max(eleMesmo, 0),
+            valor: fmtValorCurto(eleMesmo),
+            rotulo: "ele mesmo",
+            tom: "green",
+            hint: `${fmtValor(eleMesmo)} lançados pelo cobrador no app (inclui parcelas de acordo)`,
+          },
+          {
+            qtd: Math.max(origem.naLoja, 0),
+            valor: fmtValorCurto(origem.naLoja),
+            rotulo: "pago na loja",
+            tom: "gray",
+            hint: `${fmtValor(origem.naLoja)} que o cliente pagou na loja e foram atribuídos ao cobrador`,
+          },
+        ]}
+      />
+    ) : undefined;
   return (
     <CardSimples
       icon={Gauge}
@@ -674,8 +712,28 @@ export const CardDesempenho: React.FC<{
       numeroHint={fmtValor(recebido)}
       numeroLoading={loading}
       frase="recebido no período"
+      extra={barraOrigem}
+      info="Soma do que o cobrador lançou no app, das parcelas de acordo dele e do que o cliente pagou na loja e foi atribuído a ele."
+      acao={onPorLoja ? { rotulo: "por loja", onClick: onPorLoja } : undefined}
       pilulas={pilulas}
       detalhes={[
+        ...(origem && !loading
+          ? [
+              {
+                label: "Recebeu ele mesmo",
+                value: fmtValor(origem.direto),
+                hint: "Pix, dinheiro, boleto e cartão lançados pelo cobrador (estornos já descontados)",
+              },
+              {
+                label: "Parcelas de acordo",
+                value: fmtValor(origem.acordo),
+              },
+              {
+                label: "Pago na loja atribuído a ele",
+                value: fmtValor(origem.naLoja),
+              },
+            ]
+          : []),
         ...(meta
           ? [
               { label: "Meta do mês", value: fmtValor(meta.meta) },
@@ -685,13 +743,24 @@ export const CardDesempenho: React.FC<{
               },
             ]
           : []),
-        {
-          label: "Pagaram na loja sem o cobrador",
-          value: fmtValor(r.recebido.soErp),
-          hint: "Baixado no ERP no período, de clientes da carteira sem registro do cobrador",
-        },
         ...outrosAtend,
       ]}
+      detalhesExtra={
+        // 01/12: nao e dinheiro do cobrador -- fica separado, em cinza,
+        // para nao parecer parte do recebido ou da meta.
+        r.recebido.soErp > 0.01 ? (
+          <div
+            className="mt-1.5 border-t border-dashed border-gray-300 dark:border-dark-border/60 pt-1.5 text-[11px] leading-snug text-gray-500 dark:text-dark-text-secondary"
+            title="Baixado no ERP no período, de clientes da carteira sem registro do cobrador"
+          >
+            Não conta para o cobrador:{" "}
+            <strong className="font-semibold text-gray-700 dark:text-dark-text">
+              {fmtValor(r.recebido.soErp)}
+            </strong>{" "}
+            pagos na loja sem registro dele
+          </div>
+        ) : undefined
+      }
     />
   );
 };
