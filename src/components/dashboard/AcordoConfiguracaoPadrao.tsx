@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Save, Percent, Building2, CheckCircle2, AlertCircle } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import MarcasLojasConfig from "./MarcasLojasConfig";
+import { mascaraTelefone } from "../../utils/whatsapp";
 import {
   ConfigHeader,
   ConfigSecao,
@@ -41,7 +42,7 @@ const formDe = (c: Config | null): Form => ({
   empresaCnpj: c?.empresaCnpj ?? "",
   empresaEndereco: c?.empresaEndereco ?? "",
   empresaChavePix: c?.empresaChavePix ?? "",
-  whatsappFinanceiro: c?.whatsappFinanceiro ?? "",
+  whatsappFinanceiro: mascaraTelefone(c?.whatsappFinanceiro ?? ""),
 });
 
 /** Campo numerico com unidade a direita ("%", "% a.m.", "dias"). */
@@ -260,7 +261,7 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
                   label="WhatsApp do financeiro"
                   placeholder="(88) 9 9999-9999"
                   value={form.whatsappFinanceiro}
-                  onChange={set("whatsappFinanceiro")}
+                  onChange={(v) => set("whatsappFinanceiro")(mascaraTelefone(v))}
                 />
                 <p className="mt-1 text-[11px] leading-snug text-gray-400">
                   Depois de criar o acordo, o cobrador manda o resumo para

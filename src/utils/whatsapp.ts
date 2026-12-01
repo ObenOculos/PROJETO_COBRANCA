@@ -25,6 +25,23 @@ const numeroComDdi = (telefone: string): string => {
     : `55${digitos}`;
 };
 
+/**
+ * Mascara enquanto digita: "(88) 9 9999-9999" (celular, 11 digitos) ou
+ * "(88) 9999-9999" (fixo, 10). Colado com +55 na frente, o DDI sai.
+ */
+export const mascaraTelefone = (txt: string): string => {
+  let d = (txt || "").replace(/\D/g, "");
+  if (d.startsWith("55") && d.length > 11) d = d.slice(2);
+  d = d.slice(0, 11);
+  if (d.length === 0) return "";
+  if (d.length <= 2) return `(${d}`;
+  const ddd = `(${d.slice(0, 2)}) `;
+  const r = d.slice(2);
+  if (d.length === 11) return `${ddd}${r[0]} ${r.slice(1, 5)}-${r.slice(5)}`;
+  if (r.length <= 4) return `${ddd}${r}`;
+  return `${ddd}${r.slice(0, 4)}-${r.slice(4)}`;
+};
+
 /** URL da conversa; "" quando nao ha numero. */
 const urlWhatsApp = (telefone: string, mensagem?: string): string => {
   const numero = numeroComDdi(telefone);
