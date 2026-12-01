@@ -1969,6 +1969,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     jurosPercentualAmAplicado: Number(row.juros_percentual_am_aplicado),
     descontoPercentualAplicado: Number(row.desconto_percentual_aplicado),
     descontoBase: row.desconto_base === "encargos" ? "encargos" : "total",
+    enviadoFinanceiroEm: row.enviado_financeiro_em ?? null,
+    enviadoFinanceiroPor: row.enviado_financeiro_por ?? null,
   });
 
   /**
@@ -2370,6 +2372,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     };
   };
 
+  const marcarAcordoEnviadoFinanceiro = async (acordoId: string) => {
+    const { error } = await supabase.rpc("marcar_acordo_enviado_financeiro", {
+      p_acordo_id: acordoId,
+    });
+    if (error) throw error;
+  };
+
   const registrarPagamentoAcordo = async (params: {
     acordoParcelaId: string;
     valorPago: number;
@@ -2444,6 +2453,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     empresaCnpj: row.empresa_cnpj,
     empresaEndereco: row.empresa_endereco,
     empresaChavePix: row.empresa_chave_pix,
+    whatsappFinanceiro: row.whatsapp_financeiro ?? null,
     vigenteDesde: row.vigente_desde,
     vigenteAte: row.vigente_ate,
     createdBy: row.created_by,
@@ -2477,6 +2487,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     empresaCnpj: string;
     empresaEndereco: string;
     empresaChavePix: string;
+    whatsappFinanceiro?: string;
   }): Promise<AcordoConfiguracaoPadrao> => {
     const { data, error: rpcError } = await supabase
       .rpc("definir_configuracao_padrao_acordo", {
@@ -2489,6 +2500,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_empresa_cnpj: params.empresaCnpj,
         p_empresa_endereco: params.empresaEndereco,
         p_empresa_chave_pix: params.empresaChavePix,
+        p_whatsapp_financeiro: params.whatsappFinanceiro ?? "",
       })
       .single();
 
@@ -5733,6 +5745,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     fetchAcordoDetalhe,
     fetchAcordoLancamentoCiclone,
     registrarPagamentoAcordo,
+    marcarAcordoEnviadoFinanceiro,
     cancelarAcordo,
     addUser,
     redefinirSenhaUsuario,

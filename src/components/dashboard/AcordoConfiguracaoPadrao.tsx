@@ -28,6 +28,7 @@ interface Form {
   empresaCnpj: string;
   empresaEndereco: string;
   empresaChavePix: string;
+  whatsappFinanceiro: string;
 }
 
 const formDe = (c: Config | null): Form => ({
@@ -40,6 +41,7 @@ const formDe = (c: Config | null): Form => ({
   empresaCnpj: c?.empresaCnpj ?? "",
   empresaEndereco: c?.empresaEndereco ?? "",
   empresaChavePix: c?.empresaChavePix ?? "",
+  whatsappFinanceiro: c?.whatsappFinanceiro ?? "",
 });
 
 /** Campo numerico com unidade a direita ("%", "% a.m.", "dias"). */
@@ -160,6 +162,7 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
         empresaCnpj: form.empresaCnpj.trim(),
         empresaEndereco: form.empresaEndereco.trim(),
         empresaChavePix: form.empresaChavePix.trim(),
+        whatsappFinanceiro: form.whatsappFinanceiro.trim(),
       });
       setSavedAt(Date.now());
     } catch (err) {
@@ -252,6 +255,18 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
                 value={form.diasEntreParcelas}
                 onChange={set("diasEntreParcelas")}
               />
+              <div>
+                <CampoTexto
+                  label="WhatsApp do financeiro"
+                  placeholder="(88) 9 9999-9999"
+                  value={form.whatsappFinanceiro}
+                  onChange={set("whatsappFinanceiro")}
+                />
+                <p className="mt-1 text-[11px] leading-snug text-gray-400">
+                  Depois de criar o acordo, o cobrador manda o resumo para
+                  este número.
+                </p>
+              </div>
             </div>
           </ConfigSecao>
 

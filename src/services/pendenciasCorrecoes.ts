@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { supabase } from "../lib/supabase";
+import { contarAcordosSemEnvio } from "./acordosNovos";
 
 // Ponto vermelho no menu "Correções" do gestor: há pedido sem decisão em
 // alguma das três filas da aba (correção de pagamento - item 62, pago na loja
@@ -28,6 +29,8 @@ export const contarPendenciasCorrecoes = async (): Promise<number> => {
     contar("pedidos_correcao_pagamento"),
     contar("atribuicoes_pagamento"),
     contar("pedidos_desconto"),
+    // Acordo de cobrador ainda nao enviado ao financeiro (01/12).
+    contarAcordosSemEnvio().catch(() => 0),
   ]);
   return totais.reduce((s, n) => s + n, 0);
 };

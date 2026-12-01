@@ -542,7 +542,10 @@ export interface CollectionContextType {
     empresaCnpj: string;
     empresaEndereco: string;
     empresaChavePix: string;
+    whatsappFinanceiro?: string;
   }) => Promise<AcordoConfiguracaoPadrao>;
+  /** Registra que o acordo foi mandado ao financeiro (uma vez so). */
+  marcarAcordoEnviadoFinanceiro: (acordoId: string) => Promise<void>;
   // Credor do acordo por marca/loja (item 91): todos os registros, com
   // historico (o Termo antigo usa o vigente na data do acordo).
   cadastroCredor: CadastroCredor;
@@ -870,6 +873,9 @@ export interface Acordo {
   descontoPercentualAplicado: number;
   /** Desconto sobre o total ou so sobre multa e juros (01/12). */
   descontoBase?: "total" | "encargos";
+  /** Quando o cobrador mandou o acordo ao financeiro (01/12). */
+  enviadoFinanceiroEm?: string | null;
+  enviadoFinanceiroPor?: string | null;
 }
 
 export interface AcordoTitulo {
@@ -961,6 +967,8 @@ export interface AcordoConfiguracaoPadrao {
   empresaCnpj: string | null;
   empresaEndereco: string | null;
   empresaChavePix: string | null;
+  /** WhatsApp do financeiro: o cobrador manda o acordo novo para ele. */
+  whatsappFinanceiro: string | null;
   vigenteDesde: string;
   vigenteAte: string | null;
   createdBy: string | null;

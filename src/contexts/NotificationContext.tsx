@@ -23,6 +23,7 @@ import {
   DecisaoDescontoMinha,
   listarMinhasDecisoesDesconto,
 } from "../services/pedidosDesconto";
+import { contarAcordosSemEnvio } from "../services/acordosNovos";
 
 export interface Notification {
   id: string;
@@ -162,6 +163,32 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
     };
   }, [user?.id, user?.type]);
 
+  // Gestor: acordos de cobrador ainda nao enviados ao financeiro (01/12).
+  const [acordosSemEnvio, setAcordosSemEnvio] = useState(0);
+  useEffect(() => {
+    if (user?.type !== "manager") {
+      setAcordosSemEnvio(0);
+      return;
+    }
+    let cancelado = false;
+    const carregar = () => {
+      if (document.visibilityState === "hidden") return;
+      contarAcordosSemEnvio()
+        .then((n) => {
+          if (!cancelado) setAcordosSemEnvio(n);
+        })
+        .catch((e) => console.error("Erro ao contar acordos sem envio:", e));
+    };
+    carregar();
+    const timer = window.setInterval(carregar, 2 * 60 * 1000);
+    document.addEventListener("visibilitychange", carregar);
+    return () => {
+      cancelado = true;
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", carregar);
+    };
+  }, [user?.type]);
+
   // Versao antiga guardava dispensas para sempre, sem separar por usuario.
   useEffect(() => {
     try {
@@ -225,6 +252,18 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
     const automaticas: Notification[] = [
       ...geradas,
       ...notificacoesDecisoesDesconto(decisoesDesconto),
+      ...(acordosSemEnvio > 0
+        ? [
+            {
+              id: `acordos-sem-envio|${todayLocalStr()}|${acordosSemEnvio}`,
+              type: "assignment" as const,
+              title: "Acordos sem envio ao financeiro",
+              message: `${acordosSemEnvio} ${acordosSemEnvio === 1 ? "acordo de cobrador ainda não foi mandado" : "acordos de cobradores ainda não foram mandados"} ao financeiro`,
+              priority: "medium" as const,
+              destino: { aba: "authorization", correcoes: "acordos" as const },
+            },
+          ]
+        : []),
     ]
       .filter((n) => !estado.dispensadas[n.id])
       .map(({ quando, ...n }) => {
@@ -245,7 +284,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
           n.targetUserType === user.type,
       )
       .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-  }, [geradas, decisoesDesconto, manuais, estado, user]);
+  }, [geradas, decisoesDesconto, acordosSemEnvio, manuais, estado, user]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 

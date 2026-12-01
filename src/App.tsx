@@ -139,8 +139,11 @@ const AppContent: React.FC = () => {
   // o dashboard aberto aplica os filtros ao ouvir o mesmo evento.
   useEffect(() => {
     const listener = (e: Event) => {
-      const aba = (e as CustomEvent<Notification>).detail?.destino?.aba;
+      const destino = (e as CustomEvent<Notification>).detail?.destino;
+      const aba = destino?.aba;
       if (!aba || !user) return;
+      // Correcoes ainda nao montada: abre direto na subaba pedida.
+      if (destino?.correcoes) localStorage.setItem("correcoesVisao", destino.correcoes);
       if (user.type === "manager") {
         setManagerActiveTab(aba);
         localStorage.setItem("managerActiveTab", aba);

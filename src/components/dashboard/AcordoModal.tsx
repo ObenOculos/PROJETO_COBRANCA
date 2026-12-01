@@ -128,6 +128,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     fetchAcordoDetalhe,
     registrarPagamentoAcordo,
     clientesRegistry,
+    marcarAcordoEnviadoFinanceiro,
   } = useCollection();
   const { user } = useAuth();
 
@@ -565,6 +566,56 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // totalParcelas/criarAcordo).
   const demaisIndices = parcelas.map((_, i) => i).slice(1);
 
+  // Depois de criar (cobrador, 01/12): tela "Acordo criado" que lembra de
+  // mandar ao financeiro -- WhatsApp com o resumo, Termo para compartilhar
+  // e "ja enviei". O gestor ve os acordos novos em Correcoes.
+  const [criado, setCriado] = useState<{
+    acordoId: string;
+    resumo: string;
+    pdf: Blob | null;
+    nomePdf: string;
+  } | null>(null);
+  const [enviado, setEnviado] = useState(false);
+  const [erroEnvio, setErroEnvio] = useState("");
+  const whatsappFinanceiro = acordoConfiguracaoPadrao?.whatsappFinanceiro ?? "";
+  const marcarEnviado = async () => {
+    if (!criado) return;
+    setErroEnvio("");
+    try {
+      await marcarAcordoEnviadoFinanceiro(criado.acordoId);
+      setEnviado(true);
+    } catch (e) {
+      console.error("Erro ao marcar acordo como enviado:", e);
+      setErroEnvio("Não foi possível registrar o envio. Tente de novo.");
+    }
+  };
+  const enviarWhatsAppFinanceiro = () => {
+    if (!criado) return;
+    abrirWhatsApp(whatsappFinanceiro, criado.resumo);
+    void marcarEnviado();
+  };
+  const podeCompartilharPdf =
+    !!criado?.pdf &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({
+      files: [new File([criado.pdf], criado.nomePdf, { type: "application/pdf" })],
+    });
+  const compartilharTermo = async () => {
+    if (!criado?.pdf) return;
+    try {
+      await navigator.share({
+        files: [new File([criado.pdf], criado.nomePdf, { type: "application/pdf" })],
+        title: "Termo de Acordo",
+        text: criado.resumo,
+      });
+      void marcarEnviado();
+    } catch (e) {
+      // Cancelar o compartilhamento tambem cai aqui: nao e erro.
+      console.warn("Compartilhamento do Termo nao concluido:", e);
+    }
+  };
+
   const doCreateAcordo = async () => {
     setLoading(true);
     try {
@@ -601,8 +652,20 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       // acordo. Nao interrompe o fluxo se falhar: o acordo em si ja foi
       // criado, o cobrador pode registrar o pagamento da 1a parcela pelo
       // detalhe do acordo depois.
+      let pdfBlob: Blob | null = null;
+      let parcelasCriadas: { numero: number; valor: number; data: string }[] =
+        parcelas.map((p) => ({
+          numero: p.numero,
+          valor: parseFloat(p.valor) || 0,
+          data: p.data,
+        }));
       try {
         const detalhe = await fetchAcordoDetalhe(acordo.id);
+        parcelasCriadas = detalhe.parcelas.map((p) => ({
+          numero: p.numero,
+          valor: p.valorParcela,
+          data: p.dataVencimento,
+        }));
         const parcelaEntrada = detalhe.parcelas.find((p) => p.numero === 1);
         if (parcelaEntrada) {
           await registrarPagamentoAcordo({
@@ -637,6 +700,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           },
         });
         pdf.save(nomeArquivoTermoAcordo(acordo));
+        pdfBlob = pdf.output("blob");
       } catch (posCriacaoErr) {
         console.error(
           "Acordo criado, mas falhou um passo posterior (pagamento da entrada ou Termo de Acordo):",
@@ -645,7 +709,34 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       }
 
       invalidarHistoricoCliente(client.document);
-      onSuccess();
+      if (isGestor) {
+        onSuccess();
+        return;
+      }
+      const demaisCriadas = parcelasCriadas.filter((p) => p.numero !== 1);
+      const resumo = [
+        `*Acordo novo* – ${client.client}`,
+        `CPF/CNPJ: ${client.document}`,
+        lojaAcordo ? `Loja: ${lojaAcordo}` : "",
+        `Cobrador: ${user?.name ?? ""}`,
+        `Total negociado: ${formatCurrency(totalNegociado)}`,
+        Number(descontoPercentual) > 0
+          ? `Desconto: ${Number(descontoPercentual)}% ${descontoBase === "encargos" ? "na multa e juros" : "no total"}`
+          : "",
+        `Entrada paga hoje (Pix): ${formatCurrency(valorEntrada)}`,
+        `${demaisCriadas.length} parcela(s) – ${formaPagamentoParcelas}:`,
+        ...demaisCriadas.map(
+          (p) => `  ${p.numero - 1}ª ${formatDate(p.data)} – ${formatCurrency(p.valor)}`,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n");
+      setCriado({
+        acordoId: acordo.id,
+        resumo,
+        pdf: pdfBlob,
+        nomePdf: nomeArquivoTermoAcordo(acordo),
+      });
     } catch (err) {
       console.error("Erro ao criar acordo:", err);
       setError(
@@ -853,6 +944,96 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         : `A entrada (${formatCurrency(valorEntrada)}) será combinada diretamente.`);
     abrirWhatsApp(phone, mensagem);
   };
+
+  if (criado) {
+    return (
+      <div className="fixed inset-0 bg-black/50 flex items-stretch sm:items-center justify-center sm:p-4 z-[100]">
+        <div className="bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-md shadow-2xl border border-gray-200 dark:border-dark-border flex flex-col h-[100dvh] sm:h-auto">
+          <div className="flex-1 overflow-y-auto px-5 py-6 space-y-5">
+            <div className="flex flex-col items-center text-center gap-2">
+              <CheckCircle2 className="h-12 w-12 text-green-600" />
+              <h3 className="text-lg font-bold text-gray-900 dark:text-dark-text">
+                Acordo criado
+              </h3>
+              <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                {client.client} · {formatCurrency(totalNegociado)}
+              </p>
+            </div>
+
+            <div
+              className={`rounded-xl border px-4 py-3 text-sm ${
+                enviado
+                  ? "border-green-200 bg-green-50 text-green-800 dark:border-green-800/40 dark:bg-green-900/20 dark:text-green-200"
+                  : "border-amber-200 bg-amber-50 text-amber-900 dark:border-amber-800/40 dark:bg-amber-900/20 dark:text-amber-100"
+              }`}
+            >
+              {enviado ? (
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Envio ao financeiro registrado.
+                </span>
+              ) : (
+                <>
+                  <div className="font-semibold">Falta enviar ao financeiro</div>
+                  <div className="mt-0.5">
+                    O financeiro lança o acordo no sistema da loja. Mande o
+                    resumo e o Termo agora.
+                  </div>
+                </>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              {whatsappFinanceiro ? (
+                <button
+                  type="button"
+                  onClick={enviarWhatsAppFinanceiro}
+                  className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl bg-green-600 text-white font-semibold hover:bg-green-700"
+                >
+                  <MessageCircle className="h-5 w-5" />
+                  Enviar ao financeiro pelo WhatsApp
+                </button>
+              ) : (
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O gestor ainda não cadastrou o WhatsApp do financeiro
+                  (Configurações › Acordos). Use o Termo abaixo.
+                </p>
+              )}
+              {podeCompartilharPdf && (
+                <button
+                  type="button"
+                  onClick={() => void compartilharTermo()}
+                  className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 dark:border-dark-border text-gray-800 dark:text-dark-text font-semibold hover:bg-gray-50 dark:hover:bg-dark-bg-secondary"
+                >
+                  <FileDown className="h-5 w-5" />
+                  Compartilhar o Termo (PDF)
+                </button>
+              )}
+              {!enviado && (
+                <button
+                  type="button"
+                  onClick={() => void marcarEnviado()}
+                  className="w-full py-2 text-sm font-medium text-gray-600 dark:text-dark-text-secondary hover:text-gray-900"
+                >
+                  Já enviei por outro meio
+                </button>
+              )}
+              {erroEnvio && <p className="text-xs text-red-600">{erroEnvio}</p>}
+            </div>
+          </div>
+          <div className="border-t border-gray-100 dark:border-dark-border px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+            <button
+              type="button"
+              onClick={onSuccess}
+              className="w-full h-11 rounded-xl bg-gray-900 dark:bg-indigo-600 text-white font-semibold"
+            >
+              {enviado ? "Concluir" : "Fazer isso depois"}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[100]">

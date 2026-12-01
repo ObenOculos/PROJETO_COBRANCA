@@ -40,6 +40,8 @@ export interface NotificacaoDestino {
   atribuicao?: "without_collector";
   /** Pagina Cobradores: abrir nesta aba. */
   cobradores?: "conferencia";
+  /** Correcoes do gestor: abrir nesta subaba. */
+  correcoes?: "acordos";
 }
 
 export interface NotificacaoGerada {

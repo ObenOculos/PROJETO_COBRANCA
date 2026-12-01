@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
 import PedidosCorrecao from "./PedidosCorrecao";
 import PedidosAtribuicao from "./PedidosAtribuicao";
@@ -6,6 +6,7 @@ import PedidosDesconto from "./PedidosDesconto";
 import CasosGestor from "./CasosGestor";
 import PainelCheques from "./PainelCheques";
 import PainelDivergencias from "./PainelDivergencias";
+import PainelAcordosNovos from "./PainelAcordosNovos";
 
 // Aba "Correções" do gestor: pedidos de correção de pagamento (item 62) e
 // pagos na loja depois da cobrança (item 66), pedidos de desconto (item 71)
@@ -19,7 +20,8 @@ type Visao =
   | "descontos"
   | "reincidentes"
   | "cheques"
-  | "divergencias";
+  | "divergencias"
+  | "acordos";
 
 const VISOES: { key: Visao; label: string }[] = [
   { key: "correcoes", label: "Correções de pagamento" },
@@ -28,6 +30,7 @@ const VISOES: { key: Visao; label: string }[] = [
   { key: "reincidentes", label: "Reincidentes" },
   { key: "cheques", label: "Cheques" },
   { key: "divergencias", label: "Divergências" },
+  { key: "acordos", label: "Acordos novos" },
 ];
 
 const AbaPedidosGestor: React.FC = () => {
@@ -41,7 +44,8 @@ const AbaPedidosGestor: React.FC = () => {
         pedida === "descontos" ||
         pedida === "reincidentes" ||
         pedida === "cheques" ||
-        pedida === "divergencias"
+        pedida === "divergencias" ||
+        pedida === "acordos"
         ? pedida
         : "correcoes";
     } catch {
@@ -58,6 +62,16 @@ const AbaPedidosGestor: React.FC = () => {
     setVisao(v);
     setVisitadas((s) => (s.has(v) ? s : new Set(s).add(v)));
   };
+  // Aviso do sino "acordos sem envio" com a aba ja aberta: troca a subaba.
+  useEffect(() => {
+    const ouvir = (e: Event) => {
+      const v = (e as CustomEvent<{ destino?: { correcoes?: Visao } }>).detail
+        ?.destino?.correcoes;
+      if (v) abrir(v);
+    };
+    window.addEventListener("notificationClick", ouvir);
+    return () => window.removeEventListener("notificationClick", ouvir);
+  }, []);
   const PAINEIS: Record<Visao, React.ReactNode> = {
     correcoes: <PedidosCorrecao />,
     loja: <PedidosAtribuicao />,
@@ -65,6 +79,7 @@ const AbaPedidosGestor: React.FC = () => {
     reincidentes: <CasosGestor />,
     cheques: <PainelCheques />,
     divergencias: <PainelDivergencias />,
+    acordos: <PainelAcordosNovos />,
   };
   return (
     <div className="space-y-3">

@@ -47,6 +47,7 @@ export type Database = {
           desconto_padrao_percentual: number;
           dias_entre_parcelas: number;
           empresa_chave_pix: string | null;
+          whatsapp_financeiro: string | null;
           empresa_cnpj: string | null;
           empresa_endereco: string | null;
           empresa_nome: string | null;
@@ -63,6 +64,7 @@ export type Database = {
           desconto_padrao_percentual?: number;
           dias_entre_parcelas?: number;
           empresa_chave_pix?: string | null;
+          whatsapp_financeiro?: string | null;
           empresa_cnpj?: string | null;
           empresa_endereco?: string | null;
           empresa_nome?: string | null;
@@ -79,6 +81,7 @@ export type Database = {
           desconto_padrao_percentual?: number;
           dias_entre_parcelas?: number;
           empresa_chave_pix?: string | null;
+          whatsapp_financeiro?: string | null;
           empresa_cnpj?: string | null;
           empresa_endereco?: string | null;
           empresa_nome?: string | null;
@@ -328,6 +331,8 @@ export type Database = {
           created_at: string;
           created_by_id: string | null;
           desconto_base: string;
+          enviado_financeiro_em: string | null;
+          enviado_financeiro_por: string | null;
           desconto_percentual_aplicado: number;
           destino_pagamentos: string | null;
           encargos_reimputados: number | null;
@@ -354,6 +359,8 @@ export type Database = {
           created_at?: string;
           created_by_id?: string | null;
           desconto_base?: string;
+          enviado_financeiro_em?: string | null;
+          enviado_financeiro_por?: string | null;
           desconto_percentual_aplicado?: number;
           destino_pagamentos?: string | null;
           encargos_reimputados?: number | null;
@@ -380,6 +387,8 @@ export type Database = {
           created_at?: string;
           created_by_id?: string | null;
           desconto_base?: string;
+          enviado_financeiro_em?: string | null;
+          enviado_financeiro_por?: string | null;
           desconto_percentual_aplicado?: number;
           destino_pagamentos?: string | null;
           encargos_reimputados?: number | null;
@@ -3160,6 +3169,7 @@ export type Database = {
           p_empresa_nome: string;
           p_juros_percentual_am: number;
           p_multa_percentual: number;
+          p_whatsapp_financeiro?: string;
         };
         Returns: {
           created_at: string;
@@ -3383,6 +3393,10 @@ export type Database = {
           loja: string;
           ultima_baixa: string;
         }[];
+      };
+      marcar_acordo_enviado_financeiro: {
+        Args: { p_acordo_id: string };
+        Returns: Database["public"]["Tables"]["acordos"]["Row"];
       };
       marcar_paga_em_cheque: {
         Args: { p_documento: string; p_marcar: boolean; p_motivo: string };
