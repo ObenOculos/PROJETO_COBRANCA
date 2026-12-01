@@ -24,6 +24,7 @@ import {
 } from "../../utils/formatters";
 import { todayLocalStr } from "../../config/visitStatus";
 import {
+  DescontoBase,
   encargoDoTituloAcordo,
   lojasDosTitulos,
   TituloAberto,
@@ -67,6 +68,11 @@ export interface SimulacaoAcordo {
   loja: string;
   titulos: number[];
   descontoPercentual: number;
+  /** Sobre o que o desconto incide (externo: so multa e juros). */
+  descontoBase?: DescontoBase;
+  /** Externo (01/12): tudo foi escolhido na simulacao -- abre direto na
+   * forma de pagamento e "Voltar" ali fecha (volta para a simulacao). */
+  travada?: boolean;
   /** Parcela 1 = entrada (hoje); valor em reais. */
   parcelas: { numero: number; valor: number; data: string }[];
 }
@@ -190,7 +196,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [aVencerPendentes, setAVencerPendentes] = useState<TituloAberto[]>([]);
-  const [step, setStep] = useState<Etapa>(1);
+  const [step, setStep] = useState<Etapa>(simulacao?.travada ? 4 : 1);
+  const descontoBase: DescontoBase = simulacao?.descontoBase ?? "total";
   // O botao "Criar Acordo" nasce na mesma posicao em que "Continuar" estava:
   // num toque rapido (ghost click/replay de touch em mobile) o clique que
   // avanca a etapa pode "vazar" pro botao novo que aparece no mesmo lugar,
@@ -293,9 +300,23 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       .filter((t) => selecionados.has(t.collectionId))
       .map((t) => ({
         ...t,
-        ...encargoDoTituloAcordo(t.saldo, t.diasAtraso, multa, juros, desconto),
+        ...encargoDoTituloAcordo(
+          t.saldo,
+          t.diasAtraso,
+          multa,
+          juros,
+          desconto,
+          descontoBase,
+        ),
       }));
-  }, [titulosEmAberto, selecionados, multaPercentual, jurosPercentualAm, descontoPercentual]);
+  }, [
+    titulosEmAberto,
+    selecionados,
+    multaPercentual,
+    jurosPercentualAm,
+    descontoPercentual,
+    descontoBase,
+  ]);
 
   const totalNegociado = useMemo(
     () => titulosComEncargo.reduce((sum, t) => sum + t.totalFinal, 0),
@@ -303,7 +324,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   );
 
   const descontoDigitado = Number(descontoPercentual) || 0;
-  const descontoExcede = descontoDigitado > descontoMaximoPercentual + 0.001;
+  // Externo com desconto so nos encargos: ate 50% e liberdade dele (01/12).
+  const descontoExcede =
+    descontoBase === "encargos" && user?.type === "collector"
+      ? descontoDigitado > 50.001
+      : descontoDigitado > descontoMaximoPercentual + 0.001;
   /** Saldo + multa + juros dos titulos marcados (sem o desconto). */
   const totalSemDesconto = useMemo(
     () =>
@@ -561,6 +586,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         multaPercentualAplicado: Number(multaPercentual) || 0,
         jurosPercentualAmAplicado: Number(jurosPercentualAm) || 0,
         descontoPercentualAplicado: Number(descontoPercentual) || 0,
+        descontoBase,
         formaPagamentoParcelas,
         testemunha1Nome: testemunha1Nome.trim(),
         testemunha1Cpf: testemunha1Cpf.trim(),
@@ -642,6 +668,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   const handleVoltar = () => {
     setError("");
+    if (simulacao?.travada && step <= 4) {
+      onClose();
+      return;
+    }
     setStep((s) => (s > 1 ? ((s - 1) as Etapa) : 1));
   };
 

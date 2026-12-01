@@ -11,6 +11,9 @@ import {
 } from "../../utils/formatters";
 import { nomeCurtoLoja } from "../../config/lojas";
 import {
+  dataDaParcela,
+  DESCONTOS_EXTERNO,
+  DescontoBase,
   dividirEmParcelas,
   encargoDoTituloAcordo,
   lojasDosTitulos,
@@ -33,6 +36,12 @@ import type { SimulacaoAcordo } from "./AcordoModal";
  * do "Fazer acordo" (filters/acordoCalculo): multa e juros do padrao do
  * gestor, desconto ate o maximo de quem simula. Nada e gravado; "Fechar
  * acordo com isto" abre o Fazer acordo ja preenchido.
+ *
+ * Cobrador externo (gestor, 01/12): quase nada para digitar. Desconto em
+ * botoes (10..50%) SO sobre multa e juros, sem pedir liberacao; parcelas
+ * numa lista de planos como simulador de emprestimo de banco (1 a 12 +
+ * "outro numero"); so a entrada e digitada (comeca vazia). Para ele esta
+ * tela e a porta do acordo: "Fechar acordo" vai direto a forma de pagamento.
  */
 const PLURAL: Record<Periodicidade, string> = {
   diaria: "diárias",
@@ -54,6 +63,8 @@ const SimularAcordoModal: React.FC<{
   const { user } = useAuth();
   const hoje = todayLocalStr();
   const isGestor = user?.type === "manager";
+  const externo = user?.type === "collector";
+  const descontoBase: DescontoBase = externo ? "encargos" : "total";
 
   const titulos = useMemo(
     () => titulosAbertosDoCliente(client, calculateOverdueDays),
@@ -90,11 +101,11 @@ const SimularAcordoModal: React.FC<{
   const multa = acordoConfiguracaoPadrao?.multaPercentual ?? 0;
   const juros = acordoConfiguracaoPadrao?.jurosPercentualAm ?? 0;
   const [descontoInput, setDescontoInput] = useState(() =>
-    String(acordoConfiguracaoPadrao?.descontoPadraoPercentual ?? 0),
+    externo ? "0" : String(acordoConfiguracaoPadrao?.descontoPadraoPercentual ?? 0),
   );
   const [liberado, setLiberado] = useState<number | null>(null);
   useEffect(() => {
-    if (isGestor) return;
+    if (isGestor || externo) return;
     let cancelado = false;
     buscarPedidoDescontoAcordo(client.document)
       .then((p) => {
@@ -104,10 +115,12 @@ const SimularAcordoModal: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, [isGestor, client.document]);
+  }, [isGestor, externo, client.document]);
   const descontoMax = isGestor
     ? Number.POSITIVE_INFINITY
-    : Math.max(acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0, liberado ?? 0);
+    : externo
+      ? 50
+      : Math.max(acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0, liberado ?? 0);
   const desconto = Math.min(Math.max(Number(descontoInput) || 0, 0), 100);
   const descontoExcede = desconto > descontoMax + 0.001;
 
@@ -118,7 +131,14 @@ const SimularAcordoModal: React.FC<{
     let total = 0;
     titulosDaLoja.forEach((t) => {
       if (!selecionados.has(t.collectionId)) return;
-      const e = encargoDoTituloAcordo(t.saldo, t.diasAtraso, multa, juros, desconto);
+      const e = encargoDoTituloAcordo(
+        t.saldo,
+        t.diasAtraso,
+        multa,
+        juros,
+        desconto,
+        descontoBase,
+      );
       saldo += t.saldo;
       encargos += e.multaValor + e.jurosValor;
       descontoValor += e.descontoValor;
@@ -131,7 +151,7 @@ const SimularAcordoModal: React.FC<{
       descontoValor: r2(descontoValor),
       total: r2(total),
     };
-  }, [titulosDaLoja, selecionados, multa, juros, desconto]);
+  }, [titulosDaLoja, selecionados, multa, juros, desconto, descontoBase]);
 
   const [nParcelas, setNParcelas] = useState(3);
   const [periodicidade, setPeriodicidade] = useState<Periodicidade>("mensal");
@@ -145,13 +165,30 @@ const SimularAcordoModal: React.FC<{
   };
 
   // Entrada acompanha o total (uma parte igual) ate o cobrador digitar.
-  const [entradaInput, setEntradaInput] = useState<string | null>(null);
+  // Externo: comeca vazia -- e o unico campo que ele digita.
+  const [entradaInput, setEntradaInput] = useState<string | null>(
+    externo ? "" : null,
+  );
   const entradaSugerida = dividirEmParcelas(conta.total, nParcelas + 1)[0] ?? 0;
   const entrada =
     entradaInput === null
       ? entradaSugerida
       : Math.max(0, Number(entradaInput.replace(",", ".")) || 0);
   const entradaInvalida = !(entrada > 0) || entrada >= conta.total;
+
+  // Planos prontos (externo): 1 a 12 parcelas depois da entrada.
+  const planos = useMemo(() => {
+    const resto = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
+    return Array.from({ length: 12 }, (_, i) => {
+      const n = i + 1;
+      const valores = dividirEmParcelas(resto, n);
+      return {
+        n,
+        valor: valores[0] ?? 0,
+        ultima: dataDaParcela(primeiraData, n - 1, periodicidade),
+      };
+    });
+  }, [conta.total, entrada, entradaInvalida, primeiraData, periodicidade]);
 
   const cronograma = useMemo(
     () =>
@@ -201,6 +238,8 @@ const SimularAcordoModal: React.FC<{
       loja,
       titulos: Array.from(selecionados),
       descontoPercentual: desconto,
+      descontoBase,
+      travada: externo,
       parcelas: cronograma.map((p) => ({
         numero: p.numero,
         valor: p.valor,
@@ -329,6 +368,51 @@ const SimularAcordoModal: React.FC<{
               </div>
             </div>
 
+            {externo && (
+              <div>
+                <span className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
+                  Desconto em multa e juros
+                </span>
+                <div className="mt-1 grid grid-cols-6 gap-1 rounded-lg bg-gray-100 dark:bg-dark-bg p-1">
+                  {DESCONTOS_EXTERNO.map((d) => (
+                    <button
+                      key={d}
+                      type="button"
+                      onClick={() => setDescontoInput(String(d))}
+                      className={`rounded-md py-2 text-sm font-semibold transition-colors ${
+                        desconto === d
+                          ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
+                          : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900"
+                      }`}
+                    >
+                      {d === 0 ? "Sem" : `${d}%`}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-0.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                  O saldo dos títulos não tem desconto.
+                </div>
+              </div>
+            )}
+            {externo && (
+              <div>
+                <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
+                  Entrada hoje (R$)
+                </label>
+                <input
+                  type="number"
+                  inputMode="decimal"
+                  min={0}
+                  step="0.01"
+                  value={entradaInput ?? ""}
+                  placeholder="Digite o valor da entrada"
+                  onChange={(e) => setEntradaInput(e.target.value)}
+                  className={`${inputClass} mt-1 text-lg`}
+                />
+              </div>
+            )}
+
+            {!externo && (
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
@@ -370,6 +454,7 @@ const SimularAcordoModal: React.FC<{
                 )}
               </div>
             </div>
+            )}
 
             <div>
               <span className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
@@ -393,7 +478,8 @@ const SimularAcordoModal: React.FC<{
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className={externo ? "" : "grid grid-cols-2 gap-3"}>
+              {!externo && (
               <div>
                 <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
                   Nº de parcelas (além da entrada)
@@ -427,6 +513,7 @@ const SimularAcordoModal: React.FC<{
                   </button>
                 </div>
               </div>
+              )}
               <div>
                 <label className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
                   1ª parcela em
@@ -466,7 +553,9 @@ const SimularAcordoModal: React.FC<{
                 </div>
                 {conta.descontoValor > 0 && (
                   <div className="flex justify-between text-green-700 dark:text-green-400">
-                    <span>− Desconto ({desconto}%)</span>
+                    <span>
+                      − Desconto ({desconto}%{externo ? " da multa e juros" : ""})
+                    </span>
                     <span className="tabular-nums">{formatCurrency(conta.descontoValor)}</span>
                   </div>
                 )}
@@ -482,6 +571,71 @@ const SimularAcordoModal: React.FC<{
               )}
             </div>
 
+            {externo && conta.total > 0 && (
+              <div className="rounded-xl border border-gray-200 dark:border-dark-border">
+                <div className="px-3 py-2 text-xs font-semibold text-gray-600 dark:text-dark-text-secondary border-b border-gray-100 dark:border-dark-border">
+                  Escolha o plano{" "}
+                  <span className="font-normal">
+                    ({PERIODICIDADES.find((p) => p.valor === periodicidade)?.rotulo.toLowerCase()})
+                  </span>
+                </div>
+                <div className="max-h-64 overflow-y-auto minimal-scrollbar divide-y divide-gray-100 dark:divide-dark-border">
+                  {planos.map((pl) => {
+                    const on = pl.n === nParcelas;
+                    return (
+                      <button
+                        key={pl.n}
+                        type="button"
+                        onClick={() => setNParcelas(pl.n)}
+                        className={`w-full flex items-center gap-2 px-3 py-2 text-left text-sm ${on ? "bg-amber-50 dark:bg-amber-900/20" : "hover:bg-gray-50 dark:hover:bg-dark-bg"}`}
+                      >
+                        <span
+                          className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-amber-600 bg-amber-600 ring-2 ring-white ring-inset" : "border-gray-300 dark:border-dark-border"}`}
+                        />
+                        <span className="min-w-0 flex-1 text-gray-800 dark:text-dark-text">
+                          {!entradaInvalida && (
+                            <span className="text-gray-500">{formatCurrency(entrada)} + </span>
+                          )}
+                          <strong className="tabular-nums">
+                            {pl.n}× {formatCurrency(pl.valor)}
+                          </strong>
+                        </span>
+                        <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
+                          até {formatDate(pl.ultima)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex items-center justify-between gap-2 border-t border-gray-100 dark:border-dark-border px-3 py-2">
+                  <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                    Outro número de parcelas
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setNParcelas((n) => Math.max(1, n - 1))}
+                      className="h-8 w-8 rounded-lg border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text"
+                      aria-label="Menos parcelas"
+                    >
+                      −
+                    </button>
+                    <span className="w-8 text-center text-sm font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                      {nParcelas}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setNParcelas((n) => Math.min(120, n + 1))}
+                      className="h-8 w-8 rounded-lg border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text"
+                      aria-label="Mais parcelas"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
             {descontoExcede && (
               <p className="text-xs text-red-600">
                 O desconto passa do seu máximo ({descontoMax}%). Para fechar
@@ -489,8 +643,10 @@ const SimularAcordoModal: React.FC<{
               </p>
             )}
             {conta.total > 0 && entradaInvalida && (
-              <p className="text-xs text-red-600">
-                A entrada precisa ser maior que zero e menor que o total.
+              <p className={`text-xs ${externo && !entradaInput ? "text-gray-500" : "text-red-600"}`}>
+                {externo && !entradaInput
+                  ? "Digite a entrada para ver o cronograma e fechar o acordo."
+                  : "A entrada precisa ser maior que zero e menor que o total."}
               </p>
             )}
             {conta.total <= 0 && (

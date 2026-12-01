@@ -416,7 +416,7 @@ export const gerarTermoAcordoPdf = async ({
     `Multa de ${acordo.multaPercentualAplicado.toFixed(2)}% sobre o saldo de cada título em atraso, mais juros simples de ` +
       `${acordo.jurosPercentualAmAplicado.toFixed(2)}% a.m. pro-rata pelos dias de atraso` +
       (acordo.descontoPercentualAplicado > 0
-        ? `, com desconto de ${acordo.descontoPercentualAplicado.toFixed(2)}% aplicado sobre o total.`
+        ? `, com desconto de ${acordo.descontoPercentualAplicado.toFixed(2)}% aplicado sobre ${acordo.descontoBase === "encargos" ? "a multa e os juros" : "o total"}.`
         : "."),
     marginX,
     y,

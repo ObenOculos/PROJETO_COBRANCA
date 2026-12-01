@@ -327,6 +327,7 @@ export type Database = {
           collector_id: string;
           created_at: string;
           created_by_id: string | null;
+          desconto_base: string;
           desconto_percentual_aplicado: number;
           destino_pagamentos: string | null;
           encargos_reimputados: number | null;
@@ -352,6 +353,7 @@ export type Database = {
           collector_id: string;
           created_at?: string;
           created_by_id?: string | null;
+          desconto_base?: string;
           desconto_percentual_aplicado?: number;
           destino_pagamentos?: string | null;
           encargos_reimputados?: number | null;
@@ -377,6 +379,7 @@ export type Database = {
           collector_id?: string;
           created_at?: string;
           created_by_id?: string | null;
+          desconto_base?: string;
           desconto_percentual_aplicado?: number;
           destino_pagamentos?: string | null;
           encargos_reimputados?: number | null;
@@ -2998,6 +3001,7 @@ export type Database = {
         | {
             Args: {
               p_client_document: string;
+              p_desconto_base?: string;
               p_desconto_percentual_aplicado?: number;
               p_em_nome_de?: string;
               p_forma_pagamento_parcelas?: string;

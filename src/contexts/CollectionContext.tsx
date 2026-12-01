@@ -1968,6 +1968,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     multaPercentualAplicado: Number(row.multa_percentual_aplicado),
     jurosPercentualAmAplicado: Number(row.juros_percentual_am_aplicado),
     descontoPercentualAplicado: Number(row.desconto_percentual_aplicado),
+    descontoBase: row.desconto_base === "encargos" ? "encargos" : "total",
   });
 
   /**
@@ -2107,6 +2108,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     multaPercentualAplicado: number;
     jurosPercentualAmAplicado: number;
     descontoPercentualAplicado: number;
+    descontoBase?: "total" | "encargos";
     formaPagamentoParcelas: string;
     testemunha1Nome: string;
     testemunha1Cpf: string;
@@ -2140,6 +2142,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_testemunha2_cpf: params.testemunha2Cpf,
         // Gestor fazendo pelo cobrador (migration 20261110000004).
         p_em_nome_de: params.emNomeDe ?? undefined,
+        // Desconto so em multa e juros (externo, migration 20261201000004).
+        p_desconto_base: params.descontoBase ?? "total",
       })
       .single();
 

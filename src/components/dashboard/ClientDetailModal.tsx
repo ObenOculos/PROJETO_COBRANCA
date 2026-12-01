@@ -663,12 +663,19 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
   const mostrarAcordo =
     podeFazerAcordo(userType) && (!!acordoAtivo || hasRealPendingValue);
+  // Externo (01/12): o acordo dele comeca na simulacao (botoes, sem digitar
+  // desconto) -- "Fazer acordo" abre ela, e nao ha botao separado.
+  const acordoPelaSimulacao = userType === "collector";
   const abrirAcordo = () => {
     if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
+    else if (acordoPelaSimulacao) setIsSimularOpen(true);
     else setIsAcordoOpen(true);
   };
   const mostrarSimular =
-    podeSimularAcordo(userType) && hasRealPendingValue && !acordoAtivo;
+    podeSimularAcordo(userType) &&
+    hasRealPendingValue &&
+    !acordoAtivo &&
+    !acordoPelaSimulacao;
   const temRecebido = clientSales.some((sale) => sale.totalReceived > 0);
   // Gestor sempre tem o menu (marcar/desmarcar "Paga em cheque").
   const mostrarMenuMais =

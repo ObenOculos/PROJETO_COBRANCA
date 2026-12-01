@@ -16,14 +16,24 @@ export interface TituloComEncargo {
   totalFinal: number;
 }
 
+/** Sobre o que incide o desconto do acordo: 'total' (saldo + multa + juros,
+ * regra de sempre) ou 'encargos' (so multa + juros -- cobrador externo,
+ * 01/12, migration 20261201000004). */
+export type DescontoBase = "total" | "encargos";
+
+/** Descontos em botao do cobrador externo (so em multa e juros). */
+export const DESCONTOS_EXTERNO = [0, 10, 20, 30, 40, 50];
+
 /** Multa e juros pelo atraso do titulo, e o desconto (%) sobre o total
- * bruto -- regra congelada em acordo_titulos (migration 20261104000003). */
+ * bruto ou so sobre os encargos -- regra congelada em acordo_titulos
+ * (migration 20261104000003); o banco confere em criar_acordo. */
 export const encargoDoTituloAcordo = (
   saldo: number,
   diasAtraso: number,
   multaPercentual: number,
   jurosPercentualAm: number,
   descontoPercentual: number,
+  base: DescontoBase = "total",
 ): TituloComEncargo => {
   const { multa: multaValor, juros: jurosValor } = encargosPorAtraso(
     saldo,
@@ -32,7 +42,8 @@ export const encargoDoTituloAcordo = (
     jurosPercentualAm,
   );
   const totalBruto = saldo + multaValor + jurosValor;
-  const descontoValor = r2(totalBruto * ((descontoPercentual || 0) / 100));
+  const baseDesconto = base === "encargos" ? multaValor + jurosValor : totalBruto;
+  const descontoValor = r2(baseDesconto * ((descontoPercentual || 0) / 100));
   const totalFinal = r2(totalBruto - descontoValor);
   return { multaValor, jurosValor, descontoValor, totalFinal };
 };

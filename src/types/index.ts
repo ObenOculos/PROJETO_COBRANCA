@@ -593,6 +593,7 @@ export interface CollectionContextType {
     multaPercentualAplicado: number;
     jurosPercentualAmAplicado: number;
     descontoPercentualAplicado: number;
+    descontoBase?: "total" | "encargos";
     formaPagamentoParcelas: string;
     testemunha1Nome: string;
     testemunha1Cpf: string;
@@ -867,6 +868,8 @@ export interface Acordo {
   multaPercentualAplicado: number;
   jurosPercentualAmAplicado: number;
   descontoPercentualAplicado: number;
+  /** Desconto sobre o total ou so sobre multa e juros (01/12). */
+  descontoBase?: "total" | "encargos";
 }
 
 export interface AcordoTitulo {
