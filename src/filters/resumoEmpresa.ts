@@ -10,13 +10,13 @@
 // e o em atraso se divide em: sem cobrador / com cobrador e com agendamento /
 // com cobrador e sem agendamento (este e o que pede acao urgente).
 //
-// Previsao de recebimento (de HOJE ate o fim do periodo; nunca o passado):
-//   parcelas a vencer (cliente sem acordo ativo)
-// + parcelas de acordo a vencer (cliente com acordo ativo)
-// + vencido de quem tem agendamento marcado na janela
-// Sem dupla contagem: com acordo ativo o cliente entra pelas parcelas do
-// acordo, nunca pelo titulo original (clientBalanceSplit); o agendamento soma
-// so o VENCIDO, e as duas primeiras linhas so o que ainda vai vencer.
+// Previsao = o que DEVERIA entrar no periodo (reuniao 30/11, refeito 01/12):
+// as parcelas da base recortada (no cobrador, a carteira dele -- a faixa ja
+// decide quais titulos sao dele) com VENCIMENTO dentro do filtro, passado ou
+// futuro. Divide em ja pago x falta (vencido x a vencer). Cliente com acordo
+// ativo entra pelas parcelas do acordo em aberto, nunca pelo titulo original.
+// Antes era "de hoje ate o fim do periodo" e somava o vencido de quem tinha
+// agendamento -- com periodo passado o card ficava vazio.
 //
 // Recebido no periodo tem DUAS fontes (reuniao 25/11, "deixar claro"):
 //   baixa no ERP  -> valor_recebido das parcelas com data_de_recebimento no
@@ -32,6 +32,7 @@ import {
   clientBalanceSplit,
   hasInstallmentBalance,
   parcelaNoPeriodo,
+  valorPerda,
 } from "./clientStatus";
 import {
   inadimplenciaFotoEm,
@@ -103,16 +104,23 @@ export interface ResumoEmpresa {
   /** % do periodo anterior de mesmo tamanho (referencia na barra). */
   recuperacaoAnteriorPct: number | null;
   previsao: {
-    /** Janela usada: de max(hoje, inicio) ate o fim; null = periodo ja passou. */
-    de: string | null;
+    /** Janela = o filtro (vencimento entre de e ate). */
+    de: string;
     ate: string;
-    parcelas: number;
-    parcelasClientes: number;
+    /** Deveria entrar: valor das parcelas que vencem na janela (sem o
+     * desconto negociado) + parcelas de acordo em aberto. */
+    total: number;
+    /** Dessas parcelas, quanto ja foi pago (qualquer origem). */
+    pago: number;
+    /** Ainda em aberto, ja vencido / ainda a vencer. */
+    faltaVencido: number;
+    faltaAVencer: number;
+    /** Baixado como perda no Caixa Geral (nao e dinheiro; item 102). */
+    perda: number;
+    clientes: number;
+    /** Parte do total que vem de parcelas de acordo (em aberto). */
     acordo: number;
     acordoClientes: number;
-    agendados: number;
-    agendadosClientes: number;
-    total: number;
   };
 }
 
@@ -193,11 +201,10 @@ export const resumoEmpresa = ({
     recuperacaoAnteriorPct = r0 && r0.base > 0.01 ? r0.pct : null;
   }
 
-  const prevDe = dateFrom && dateFrom > today ? dateFrom : today;
+  const prevDe = dateFrom || "0000-01-01";
   const prevAte = dateTo || "9999-12-31";
-  const janelaValida = prevDe <= prevAte;
   const naJanela = (d: string | null | undefined) =>
-    janelaValida && !!d && d >= prevDe && d <= prevAte;
+    !!d && d >= prevDe && d <= prevAte;
 
   const r: ResumoEmpresa = {
     hoje: today,
@@ -230,15 +237,16 @@ export const resumoEmpresa = ({
     recuperacao,
     recuperacaoAnteriorPct,
     previsao: {
-      de: janelaValida ? prevDe : null,
+      de: prevDe,
       ate: prevAte,
-      parcelas: 0,
-      parcelasClientes: 0,
+      total: 0,
+      pago: 0,
+      faltaVencido: 0,
+      faltaAVencer: 0,
+      perda: 0,
+      clientes: 0,
       acordo: 0,
       acordoClientes: 0,
-      agendados: 0,
-      agendadosClientes: 0,
-      total: 0,
     },
   };
 
@@ -309,40 +317,48 @@ export const resumoEmpresa = ({
     }
     if (baixaErp > 0 || registrou) r.clientes.pagaram++;
 
-    if (!janelaValida) return;
-
+    const p = r.previsao;
     const acordo = acordoAtivoParcelas.get(documento);
     if (acordo) {
       let soma = 0;
-      acordo.forEach((p) => {
-        if (p.saldo > 0.01 && naJanela(toYYYYMMDD(p.dataVencimento))) {
-          soma += p.saldo;
+      acordo.forEach((pa) => {
+        const venc = toYYYYMMDD(pa.dataVencimento);
+        if (pa.saldo > 0.01 && naJanela(venc)) {
+          soma += pa.saldo;
+          if (venc && venc < today) p.faltaVencido += pa.saldo;
+          else p.faltaAVencer += pa.saldo;
         }
       });
       if (soma > 0) {
-        r.previsao.acordo += soma;
-        r.previsao.acordoClientes++;
+        p.total += soma;
+        p.acordo += soma;
+        p.acordoClientes++;
+        p.clientes++;
       }
-    } else {
-      let soma = 0;
-      lista.forEach((c) => {
-        if (!hasInstallmentBalance(c)) return;
-        if (naJanela(toYYYYMMDD(c.data_vencimento))) soma += saldoParcela(c);
-      });
-      if (soma > 0) {
-        r.previsao.parcelas += soma;
-        r.previsao.parcelasClientes++;
+      return;
+    }
+    let tem = false;
+    lista.forEach((c) => {
+      const venc = toYYYYMMDD(c.data_vencimento);
+      if (!naJanela(venc)) return;
+      const perda = valorPerda(c);
+      // Desconto negociado sai do devido; a perda (dentro do desconto) nao:
+      // era para receber e nao entrou.
+      const devido = (c.valor_original || 0) - (c.desconto || 0) + perda;
+      if (devido <= 0.01) return;
+      tem = true;
+      p.total += devido;
+      p.pago += Math.max(c.valor_recebido || 0, 0);
+      p.perda += perda;
+      const saldo = hasInstallmentBalance(c) ? saldoParcela(c) : 0;
+      if (saldo > 0) {
+        if (venc && venc < today) p.faltaVencido += saldo;
+        else p.faltaAVencer += saldo;
       }
-    }
-
-    if (vencido > 0 && naJanela(proximoAgendamento.get(documento))) {
-      r.previsao.agendados += vencido;
-      r.previsao.agendadosClientes++;
-    }
+    });
+    if (tem) p.clientes++;
   });
 
-  r.previsao.total =
-    r.previsao.parcelas + r.previsao.acordo + r.previsao.agendados;
   return r;
 };
 

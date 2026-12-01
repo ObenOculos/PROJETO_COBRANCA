@@ -526,60 +526,77 @@ export const CardClientes: React.FC<{
 /** 2. Previsao: quanto deve entrar de hoje ate o fim do periodo. */
 export const CardPrevisao: React.FC<{ r: Resumo }> = ({ r }) => {
   const p = r.previsao;
-  const frase = !p.de
-    ? "o período escolhido já passou"
-    : p.ate === PERIODO_TUDO_ATE
-      ? "deve entrar de hoje em diante"
-      : p.de === p.ate
-        ? `deve entrar em ${toBr(p.de)}`
-        : `deve entrar de hoje até ${toBr(p.ate)}`;
+  const tudo = p.de <= PERIODO_TUDO_DE && p.ate >= PERIODO_TUDO_ATE;
+  const frase = tudo
+    ? "deveria receber (todas as parcelas)"
+    : p.de === p.ate
+      ? `deveria receber, vence em ${toBr(p.de)}`
+      : `deveria receber, vence de ${toBr(p.de)} a ${toBr(p.ate)}`;
+  // 01/12 (reuniao 30/11): o que DEVERIA entrar -- parcelas que vencem no
+  // filtro, passado ou futuro -- em ja pago x falta (vencido x a vencer).
+  const partes: (Pilula & { qtd: number })[] = [
+    {
+      qtd: p.pago,
+      valor: fmtValorCurto(p.pago),
+      rotulo: "já pago",
+      tom: "green",
+      hint: `${fmtValor(p.pago)} dessas parcelas já foram pagos (pelo cobrador, na loja ou no banco)`,
+    },
+    {
+      qtd: p.faltaVencido,
+      valor: fmtValorCurto(p.faltaVencido),
+      rotulo: "vencido",
+      tom: "red",
+      hint: `${fmtValor(p.faltaVencido)} já venceram e não foram pagos`,
+    },
+    {
+      qtd: p.faltaAVencer,
+      valor: fmtValorCurto(p.faltaAVencer),
+      rotulo: "a vencer",
+      tom: "gray",
+      hint: `${fmtValor(p.faltaAVencer)} ainda vão vencer`,
+    },
+  ];
   return (
     <CardSimples
       icon={TrendingUp}
       titulo="Previsão"
       tema="blue"
-      numero={p.de ? fmtValorCurto(p.total) : "—"}
-      numeroHint={p.de ? fmtValor(p.total) : undefined}
+      numero={fmtValorCurto(p.total)}
+      numeroHint={fmtValor(p.total)}
       frase={frase}
-      pilulas={
-        p.de
-          ? [
-              { valor: p.parcelas, txt: "parcelas", n: p.parcelasClientes },
-              { valor: p.acordo, txt: "acordos", n: p.acordoClientes },
-              {
-                valor: p.agendados,
-                txt: "agendados (vencido)",
-                n: p.agendadosClientes,
-              },
-            ].map((x) => ({
-              valor: fmtValorCurto(x.valor),
-              rotulo: x.txt,
-              tom: "gray" as const,
-              hint: `${fmtValor(x.valor)} · ${clientesTxt(x.n)}`,
-            }))
-          : []
+      info="Parcelas da carteira com vencimento dentro do período do filtro, já pagas ou não. Cliente com acordo entra pelas parcelas do acordo em aberto."
+      extra={
+        p.total > 0.01 ? (
+          <BarraPartes
+            partes={partes.filter((x) => x.qtd > 0.01)}
+            total={p.pago + p.faltaVencido + p.faltaAVencer + p.perda}
+          />
+        ) : undefined
       }
-      detalhes={
-        p.de
+      detalhes={[
+        {
+          label: "Clientes com parcela no período",
+          value: fmtNum(p.clientes),
+        },
+        ...(p.acordo > 0.01
           ? [
               {
-                label: "Parcelas que vencem",
-                value: `${fmtValor(p.parcelas)} · ${clientesTxt(p.parcelasClientes)}`,
-              },
-              {
-                label: "Parcelas de acordo",
+                label: "↪ desses, parcelas de acordo em aberto",
                 value: `${fmtValor(p.acordo)} · ${clientesTxt(p.acordoClientes)}`,
               },
+            ]
+          : []),
+        ...(p.perda > 0.01
+          ? [
               {
-                // 26/11: a quantidade de clientes agendados so aparecia ao
-                // passar o mouse -- agora fica na linha.
-                label: "Agendados (valor vencido)",
-                value: `${fmtValor(p.agendados)} · ${clientesTxt(p.agendadosClientes)}`,
-                hint: "Clientes em atraso com visita ou contato marcado; o valor é o vencido deles",
+                label: "Baixado como perda",
+                value: fmtValor(p.perda),
+                hint: "Baixa no Caixa Geral sem dinheiro (não entrou)",
               },
             ]
-          : []
-      }
+          : []),
+      ]}
     />
   );
 };
