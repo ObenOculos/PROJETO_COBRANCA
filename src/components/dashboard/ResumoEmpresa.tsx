@@ -1016,11 +1016,14 @@ export const CardInadimplencia: React.FC<{
           tom: "red",
           hint: fmtValor(i.naoPago),
         },
+        // 01/12: no lugar do "venceu em 12 meses" (base do %, com o que ja
+        // foi pago), todo o vencido em aberto, de qualquer idade -- hoje.
         {
-          valor: fmtValorCurto(i.venceu),
-          rotulo: "venceu em 12 meses",
+          valor: fmtValorCurto(r.carteira.vencido),
+          rotulo:
+            r.inadimplenciaDia === r.hoje ? "vencido em aberto" : "vencido hoje",
           tom: "gray",
-          hint: fmtValor(i.venceu),
+          hint: `${fmtValor(r.carteira.vencido)} vencidos e não pagos hoje, de qualquer idade (o "sem pagar" é só a parte dos 12 meses). Base do %: ${fmtValor(i.venceu)} venceram em 12 meses.`,
         },
         ...(sf.venceu > 0
           ? [

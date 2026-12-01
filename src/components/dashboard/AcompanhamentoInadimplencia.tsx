@@ -1172,11 +1172,13 @@ const AcompanhamentoInadimplencia: React.FC<{
                         tom: "red",
                         hint: fmtValor(atual.naoPago),
                       },
+                      // 01/12: todo o vencido em aberto da foto (soma das
+                      // faixas, inclusive 1 ano+), no lugar do "venceu".
                       {
-                        valor: fmtCurto(atual.venceu),
-                        rotulo: "venceu em 12 meses",
+                        valor: fmtCurto(atrasoTotal(atual)),
+                        rotulo: "vencido em aberto",
                         tom: "gray",
-                        hint: fmtValor(atual.venceu),
+                        hint: `${fmtValor(atrasoTotal(atual))} vencidos e não pagos, de qualquer idade (o "sem pagar" é só a parte dos 12 meses). Base do %: ${fmtValor(atual.venceu)} venceram em 12 meses.`,
                       },
                       ...(pi && pi.safraVenceu > 0
                         ? [
