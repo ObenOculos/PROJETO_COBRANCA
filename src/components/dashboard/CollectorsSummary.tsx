@@ -1149,9 +1149,14 @@ const CollectorsSummary: React.FC<{
         (recebidoMes.get(a.collectorId) ?? 0) + a.valor,
       );
     });
+    const naLojaMes = new Map<string, number>();
+    atribuicoesAprovadas.forEach((a) => {
+      if (!a.collectorId || !a.data.startsWith(mesAtual)) return;
+      naLojaMes.set(a.collectorId, (naLojaMes.get(a.collectorId) ?? 0) + a.valor);
+    });
     const mapa = new Map<
       string,
-      { meta: number; recebido: number; pct: number }
+      { meta: number; recebido: number; naLoja: number; pct: number }
     >();
     rows.forEach((row) => {
       const meta = Number(
@@ -1161,7 +1166,12 @@ const CollectorsSummary: React.FC<{
       const recebido =
         (recebidoMes.get(row.id) ?? 0) +
         acordoRecebido(row.id, inicioDoMes(diaMeta), fimDoMes(diaMeta));
-      mapa.set(row.id, { meta, recebido, pct: (recebido / meta) * 100 });
+      mapa.set(row.id, {
+        meta,
+        recebido,
+        naLoja: naLojaMes.get(row.id) ?? 0,
+        pct: (recebido / meta) * 100,
+      });
     });
     return mapa;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1182,14 +1192,16 @@ const CollectorsSummary: React.FC<{
   const metaGeral = useMemo(() => {
     let meta = 0;
     let recebido = 0;
+    let naLoja = 0;
     rows.forEach((row) => {
       const m = metaPorCobrador.get(row.id);
       if (m) {
         meta += m.meta;
         recebido += m.recebido;
+        naLoja += m.naLoja;
       }
     });
-    return { meta, recebido };
+    return { meta, recebido, naLoja };
   }, [rows, metaPorCobrador]);
 
   // ---- Card "Carteira automatica" (reuniao 16/11, itens 7/18/35) ----

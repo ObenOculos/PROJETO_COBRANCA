@@ -626,13 +626,76 @@ export const CardRecebidoEmpresa: React.FC<{
   />
 );
 
+/** Progresso da meta do mes (01/12): trilha = meta; verde forte = o que o
+ * cobrador recebeu ele mesmo (inclui acordo), verde claro = pago na loja
+ * atribuido a ele. Os dois contam na meta. */
+const BarraMeta: React.FC<{
+  meta: number;
+  eleMesmo: number;
+  naLoja: number;
+  mes?: string;
+}> = ({ meta, eleMesmo, naLoja, mes }) => {
+  const pctEle = Math.min(Math.max(eleMesmo, 0) / meta, 1) * 100;
+  const pctLoja = Math.min(Math.max(naLoja, 0) / meta, 1) * 100;
+  const larguraLoja = Math.max(Math.min(pctLoja, 100 - pctEle), 0);
+  return (
+    <div className="mt-3">
+      <div className="flex h-3 overflow-hidden rounded-full border border-gray-400/60 dark:border-gray-600 bg-gray-300/70 dark:bg-dark-border">
+        {pctEle > 0 && (
+          <div
+            className="h-full bg-green-500"
+            style={{ width: `${pctEle}%` }}
+            title={`ele mesmo: ${fmtValor(eleMesmo)}`}
+          />
+        )}
+        {larguraLoja > 0 && (
+          <div
+            className="h-full bg-green-300 dark:bg-green-700"
+            style={{ width: `${larguraLoja}%` }}
+            title={`pago na loja (atribuído): ${fmtValor(naLoja)}`}
+          />
+        )}
+      </div>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+        <span
+          className="flex items-baseline gap-1.5"
+          title={`${fmtValor(eleMesmo)} lançados pelo cobrador no app (inclui parcelas de acordo)`}
+        >
+          <span className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full bg-green-500" />
+          <span className="text-sm font-bold tabular-nums text-gray-800 dark:text-dark-text">
+            {fmtValorCurto(eleMesmo)}
+          </span>
+          <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
+            ele mesmo
+          </span>
+        </span>
+        <span
+          className="flex items-baseline gap-1.5"
+          title={`${fmtValor(naLoja)} pagos na loja e atribuídos ao cobrador — contam na meta`}
+        >
+          <span className="h-2 w-2 shrink-0 translate-y-[-1px] rounded-full bg-green-300 dark:bg-green-700" />
+          <span className="text-sm font-bold tabular-nums text-gray-800 dark:text-dark-text">
+            {fmtValorCurto(naLoja)}
+          </span>
+          <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
+            pago na loja
+          </span>
+        </span>
+        <span className="ml-auto text-[11px] text-gray-500 dark:text-dark-text-secondary">
+          meta{mes ? ` ${mes}` : ""} {fmtValorCurto(meta)}
+        </span>
+      </div>
+    </div>
+  );
+};
+
 /** 3b. Desempenho (cobradores): o que o cobrador recebeu e a meta. */
 export const CardDesempenho: React.FC<{
   r: Resumo;
   recebido: number;
   loading?: boolean;
   /** Meta do mes atual; null = sem meta definida. */
-  meta: { meta: number; recebido: number } | null;
+  meta: { meta: number; recebido: number; naLoja?: number } | null;
   /** Linhas de atendimento (acionados/acionamentos) para o "ver detalhes". */
   atendimentos: SummaryCardRow[];
   /** Divisao do recebido (barra "ele mesmo" x "pago na loja"). */
@@ -685,8 +748,17 @@ export const CardDesempenho: React.FC<{
   // 01/12: o recebido em duas partes -- o que ele mesmo recebeu (inclui
   // acordo) e o pago na loja atribuido a ele.
   const eleMesmo = origem ? origem.direto + origem.acordo : 0;
-  const barraOrigem =
-    origem && !loading && eleMesmo + origem.naLoja > 0 ? (
+  // 01/12: com meta, a barra e o PROGRESSO da meta (o usuario lia a barra
+  // verde como %): verde forte = ele mesmo, verde claro = pago na loja
+  // atribuido -- os dois contam. Sem meta, so a divisao do recebido.
+  const barraOrigem = meta && meta.meta > 0 && !loading ? (
+    <BarraMeta
+      meta={meta.meta}
+      eleMesmo={meta.recebido - (meta.naLoja ?? 0)}
+      naLoja={meta.naLoja ?? 0}
+      mes={mesMeta}
+    />
+  ) : origem && !loading && eleMesmo + origem.naLoja > 0 ? (
       <BarraPartes
         total={eleMesmo + origem.naLoja}
         partes={[
