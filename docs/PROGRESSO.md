@@ -473,8 +473,8 @@ Tarefa registrada pelo usuário em 2026-11-11 (1ª execução 12/11 6h).
 ### Item 50 — Desempenho do Cedrus → app — 2026-11-11
 
 Os cobradores trabalharam no Cedrus antes do app; o usuário quer que o
-recebido de lá conte no desempenho. Exports em `Dados_Cedrus/` (fora do Git:
-tem dado de cliente).
+recebido de lá conte no desempenho. Exports em `Documentos/Arquivo_Cobranca/Dados_Cedrus/`
+(fora do projeto desde 01/12: tem dado de cliente).
 
 **O que os arquivos permitem:** `COD_DEVEDOR` do Cedrus = `clientes.codigo_cliente_erp`
 (casou ~100%, CNPJ conferido). Contato: só o ÚLTIMO por cliente (sem
