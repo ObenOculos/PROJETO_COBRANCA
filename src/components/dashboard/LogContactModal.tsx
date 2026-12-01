@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
   X,
   Save,
-  Calendar,
   Clock,
   MessageSquare,
   AlertCircle,
@@ -1146,16 +1146,14 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
                       <label className="text-xs font-bold text-gray-400">
                         Data da Promessa
                       </label>
-                      <div className="relative">
-                        <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                        <input
-                          type="date"
-                          value={promiseDate}
-                          onChange={(e) => setPromiseDate(e.target.value)}
-                          className={`${inputClass} pl-10`}
-                          min={today}
-                        />
-                      </div>
+                      <SeletorData
+                        campo
+                        valor={promiseDate}
+                        onChange={setPromiseDate}
+                        min={today}
+                        titulo="Data da promessa"
+                        ariaLabel="Data da promessa"
+                      />
                     </div>
                   )}
 
@@ -1318,20 +1316,18 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
                       <label className="text-xs font-bold text-gray-400">
                         Data
                       </label>
-                      <div className="relative">
-                        <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-                        <input
-                          type="date"
-                          value={nextDate}
-                          onChange={(e) => {
-                            setNextDate(e.target.value);
-                            setNextDateTouched(true);
-                          }}
-                          min={today}
-                          max={maxDataRemarcacao}
-                          className={`${inputClass} pl-10`}
-                        />
-                      </div>
+                      <SeletorData
+                        campo
+                        valor={nextDate}
+                        onChange={(v) => {
+                          setNextDate(v);
+                          setNextDateTouched(true);
+                        }}
+                        min={today}
+                        max={maxDataRemarcacao}
+                        titulo="Próximo contato"
+                        ariaLabel="Data do próximo contato"
+                      />
                     </div>
                     <div className="space-y-1.5">
                       <label className="text-xs font-bold text-gray-400">

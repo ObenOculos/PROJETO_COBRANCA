@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import SeletorData from "../common/SeletorData";
 import { createPortal } from "react-dom";
 import {
   Calendar,
@@ -1446,8 +1447,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     }
   }, [modalStep, clientSchedules, selectedDate]);
 
-  const handleGeneralDateChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const newDate = e.target.value;
+  const handleGeneralDateChange = (newDate: string) => {
     setGeneralScheduleDate(newDate);
 
     if (!newDate) return;
@@ -3548,22 +3548,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 </span>
                               </div>
                             )}
-                            <div className="relative">
-                              <Calendar className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-gray-400" />
-                              <input
-                                id="reschedule-date"
-                                name="reschedule-date"
-                                type="date"
-                                value={rescheduleDate}
-                                onChange={(e) =>
-                                  setRescheduleDate(e.target.value)
-                                }
-                                min={getLocalDate()}
-                                max={maxDataRemarcacao}
-                                className="w-full pl-10 pr-3 py-2 border border-gray-300 rounded-2xl focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                                required
-                              />
-                            </div>
+                            <SeletorData
+                              campo
+                              id="reschedule-date"
+                              valor={rescheduleDate}
+                              onChange={setRescheduleDate}
+                              min={getLocalDate()}
+                              max={maxDataRemarcacao}
+                              titulo="Nova data da visita"
+                            />
                           </>
                         );
                       })()}
@@ -4524,24 +4517,21 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                             >
                                               Data da Visita
                                             </label>
-                                            <div className="relative">
-                                              <Calendar className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-gray-400" />
-                                              <input
-                                                id={`visit-date-${client.document}`}
-                                                name={`visit-date-${client.document}`}
-                                                type="date"
-                                                value={schedule.date}
-                                                onChange={(e) =>
-                                                  updateClientSchedule(
-                                                    client.document,
-                                                    "date",
-                                                    e.target.value,
-                                                  )
-                                                }
-                                                min={getLocalDate()}
-                                                className="w-full pl-7 pr-2 py-1.5 text-sm border border-gray-300 rounded-2xl focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                                              />
-                                            </div>
+                                            <SeletorData
+                                              campo
+                                              compacto
+                                              id={`visit-date-${client.document}`}
+                                              valor={schedule.date}
+                                              onChange={(v) =>
+                                                updateClientSchedule(
+                                                  client.document,
+                                                  "date",
+                                                  v,
+                                                )
+                                              }
+                                              min={getLocalDate()}
+                                              titulo="Data da visita"
+                                            />
                                           </div>
                                           <div>
                                             <label
@@ -4963,13 +4953,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 Data Geral
                               </label>
                               <div className="relative">
-                                <input
+                                <SeletorData
+                                  campo
                                   id="general-date-input"
-                                  type="date"
-                                  value={generalScheduleDate}
+                                  valor={generalScheduleDate}
                                   onChange={handleGeneralDateChange}
                                   min={getLocalDate()}
-                                  className="w-full text-sm border border-gray-300 rounded-lg sm:rounded-xl px-3 py-2 focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
+                                  titulo="Data para todos os selecionados"
                                 />
                               </div>
                             </div>
@@ -5089,11 +5079,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                           <button
                                             key={date}
                                             onClick={() =>
-                                              handleGeneralDateChange({
-                                                target: {
-                                                  value: date,
-                                                },
-                                              } as React.ChangeEvent<HTMLInputElement>)
+                                              handleGeneralDateChange(date)
                                             }
                                             className={`px-3 py-1.5 text-xs sm:text-sm rounded-lg transition-colors font-medium relative ${
                                               isSunday
@@ -5200,12 +5186,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                       <div className="grid grid-cols-2 gap-2 sm:gap-4">
                                         <div>
                                           <div className="flex items-center gap-1">
-                                            <Calendar className="h-3 w-3 text-gray-400 flex-shrink-0" />
-                                            <input
+                                            <div className="min-w-0 flex-1">
+                                            <SeletorData
+                                              campo
+                                              compacto
                                               id={`date-input-${client.document}`}
-                                              type="date"
-                                              value={schedule.date}
-                                              onChange={(e) => {
+                                              valor={schedule.date}
+                                              titulo="Data da visita"
+                                              onChange={(valorData) => {
                                                 const newSchedules = new Map(
                                                   clientSchedules,
                                                 );
@@ -5213,7 +5201,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                                   client.document,
                                                   {
                                                     ...schedule,
-                                                    date: e.target.value,
+                                                    date: valorData,
                                                   },
                                                 );
                                                 setClientSchedules(
@@ -5227,7 +5215,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
                                                 // Parsear data corretamente para evitar problemas de timezone
                                                 const [year, month, day] =
-                                                  e.target.value
+                                                  valorData
                                                     .split("-")
                                                     .map(Number);
                                                 const date = new Date(
@@ -5244,7 +5232,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
                                                   // Mostrar notificação
                                                   triggerNotification(
-                                                    `⚠️ Atenção: Visita de ${client.client} agendada para DOMINGO (${formatSafeDate(e.target.value)})`,
+                                                    `⚠️ Atenção: Visita de ${client.client} agendada para DOMINGO (${formatSafeDate(valorData)})`,
                                                     "info",
                                                   );
                                                 } else {
@@ -5257,8 +5245,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                                   newSundayVisits,
                                                 );
                                               }}
-                                              className="w-full text-[11px] sm:text-sm border border-gray-300 rounded-lg sm:rounded-2xl px-1.5 sm:px-2 py-1 focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                                             />
+                                            </div>
                                           </div>
                                         </div>
                                         <div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
   X,
@@ -611,13 +612,12 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                       <label className="text-[10px] font-bold text-gray-400">
                                         Data
                                       </label>
-                                      <input
-                                        type="date"
-                                        value={payDate}
-                                        onChange={(e) =>
-                                          setPayDate(e.target.value)
-                                        }
-                                        className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                                      <SeletorData
+                                        campo
+                                        valor={payDate}
+                                        onChange={setPayDate}
+                                        titulo="Data do pagamento"
+                                        ariaLabel="Data do pagamento"
                                       />
                                     </div>
                                     <button

@@ -1574,15 +1574,18 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                               }
                               className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                             />
-                            <input
-                              type="date"
-                              value={p.data}
-                              min={hoje}
-                              onChange={(e) =>
-                                updateParcela(realIndex, "data", e.target.value)
-                              }
-                              className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                            />
+                            <div className="flex-1 min-w-0">
+                              <SeletorData
+                                campo
+                                valor={p.data}
+                                min={hoje}
+                                titulo={`Parcela ${realIndex + 1}`}
+                                ariaLabel={`Data da parcela ${realIndex + 1}`}
+                                onChange={(v) =>
+                                  updateParcela(realIndex, "data", v)
+                                }
+                              />
+                            </div>
                             <button
                               type="button"
                               onClick={() => removerParcela(realIndex)}

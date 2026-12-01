@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, Pencil } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, Pencil } from "lucide-react";
 import { todayLocalStr } from "../../config/visitStatus";
 import { formatDate } from "../../utils/formatters";
 
@@ -9,12 +9,20 @@ import { formatDate } from "../../utils/formatters";
 // Computador: calendario flutuante junto do botao. Celular: folha que sobe
 // de baixo. Fica num portal (fixed) para nao ser cortado pela rolagem do
 // modal.
+// Modo "campo" (etapa 1 do calendario padrao): botao com cara de campo de
+// formulario, largura toda, para substituir os <input type="date"> soltos.
 
 const MESES = [
   "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
 const SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
+const SEMANA_CURTA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+const diaDaSemana = (d: string) => {
+  const [y, m, dd] = d.split("-").map(Number);
+  return SEMANA_CURTA[new Date(y, m - 1, dd).getDay()];
+};
 
 const ymd = (y: number, m: number, d: number) =>
   `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
@@ -25,13 +33,36 @@ const SeletorData: React.FC<{
   valor: string;
   onChange: (v: string) => void;
   min?: string;
+  max?: string;
   /** Datas marcadas com um ponto (ex.: as parcelas do acordo). */
   destaques?: string[];
   /** Titulo do calendario (ex.: "1ª parcela"). */
   titulo?: string;
+  /** Texto da legenda do ponto ambar (padrao: "Datas das parcelas"). */
+  legendaDestaques?: string;
   ariaLabel?: string;
   className?: string;
-}> = ({ valor, onChange, min, destaques, titulo, ariaLabel, className }) => {
+  /** Visual de campo de formulario (largura toda, icone, dia da semana). */
+  campo?: boolean;
+  /** Campo menor (listas e linhas apertadas). So vale com `campo`. */
+  compacto?: boolean;
+  placeholder?: string;
+  id?: string;
+}> = ({
+  valor,
+  onChange,
+  min,
+  max,
+  destaques,
+  titulo,
+  legendaDestaques,
+  ariaLabel,
+  className,
+  campo,
+  compacto,
+  placeholder,
+  id,
+}) => {
   const hoje = todayLocalStr();
   const [aberto, setAberto] = useState(false);
   const [mes, setMes] = useState(() => {
@@ -49,14 +80,14 @@ const SeletorData: React.FC<{
     setAberto(true);
   };
 
-  // Posicao no computador: embaixo do botao, alinhado a direita; sem espaco
-  // embaixo, abre em cima.
+  // Posicao no computador: embaixo do botao, alinhado a direita (campo:
+  // a esquerda); sem espaco embaixo, abre em cima.
   useLayoutEffect(() => {
     if (!aberto || celular || !botaoRef.current) return;
     const r = botaoRef.current.getBoundingClientRect();
     const altura = painelRef.current?.offsetHeight ?? 360;
     const left = Math.min(
-      Math.max(8, r.right - LARGURA),
+      Math.max(8, campo ? r.left : r.right - LARGURA),
       window.innerWidth - LARGURA - 8,
     );
     const embaixo = r.bottom + 8;
@@ -65,7 +96,7 @@ const SeletorData: React.FC<{
         ? Math.max(8, r.top - altura - 8)
         : embaixo;
     setPos({ top, left });
-  }, [aberto, celular, mes]);
+  }, [aberto, celular, mes, campo]);
 
   useEffect(() => {
     if (!aberto) return;
@@ -97,6 +128,9 @@ const SeletorData: React.FC<{
     });
   const mesAnteriorBloqueado =
     !!min && ymd(mes.y, mes.m, 1) <= min.slice(0, 8) + "01";
+  const mesSeguinteBloqueado =
+    !!max && ymd(mes.y, mes.m, 1) >= max.slice(0, 8) + "01";
+  const hojePermitido = (!min || hoje >= min) && (!max || hoje <= max);
 
   const escolher = (d: string) => {
     onChange(d);
@@ -140,8 +174,9 @@ const SeletorData: React.FC<{
         <button
           type="button"
           onClick={() => mudarMes(1)}
+          disabled={mesSeguinteBloqueado}
           aria-label="Próximo mês"
-          className="flex h-7 w-7 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+          className="flex h-7 w-7 items-center justify-center rounded-full text-gray-600 hover:bg-gray-100 disabled:opacity-30 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
         >
           <ChevronRight className="h-4 w-4" />
         </button>
@@ -156,7 +191,7 @@ const SeletorData: React.FC<{
       <div className="grid grid-cols-7 gap-y-0.5 text-center">
         {dias.map((d, i) => {
           if (!d) return <div key={i} />;
-          const bloqueado = !!min && d < min;
+          const bloqueado = (!!min && d < min) || (!!max && d > max);
           const escolhido = d === valor;
           const ehHoje = d === hoje;
           return (
@@ -187,16 +222,32 @@ const SeletorData: React.FC<{
       {(destaques?.length ?? 0) > 0 && (
         <div className="mt-1.5 flex items-center gap-1.5 border-t border-gray-100 dark:border-dark-border pt-1.5 text-[10px] text-gray-500 dark:text-dark-text-secondary">
           <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-          Datas das parcelas
+          {legendaDestaques ?? "Datas das parcelas"}
+        </div>
+      )}
+      {campo && hojePermitido && valor !== hoje && (
+        <div className="mt-1.5 flex justify-end border-t border-gray-100 dark:border-dark-border pt-1.5">
+          <button
+            type="button"
+            onClick={() => escolher(hoje)}
+            className="rounded-md px-2 py-1 text-xs font-semibold text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-dark-bg"
+          >
+            Hoje
+          </button>
         </div>
       )}
     </div>
   );
 
+  const classeCampo = `flex w-full items-center gap-2 border border-gray-200 bg-gray-50 text-left tabular-nums text-gray-900 transition-colors hover:border-indigo-300 focus:outline-none focus:ring-2 focus:ring-indigo-200 dark:border-dark-border dark:bg-dark-bg-secondary dark:text-dark-text ${
+    compacto ? "rounded-lg px-2.5 py-1.5 text-xs" : "rounded-xl px-3 py-2.5 text-sm"
+  }`;
+
   return (
     <>
       <button
         ref={botaoRef}
+        id={id}
         type="button"
         onClick={abrir}
         aria-label={ariaLabel}
@@ -204,11 +255,33 @@ const SeletorData: React.FC<{
         aria-expanded={aberto}
         className={
           className ??
-          "inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg-secondary px-3 py-2 text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text hover:border-indigo-300"
+          (campo
+            ? classeCampo
+            : "inline-flex items-center gap-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg-secondary px-3 py-2 text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text hover:border-indigo-300")
         }
       >
-        {valor ? formatDate(valor) : "Escolher"}
-        <Pencil className="h-3.5 w-3.5 text-gray-400" />
+        {campo ? (
+          <>
+            <Calendar
+              className={`flex-shrink-0 text-gray-400 ${compacto ? "h-3.5 w-3.5" : "h-4 w-4"}`}
+            />
+            {valor ? (
+              <span className="truncate">
+                {formatDate(valor)}
+                <span className="ml-1.5 text-gray-400">{diaDaSemana(valor)}</span>
+              </span>
+            ) : (
+              <span className="truncate text-gray-400">
+                {placeholder ?? "Escolher data"}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            {valor ? formatDate(valor) : "Escolher"}
+            <Pencil className="h-3.5 w-3.5 text-gray-400" />
+          </>
+        )}
       </button>
       {aberto &&
         createPortal(

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, memo } from "react";
+import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
   X,
@@ -516,21 +517,22 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             {rotulo}
           </button>
         ))}
-        <input
-          id="payment-date"
-          name="paymentDate"
-          type="date"
-          value={dataPagamento}
-          min={dataMinima}
-          max={hoje}
-          onChange={(e) => {
-            setDataPagamento(e.target.value);
-            setErroEtapa(null);
-          }}
-          className="px-2 py-1 border border-gray-300 dark:border-dark-border rounded-lg text-xs dark:bg-dark-bg dark:text-dark-text"
-          aria-label="Outra data do pagamento"
-          title={`Até ${DIAS_RETROATIVOS} dias atrás`}
-        />
+        <div className="w-40" title={`Até ${DIAS_RETROATIVOS} dias atrás`}>
+          <SeletorData
+            campo
+            compacto
+            id="payment-date"
+            valor={dataPagamento}
+            min={dataMinima}
+            max={hoje}
+            onChange={(v) => {
+              setDataPagamento(v);
+              setErroEtapa(null);
+            }}
+            titulo={`Data do pagamento (até ${DIAS_RETROATIVOS} dias atrás)`}
+            ariaLabel="Outra data do pagamento"
+          />
+        </div>
       </div>
     ) : null;
 
@@ -2780,17 +2782,16 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             <span className="flex items-center gap-1 mb-1">
                               <Calendar className="h-3.5 w-3.5" /> Data
                             </span>
-                            <input
+                            <SeletorData
+                              campo
                               id="reschedule-date"
-                              name="reschedule-date"
-                              type="date"
                               min={hoje}
-                              value={rescheduleDate}
-                              onChange={(e) => {
-                                setRescheduleDate(e.target.value);
+                              valor={rescheduleDate}
+                              onChange={(v) => {
+                                setRescheduleDate(v);
                                 setErroEtapa(null);
                               }}
-                              className="w-full px-3 py-2 border border-gray-300 dark:border-dark-border rounded-xl text-sm dark:bg-dark-bg dark:text-dark-text"
+                              titulo="Próxima visita"
                             />
                           </label>
                           <label className="text-xs text-gray-600">
