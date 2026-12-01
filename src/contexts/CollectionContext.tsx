@@ -198,6 +198,10 @@ const mapRowFields = (
   convenio: row.convenio,
   user_id: row.user_id,
   situacao: row.situacao,
+  origem: row.origem ?? null,
+  // Item 102: parte do desconto baixada como perda (etiqueta na Ficha).
+  valor_perda:
+    row.valor_perda == null ? null : Number(row.valor_perda) || null,
 });
 
 // Fonte de cada escopo. A view devolve todas as parcelas dos clientes que ainda
