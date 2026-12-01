@@ -12,6 +12,7 @@ import {
   MessageCircle,
   PhoneCall,
   Handshake,
+  Calculator,
   MoreHorizontal,
   Store,
   Copy,
@@ -661,12 +662,66 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
   const mostrarAcordo =
     podeFazerAcordo(userType) && (!!acordoAtivo || hasRealPendingValue);
-  // O acordo comeca na simulacao para todos (01/12): "Fazer acordo" abre
-  // ela, e nao ha botao "Simular" separado.
+  // Acordo (usuario, 01/12): externo comeca direto na simulacao (botoes,
+  // mais liberdade -- clientes antigos). Os demais (interno etc.) escolhem
+  // Simular ou Fazer acordo; o Fazer acordo segue as etapas de sempre.
+  const acordoPelaSimulacao = userType === "collector";
+  const [menuAcordoAberto, setMenuAcordoAberto] = useState(false);
   const abrirAcordo = () => {
     if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
-    else setIsSimularOpen(true);
+    else if (acordoPelaSimulacao) setIsSimularOpen(true);
+    else setMenuAcordoAberto((v) => !v);
   };
+  const opcoesAcordo = (paraCima: boolean) =>
+    menuAcordoAberto && (
+      <>
+        <div
+          className="fixed inset-0 z-10"
+          onClick={() => setMenuAcordoAberto(false)}
+        />
+        <div
+          className={`absolute z-20 w-64 rounded-xl border border-gray-200 bg-white py-1 shadow-lg ${paraCima ? "left-0 bottom-full mb-2" : "right-0 top-full mt-2"}`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              setMenuAcordoAberto(false);
+              setIsSimularOpen(true);
+            }}
+            className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-gray-50"
+          >
+            <Calculator className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              <span className="block text-sm font-semibold text-gray-900">
+                Simular acordo
+              </span>
+              <span className="block text-xs text-gray-500">
+                Mostrar valores ao cliente. Nada é gravado.
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setMenuAcordoAberto(false);
+              setSimulacaoAcordo(null);
+              setIsAcordoOpen(true);
+            }}
+            className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-gray-50"
+          >
+            <Handshake className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+            <span>
+              <span className="block text-sm font-semibold text-gray-900">
+                Fazer acordo
+              </span>
+              <span className="block text-xs text-gray-500">
+                Etapas do acordo. Grava o acordo de verdade.
+              </span>
+            </span>
+          </button>
+        </div>
+      </>
+    );
   const temRecebido = clientSales.some((sale) => sale.totalReceived > 0);
   // Gestor sempre tem o menu (marcar/desmarcar "Paga em cheque").
   const mostrarMenuMais =
@@ -1006,9 +1061,11 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         </button>
                       )}
                       {mostrarAcordo && (
+                        <div className="relative">
                         <button
                           type="button"
                           onClick={abrirAcordo}
+                          aria-expanded={!acordoAtivo && !acordoPelaSimulacao ? menuAcordoAberto : undefined}
                           className="flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 text-gray-700 bg-white rounded-lg hover:bg-gray-50 text-sm font-medium"
                           title={
                             acordoAtivo
@@ -1017,8 +1074,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           }
                         >
                           <Handshake className="h-4 w-4 text-amber-600" />
-                          {acordoAtivo ? "Ver acordo" : "Fazer acordo"}
+                          {acordoAtivo
+                            ? "Ver acordo"
+                            : acordoPelaSimulacao
+                              ? "Fazer acordo"
+                              : "Acordo"}
+                          {!acordoAtivo && !acordoPelaSimulacao && (
+                            <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
+                          )}
                         </button>
+                        {opcoesAcordo(false)}
+                        </div>
                       )}
                       {mostrarMenuMais && (
                         <div className="relative">
@@ -1864,15 +1930,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 </div>
               )}
               {mostrarAcordo && (
-                <button
-                  type="button"
-                  onClick={abrirAcordo}
-                  className="flex items-center justify-center w-11 h-11 rounded-xl border border-gray-200 text-amber-600 bg-white shrink-0"
-                  title={acordoAtivo ? "Ver acordo" : "Fazer acordo"}
-                  aria-label={acordoAtivo ? "Ver acordo" : "Fazer acordo"}
-                >
-                  <Handshake className="h-5 w-5" />
-                </button>
+                <div className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={abrirAcordo}
+                    className="flex items-center justify-center w-11 h-11 rounded-xl border border-gray-200 text-amber-600 bg-white"
+                    title={acordoAtivo ? "Ver acordo" : "Acordo"}
+                    aria-label={acordoAtivo ? "Ver acordo" : "Acordo"}
+                  >
+                    <Handshake className="h-5 w-5" />
+                  </button>
+                  {opcoesAcordo(true)}
+                </div>
               )}
               <div className="flex-1 flex items-center justify-end gap-2 min-w-0">
                 {mostrarReceber && (

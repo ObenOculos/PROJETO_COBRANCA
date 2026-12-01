@@ -3154,7 +3154,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
   const [selectedClientForDetail, setSelectedClientForDetail] =
     useState<any>(null);
   const [isAcordoModalOpen, setIsAcordoModalOpen] = useState(false);
-  // O acordo comeca na simulacao (01/12, igual a Ficha).
+  // Externo: o acordo comeca na simulacao (01/12, igual a Ficha).
   const [isSimularAcordoOpen, setIsSimularAcordoOpen] = useState(false);
   const [simulacaoAcordo, setSimulacaoAcordo] =
     useState<SimulacaoAcordo | null>(null);
@@ -3937,7 +3937,9 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
           } else {
             setSelectedClientForAcordo(client);
             setSimulacaoAcordo(null);
-            setIsSimularAcordoOpen(true);
+            // Externo comeca na simulacao; os demais, nas etapas de sempre.
+            if (user?.type === "collector") setIsSimularAcordoOpen(true);
+            else setIsAcordoModalOpen(true);
           }
         }}
       />

@@ -51,9 +51,10 @@ import type { SimulacaoAcordo } from "./AcordoModal";
  * Mesmo desenho para todos os perfis (usuario, 01/12 -- nasceu para o
  * cobrador externo): desconto em botoes, parcelas numa lista de planos como
  * simulador de emprestimo de banco, so a entrada digitada (comeca vazia).
- * Esta tela e a porta do acordo: "Fechar acordo" vai direto a forma de
- * pagamento (cobrador interno: abre o Fazer acordo da etapa 1, preenchido --
- * o fluxo antigo dele, usuario 01/12). O que muda por perfil e so a regra do desconto: externo ate
+ * Para o externo e a porta do acordo: "Fechar acordo" vai direto a forma de
+ * pagamento do externo. Para os demais (interno etc.) a simulacao e opcional
+ * (botao Acordo > Simular / Fazer acordo) e "Fechar acordo" abre as etapas
+ * de sempre a partir da 1a, ja preenchidas (usuario, 01/12). O que muda por perfil e so a regra do desconto: externo ate
  * 50% SO sobre multa e juros, sem liberacao; demais sobre o total, ate o
  * maximo da configuracao/liberacao (+ "Outro"; acima disso, pedir
  * liberacao); gestor sem limite.
@@ -90,7 +91,9 @@ const SimularAcordoModal: React.FC<{
   const isGestor = user?.type === "manager";
   const externo = user?.type === "collector";
   const descontoBase: DescontoBase = externo ? "encargos" : "total";
-  const fluxoCompleto = user?.type === "internal_collector";
+  // So o externo fecha direto na forma de pagamento; os demais (interno
+  // etc.) seguem as etapas de sempre a partir da 1a, ja preenchidas.
+  const fluxoCompleto = !externo;
 
   const titulos = useMemo(
     () => titulosAbertosDoCliente(client, calculateOverdueDays),
@@ -224,10 +227,6 @@ const SimularAcordoModal: React.FC<{
       };
     });
   }, [maxPlanos, restoPlanos, primeiraData, periodicidade]);
-  const [todosPlanos, setTodosPlanos] = useState(false);
-  const planosVisiveis = todosPlanos
-    ? planos
-    : planos.filter((p) => p.n <= 4 || p.n === nParcelas);
   // Plano marcado acima do possivel (entrada maior, desconto): cai no maior.
   useEffect(() => {
     if (nParcelas > maxPlanos) setNParcelas(maxPlanos);
@@ -323,7 +322,7 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`w-full sm:max-w-lg md:max-w-4xl h-[100dvh] sm:h-auto sm:max-h-[95vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}
@@ -566,8 +565,11 @@ const SimularAcordoModal: React.FC<{
             </div>
 
             {conta.total > 0 && (
-              <div className="mt-2 space-y-1.5">
-                {planosVisiveis.map((pl) => {
+              <div className="mt-2">
+                {/* Todos os planos numa lista com rolagem propria (~4 a
+                    vista): ver mais nao muda a altura do modal (01/12). */}
+                <div className="max-h-[14.5rem] overflow-y-auto minimal-scrollbar overscroll-contain space-y-1.5 pr-1">
+                {planos.map((pl) => {
                   const on = pl.n === nParcelas;
                   return (
                     <button
@@ -595,21 +597,11 @@ const SimularAcordoModal: React.FC<{
                     </button>
                   );
                 })}
-                {planos.length > planosVisiveis.length || todosPlanos ? (
-                  <button
-                    type="button"
-                    onClick={() => setTodosPlanos((v) => !v)}
-                    className="w-full inline-flex items-center justify-center gap-1 py-1.5 text-sm font-medium text-blue-600"
-                  >
-                    {todosPlanos
-                      ? "Menos planos"
-                      : `Ver mais planos (${planos.length - planosVisiveis.length})`}
-                    <ChevronDown
-                      className={`h-4 w-4 transition-transform ${todosPlanos ? "rotate-180" : ""}`}
-                    />
-                  </button>
-                ) : null}
-                <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                </div>
+                <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                  {planos.length > 4
+                    ? `${planos.length} planos · role a lista para ver mais. `
+                    : ""}
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)}.
                 </p>
               </div>
@@ -680,7 +672,7 @@ const SimularAcordoModal: React.FC<{
                     />
                   </button>
                   {verDatas && (
-                    <div className="border-t border-gray-100 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border text-sm">
+                    <div className="max-h-56 overflow-y-auto minimal-scrollbar overscroll-contain border-t border-gray-100 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border text-sm">
                       {cronograma.map((p) => (
                         <div
                           key={p.numero}
@@ -746,7 +738,11 @@ const SimularAcordoModal: React.FC<{
                     className="flex-1 md:flex-none md:px-8 h-12 inline-flex items-center justify-center gap-2 rounded-xl bg-amber-600 text-base font-semibold text-white hover:bg-amber-700 active:bg-amber-700 disabled:opacity-40"
                   >
                     <Handshake className="h-5 w-5" />
-                    {descontoExcede ? "Pedir liberação" : "Fechar acordo"}
+                    {descontoExcede
+                      ? "Pedir liberação"
+                      : fluxoCompleto
+                        ? "Seguir para o acordo"
+                        : "Fechar acordo"}
                   </button>
                 )}
               </div>
