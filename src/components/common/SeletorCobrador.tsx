@@ -162,7 +162,12 @@ export function SeletorCobrador({
           </button>
         )}
       </div>
-      <div className="max-h-72 overflow-y-auto p-2 space-y-2" role="listbox">
+      {/* Sem padding no topo: o titulo fixo (sticky) e quem da o respiro,
+          senao a faixa de padding acima dele deixa ver as caixas rolando. */}
+      <div
+        className={`max-h-72 overflow-y-auto px-2 pb-2 space-y-1 ${grupos.length > 1 ? "" : "pt-2"}`}
+        role="listbox"
+      >
         {ordem.length === 0 && (
           <div className="px-3 py-4 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
             Nenhum cobrador com &ldquo;{busca}&rdquo;
@@ -171,8 +176,14 @@ export function SeletorCobrador({
         {grupos.map((g) => (
           <div key={g.label}>
             {grupos.length > 1 && (
-              <div className="sticky top-0 z-10 bg-white dark:bg-dark-bg-secondary px-1 pb-1 text-[11px] font-semibold text-gray-500 dark:text-dark-text-secondary">
-                {g.label}
+              <div className="sticky top-0 z-10 flex items-center gap-2 bg-white dark:bg-dark-bg-secondary px-1 pt-2.5 pb-1.5">
+                <span className="text-xs font-semibold text-gray-800 dark:text-dark-text">
+                  {g.label}
+                </span>
+                <span className="rounded-full bg-gray-100 dark:bg-dark-bg px-1.5 text-[10px] font-semibold text-gray-500 dark:text-dark-text-secondary">
+                  {g.itens.length}
+                </span>
+                <span className="h-px flex-1 bg-gray-200 dark:bg-dark-border" />
               </div>
             )}
             <div className="space-y-1.5">
