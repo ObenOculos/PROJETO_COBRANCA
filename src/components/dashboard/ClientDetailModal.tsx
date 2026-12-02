@@ -202,7 +202,9 @@ const EtiquetaPerda: React.FC<{ valor?: number }> = ({ valor }) => (
 // Situacao de uma parcela no detalhe. Decidida pelos VALORES (saldo), nao
 // pelo texto de `status`: o Ciclone grava "recebido" (sem "pago") e ha
 // "Pago"/"Pago Parcial" com saldo -- ver hasInstallmentBalance.
-type SituacaoParcela = "fora" | "quitada" | "atrasada" | "a_vencer";
+// "em_acordo" (02/12): parcela com saldo de cliente com acordo ATIVO -- a
+// divida foi renegociada; quem conta agora sao as parcelas do acordo.
+type SituacaoParcela = "fora" | "quitada" | "atrasada" | "a_vencer" | "em_acordo";
 
 const situacaoParcela = (
   installment: Pick<
@@ -221,6 +223,7 @@ const DOT_SITUACAO: Record<SituacaoParcela, string> = {
   quitada: "bg-green-500",
   atrasada: "bg-red-500",
   a_vencer: "bg-gray-400",
+  em_acordo: "bg-indigo-400",
 };
 
 // Indicador de status para parcelas (dot)
@@ -1655,10 +1658,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   const diasVencida = calculateOverdueDays(
                                     installment.data_vencimento,
                                   );
-                                  const situacao = situacaoParcela(
+                                  const situacaoBase = situacaoParcela(
                                     installment,
                                     diasVencida,
                                   );
+                                  // Com acordo ativo, o saldo da parcela
+                                  // antiga foi renegociado: nao e atraso.
+                                  const situacao: SituacaoParcela =
+                                    acordoAtivo &&
+                                    (situacaoBase === "atrasada" ||
+                                      situacaoBase === "a_vencer")
+                                      ? "em_acordo"
+                                      : situacaoBase;
                                   const actualAtraso =
                                     situacao === "atrasada" ? diasVencida : 0;
                                   // Mesma base dos totais da venda (Total /
@@ -1682,7 +1693,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                     <div
                                       key={installment.id_parcela}
                                       className={`flex items-center justify-between py-1.5 px-2 border-b border-gray-100 last:border-0 rounded transition-colors ${
-                                        situacao === "atrasada" && !acordoAtivo
+                                        situacao === "atrasada"
                                           ? "bg-red-50 hover:bg-red-100"
                                           : "hover:bg-gray-50"
                                       }`}
@@ -1718,18 +1729,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                             {perdaDaParcela(installment) >
                                               0.01 && <EtiquetaPerda />}
+                                            {situacao === "em_acordo" && (
+                                              <span
+                                                className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300"
+                                                title="Renegociada no acordo: o cliente paga as parcelas do acordo, não esta"
+                                              >
+                                                Em acordo
+                                              </span>
+                                            )}
                                             {actualAtraso > 0 && (
                                               <span
-                                                className={`text-xs font-medium ${
-                                                  acordoAtivo
-                                                    ? "text-gray-500"
-                                                    : "text-red-600"
-                                                }`}
-                                                title={
-                                                  acordoAtivo
-                                                    ? "Vencimento original do título; com acordo ativo o atraso do cliente segue as parcelas do acordo"
-                                                    : `${actualAtraso} dias de atraso`
-                                                }
+                                                className="text-xs font-medium text-red-600"
+                                                title={`${actualAtraso} dias de atraso`}
                                               >
                                                 {formatDaysOverdue(
                                                   actualAtraso,
@@ -1819,6 +1830,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                               0.01) && (
                                             <div className="text-[10px] font-semibold text-red-600">
                                               falta{" "}
+                                              {formatCurrency(saldoParcela)}
+                                            </div>
+                                          )}
+                                        {situacao === "em_acordo" &&
+                                          (installment.valor_recebido > 0 ||
+                                            (installment.desconto || 0) >
+                                              0.01) && (
+                                            <div
+                                              className="text-[10px] font-medium text-indigo-600 dark:text-indigo-300"
+                                              title="Saldo desta parcela que foi para o acordo"
+                                            >
+                                              no acordo{" "}
                                               {formatCurrency(saldoParcela)}
                                             </div>
                                           )}
