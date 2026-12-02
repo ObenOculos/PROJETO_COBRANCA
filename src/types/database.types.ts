@@ -3287,6 +3287,28 @@ export type Database = {
           pode_reabrir: boolean;
         }[];
       };
+      divergencias_pagamento: {
+        Args: never;
+        Returns: {
+          id_parcela: number;
+          erp: string;
+          documento: string | null;
+          cliente: string | null;
+          nome_da_loja: string | null;
+          venda: number | null;
+          parcela: number | null;
+          valor_original: number | null;
+          recebido_app: number;
+          recebido_erp: number;
+          status_erp: string | null;
+          pago_no_app_em: string | null;
+          registrado_por: string | null;
+          forma_pagamento: string | null;
+          em_aberto_desde: string;
+          conferido_em: string;
+          resolvido_em: string | null;
+        }[];
+      };
       distribuicao_carteira_previa: {
         Args: { p_perfis: Json; p_retirar_de?: string[] };
         Returns: Json;

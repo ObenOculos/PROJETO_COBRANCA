@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Ban,
+  Banknote,
   CheckCircle2,
   GitCompareArrows,
   Handshake,
@@ -23,7 +24,9 @@ import {
 } from "../../config/divergencias";
 import {
   LinhaDivergenciaCancelamento,
+  LinhaDivergenciaPagamento,
   carregarDivergenciasCancelamento,
+  carregarDivergenciasPagamento,
   mensagemErroDivergencia,
   reabrirVendaCancelada,
 } from "../../utils/divergencias";
@@ -49,13 +52,17 @@ import AcordoDetailModal from "./AcordoDetailModal";
 //   ate o ERP confirmar; o sync confere a cada rodada. O gestor pode reabrir.
 // - Acordo: acordo feito por cobrador que precisa ir ao financeiro para ser
 //   lancado. O cobrador marca o envio; o gestor tambem pode marcar.
+// - Pagamento (02/12): parcela paga no app que a loja nao baixou, ou baixou
+//   menos. Gravado pela importacao da SSOtica; sai sozinho quando a loja
+//   alcanca o app (migration 20261202000010).
 // Pendentes primeiro (o mais antigo no topo); resolvidos em outra secao.
 
-type Tipo = "cancelamento" | "acordo";
+type Tipo = "cancelamento" | "acordo" | "pagamento";
 
 const TIPOS: { key: Tipo; label: string; icon: React.ElementType; cor: string }[] = [
   { key: "cancelamento", label: "Cancelamento", icon: Ban, cor: "text-rose-700 bg-rose-50 dark:text-rose-300 dark:bg-rose-900/30" },
   { key: "acordo", label: "Acordo", icon: Handshake, cor: "text-amber-800 bg-amber-50 dark:text-amber-200 dark:bg-amber-900/30" },
+  { key: "pagamento", label: "Pagamento", icon: Banknote, cor: "text-sky-800 bg-sky-50 dark:text-sky-200 dark:bg-sky-900/30" },
 ];
 
 interface Item {
@@ -70,7 +77,11 @@ interface Item {
   pendente: boolean;
   div?: LinhaDivergenciaCancelamento;
   acordo?: AcordoNovo;
+  pag?: LinhaDivergenciaPagamento;
 }
+
+/** Pagamento sem baixa na loja ha mais que isto fica vermelho. */
+const DIAS_PAGAMENTO_ATRASADO = 7;
 
 const dataBR = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("pt-BR") : "";
@@ -90,6 +101,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   const { refreshCollections, marcarAcordoEnviadoFinanceiro } = useCollection();
   const [divs, setDivs] = useState<LinhaDivergenciaCancelamento[] | null>(null);
   const [acordos, setAcordos] = useState<AcordoNovo[] | null>(null);
+  const [pags, setPags] = useState<LinhaDivergenciaPagamento[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [secao, setSecao] = useState<"pendentes" | "resolvidos">("pendentes");
@@ -106,10 +118,21 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
 
   const carregar = useCallback(async () => {
     setErro(null);
-    const [d, a] = await Promise.allSettled([
+    const [d, a, p] = await Promise.allSettled([
       carregarDivergenciasCancelamento(),
       listarAcordosNovos(30),
+      carregarDivergenciasPagamento(),
     ]);
+    if (p.status === "fulfilled") setPags(p.value);
+    else {
+      // Antes do db push a funcao nao existe: o resto do painel segue.
+      const code = (p.reason as { code?: string } | null)?.code;
+      if (code !== "PGRST202" && code !== "42883") {
+        console.error("Erro ao carregar pagamentos sem baixa:", p.reason);
+        setErro(mensagemErroDivergencia(p.reason));
+      }
+      setPags([]);
+    }
     if (d.status === "fulfilled") setDivs(d.value);
     else {
       console.error("Erro ao carregar divergências:", d.reason);
@@ -156,8 +179,22 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           acordo: a,
         }),
       ),
+      ...(pags ?? []).map(
+        (l): Item => ({
+          key: `p:${l.id_parcela}`,
+          tipo: "pagamento",
+          documento: l.documento ?? "",
+          cliente: l.cliente,
+          quem: l.registrado_por ?? "—",
+          // Dia do pagamento no app (meio-dia: nao vira a vespera no fuso).
+          desde: l.pago_no_app_em ? `${l.pago_no_app_em}T12:00:00` : l.em_aberto_desde,
+          valor: Math.max(0, Number(l.recebido_app) - Number(l.recebido_erp)),
+          pendente: !l.resolvido_em,
+          pag: l,
+        }),
+      ),
     ],
-    [divs, acordos],
+    [divs, acordos, pags],
   );
 
   const pendentes = useMemo(
@@ -246,6 +283,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   const pendAcordos = pendentes.filter((i) => i.tipo === "acordo").length;
   const resCanc = resolvidos.filter((i) => i.tipo === "cancelamento").length;
   const resAcordos = resolvidos.filter((i) => i.tipo === "acordo").length;
+  const pendPags = pendentes.filter((i) => i.tipo === "pagamento");
+  const pendPagsAtrasados = pendPags.filter((i) => diasDesde(i.desde) > DIAS_PAGAMENTO_ATRASADO).length;
+  const resPags = resolvidos.filter((i) => i.tipo === "pagamento").length;
 
   const seloTipo = (t: Tipo) => {
     const ti = TIPOS.find((x) => x.key === t)!;
@@ -284,6 +324,26 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
         </span>
       );
     }
+    if (i.pag) {
+      const l = i.pag;
+      if (l.resolvido_em)
+        return (
+          <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
+            loja baixou em {dataBR(l.resolvido_em)}
+          </span>
+        );
+      return (
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            dias > DIAS_PAGAMENTO_ATRASADO
+              ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+              : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+          }`}
+        >
+          sem baixa há {dias} {dias === 1 ? "dia" : "dias"}
+        </span>
+      );
+    }
     const a = i.acordo!;
     if (a.enviadoFinanceiroEm)
       return (
@@ -311,7 +371,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     );
   };
 
-  const carregando = divs === null || acordos === null;
+  const carregando = divs === null || acordos === null || pags === null;
 
   return (
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
@@ -322,8 +382,8 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
         </h2>
         <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
           O que foi feito no app e ainda falta aparecer no sistema da loja:
-          venda cancelada que o ERP não cancelou e acordo que não foi mandado ao
-          financeiro.
+          venda cancelada que o ERP não cancelou, acordo que não foi mandado ao
+          financeiro e pagamento que a loja não baixou.
         </p>
       </div>
 
@@ -364,6 +424,13 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                       : String(pendCanc.length),
                 },
                 { label: "Acordos sem envio", value: String(pendAcordos) },
+                {
+                  label: "Pagamentos sem baixa",
+                  value:
+                    pendPagsAtrasados > 0
+                      ? `${pendPags.length} (${pendPagsAtrasados} há +${DIAS_PAGAMENTO_ATRASADO} dias)`
+                      : String(pendPags.length),
+                },
               ]}
               compact
               onClick={() => setSecao("pendentes")}
@@ -379,6 +446,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
               rows={[
                 { label: "Cancelamentos", value: String(resCanc), tone: "green" },
                 { label: "Acordos (últimos 30 dias)", value: String(resAcordos), tone: "green" },
+                { label: "Pagamentos (últimos 30 dias)", value: String(resPags), tone: "green" },
               ]}
               compact
               onClick={() => setSecao("resolvidos")}
@@ -429,6 +497,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
               {paginaItens.map((i) => {
                 const l = i.div;
                 const a = i.acordo;
+                const pg = i.pag;
                 const erp = l?.erp ? ERP_LABEL[l.erp] ?? l.erp : "ERP";
                 return (
                   <div key={i.key} className="px-3 py-3 space-y-1.5">
@@ -486,6 +555,39 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                             )}
                           </div>
                         )}
+                        {pg && (
+                          <div className="text-xs text-gray-600 dark:text-dark-text-secondary space-y-0.5">
+                            <div>
+                              {pg.erp === "ssotica" ? "Venda" : "Título"} {pg.venda ?? "—"}
+                              {pg.parcela != null ? ` · parcela ${pg.parcela}` : ""}
+                              {pg.nome_da_loja ? ` · ${pg.nome_da_loja}` : ""}
+                              {pg.valor_original != null ? ` · valor ${formatCurrency(Number(pg.valor_original))}` : ""}
+                            </div>
+                            <div>
+                              <span className="font-medium text-gray-900 dark:text-dark-text">App:</span>{" "}
+                              recebeu {formatCurrency(Number(pg.recebido_app))}
+                              {pg.pago_no_app_em ? ` em ${pg.pago_no_app_em.split("-").reverse().join("/")}` : ""}
+                              {pg.registrado_por ? ` por ${pg.registrado_por}` : ""}
+                              {pg.forma_pagamento ? ` (${pg.forma_pagamento})` : ""}
+                            </div>
+                            <div>
+                              <span className="font-medium text-gray-900 dark:text-dark-text">
+                                {ERP_LABEL[pg.erp] ?? pg.erp}:
+                              </span>{" "}
+                              {pg.resolvido_em ? (
+                                <span className="text-emerald-700">baixou em {dataBR(pg.resolvido_em)}</span>
+                              ) : (
+                                <span className="text-red-700">
+                                  {pg.status_erp ?? "sem status"}
+                                  {Number(pg.recebido_erp) > 0
+                                    ? `, recebido ${formatCurrency(Number(pg.recebido_erp))}`
+                                    : ", nada recebido"}{" "}
+                                  · conferido {dataHoraBR(pg.conferido_em)}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         {a && (
                           <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
                             {a.autorNome}
@@ -505,6 +607,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                         <div className="text-sm font-semibold text-gray-900 dark:text-dark-text whitespace-nowrap">
                           {formatCurrency(i.valor)}
                           {l && <span className="ml-1 text-xs font-normal text-gray-500">em aberto</span>}
+                          {pg && <span className="ml-1 text-xs font-normal text-gray-500">a baixar</span>}
                         </div>
                         {seloSituacao(i)}
                       </div>

@@ -22,6 +22,18 @@ export async function carregarDivergenciasCancelamento(): Promise<
   return data ?? [];
 }
 
+// Pagamento do app que a loja nao baixou ou baixou menos (02/12, migration
+// 20261202000010): gravado pela importacao da SSOtica, sai sozinho quando a
+// loja alcanca o app.
+export type LinhaDivergenciaPagamento =
+  Database["public"]["Functions"]["divergencias_pagamento"]["Returns"][number];
+
+export async function carregarDivergenciasPagamento(): Promise<LinhaDivergenciaPagamento[]> {
+  const { data, error } = await supabase.rpc("divergencias_pagamento");
+  if (error) throw error;
+  return data ?? [];
+}
+
 export async function reabrirVendaCancelada(
   vendaCanceladaId: number,
   motivo: string,
