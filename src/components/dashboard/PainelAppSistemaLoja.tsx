@@ -9,12 +9,14 @@ import {
   ListChecks,
   Loader2,
   Send,
+  Undo2,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
 import { CampoBusca, FiltroCobradores } from "../common/KitListaGestor";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
+import { abrirWhatsApp } from "../../utils/whatsapp";
 import { documentoCombina } from "../../filters/documento";
 import { USER_TYPE_LABELS } from "../../config/profiles";
 import { UserType } from "../../types";
@@ -27,6 +29,9 @@ import {
   LinhaDivergenciaPagamento,
   carregarDivergenciasCancelamento,
   carregarDivergenciasPagamento,
+  estornoRapido,
+  faltaBaixarNaLoja,
+  marcarDivergenciaPagamentoEnviada,
   mensagemErroDivergencia,
   reabrirVendaCancelada,
 } from "../../utils/divergencias";
@@ -98,7 +103,12 @@ const diasEntre = (de: string, ate: string) =>
   Math.max(0, Math.floor((new Date(ate).getTime() - new Date(de).getTime()) / 86_400_000));
 
 const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial }) => {
-  const { refreshCollections, marcarAcordoEnviadoFinanceiro } = useCollection();
+  const { refreshCollections, marcarAcordoEnviadoFinanceiro, estornarPagamento, acordoConfiguracaoPadrao } =
+    useCollection();
+  // Correcao rapida do pagamento sem baixa (02/12).
+  const [estornando, setEstornando] = useState<number | null>(null);
+  const [motivoEstorno, setMotivoEstorno] = useState("");
+  const [gravandoPag, setGravandoPag] = useState<number | null>(null);
   const [divs, setDivs] = useState<LinhaDivergenciaCancelamento[] | null>(null);
   const [acordos, setAcordos] = useState<AcordoNovo[] | null>(null);
   const [pags, setPags] = useState<LinhaDivergenciaPagamento[] | null>(null);
@@ -188,8 +198,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           quem: l.registrado_por ?? "—",
           // Dia do pagamento no app (meio-dia: nao vira a vespera no fuso).
           desde: l.pago_no_app_em ? `${l.pago_no_app_em}T12:00:00` : l.em_aberto_desde,
-          valor: Math.max(0, Number(l.recebido_app) - Number(l.recebido_erp)),
-          pendente: !l.resolvido_em,
+          valor: l.resolvido_em ? Math.max(0, Number(l.recebido_app) - Number(l.recebido_erp)) : faltaBaixarNaLoja(l),
+          // Estornado no app ja sai (o recebido atual alcancou a loja).
+          pendente: !l.resolvido_em && faltaBaixarNaLoja(l) > 0,
           pag: l,
         }),
       ),
@@ -277,6 +288,67 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     }
   };
 
+  const textoPedidoBaixa = (l: LinhaDivergenciaPagamento) =>
+    [
+      "*Baixa pendente no sistema da loja*",
+      `Cliente: ${l.cliente ?? "—"}${l.documento ? ` (${l.documento})` : ""}`,
+      `Loja: ${l.nome_da_loja ?? "—"}`,
+      `Venda ${l.venda ?? "—"}${l.parcela != null ? `, parcela ${l.parcela}` : ""}`,
+      `Recebido pelo app: ${formatCurrency(Number(l.recebido_app_atual))}${
+        l.pago_no_app_em ? ` em ${l.pago_no_app_em.split("-").reverse().join("/")}` : ""
+      }${l.forma_pagamento ? ` (${l.forma_pagamento}` : ""}${
+        l.registrado_por ? `${l.forma_pagamento ? ", " : " ("}${l.registrado_por})` : l.forma_pagamento ? ")" : ""
+      }`,
+      `Baixado na loja: ${formatCurrency(Number(l.recebido_erp))}${l.status_erp ? ` (${l.status_erp})` : ""}`,
+      `*Falta baixar: ${formatCurrency(faltaBaixarNaLoja(l))}*`,
+    ].join("\n");
+
+  const pedirBaixa = async (l: LinhaDivergenciaPagamento) => {
+    const texto = textoPedidoBaixa(l);
+    const numero = acordoConfiguracaoPadrao?.whatsappFinanceiro ?? "";
+    if (numero) abrirWhatsApp(numero, texto);
+    else {
+      try {
+        await navigator.clipboard.writeText(texto);
+      } catch {
+        // sem permissao de area de transferencia: segue so marcando
+      }
+    }
+    setGravandoPag(l.id_parcela);
+    setErro(null);
+    try {
+      await marcarDivergenciaPagamentoEnviada(l.id_parcela);
+      setAviso(
+        numero
+          ? `Pedido de baixa enviado ao financeiro (${l.cliente ?? l.documento}).`
+          : "Mensagem copiada: cadastre o WhatsApp do financeiro na configuração do acordo para abrir direto. Marcado como enviado.",
+      );
+      await carregar();
+    } catch (e) {
+      setErro(mensagemErroDivergencia(e));
+    } finally {
+      setGravandoPag(null);
+    }
+  };
+
+  const confirmarEstorno = async (l: LinhaDivergenciaPagamento) => {
+    const valor = estornoRapido(l);
+    if (!valor || !l.pagamento_id || !motivoEstorno.trim()) return;
+    setGravandoPag(l.id_parcela);
+    setErro(null);
+    try {
+      await estornarPagamento({ pagamentoId: l.pagamento_id, valor, motivo: motivoEstorno.trim() });
+      setAviso(`Estorno de ${formatCurrency(valor)} registrado (${l.cliente ?? l.documento}).`);
+      setEstornando(null);
+      setMotivoEstorno("");
+      await Promise.all([carregar(), refreshCollections()]);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Não foi possível estornar.");
+    } finally {
+      setGravandoPag(null);
+    }
+  };
+
   // ---- cards ----
   const pendCanc = pendentes.filter((i) => i.tipo === "cancelamento");
   const pendCancAtrasados = pendCanc.filter((i) => diasDesde(i.desde) > DIAS_DIVERGENCIA_ATRASADA).length;
@@ -332,7 +404,18 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
             loja baixou em {dataBR(l.resolvido_em)}
           </span>
         );
+      if (!i.pendente)
+        return (
+          <span className="text-[11px] text-emerald-700 dark:text-emerald-400">corrigido no app</span>
+        );
       return (
+        <span className="flex flex-col items-end gap-0.5">
+          {l.enviado_loja_em && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+              <Send className="h-3 w-3" />
+              pedido à loja {formatDate(l.enviado_loja_em)}
+            </span>
+          )}
         <span
           className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
             dias > DIAS_PAGAMENTO_ATRASADO
@@ -341,6 +424,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           }`}
         >
           sem baixa há {dias} {dias === 1 ? "dia" : "dias"}
+        </span>
         </span>
       );
     }
@@ -624,6 +708,46 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                             Reabrir no app
                           </button>
                         )}
+                        {pg && i.pendente && estornando !== pg.id_parcela && (
+                          <>
+                            <button
+                              onClick={() => void pedirBaixa(pg)}
+                              disabled={gravandoPag === pg.id_parcela}
+                              title="O app está certo: manda ao financeiro o pedido de baixa na loja (WhatsApp) e marca o envio"
+                              className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                            >
+                              {gravandoPag === pg.id_parcela ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Send className="h-3.5 w-3.5" />
+                              )}
+                              {pg.enviado_loja_em ? "Pedir de novo" : "Pedir baixa à loja"}
+                            </button>
+                            {estornoRapido(pg) > 0 ? (
+                              <button
+                                onClick={() => {
+                                  setEstornando(pg.id_parcela);
+                                  setMotivoEstorno(
+                                    `Loja recebeu ${formatCurrency(Number(pg.recebido_erp))}: estorno da diferença lançada no app (App × Sistema da loja).`,
+                                  );
+                                }}
+                                title="O app está errado: estorna no app só a diferença, neste pagamento"
+                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                              >
+                                <Undo2 className="h-3.5 w-3.5" />
+                                Estornar {formatCurrency(estornoRapido(pg))}
+                              </button>
+                            ) : (
+                              <button
+                                onClick={() => ficha.abrir(i.documento)}
+                                title="O pagamento não dá para estornar direto daqui (já estornado ou dividido em várias parcelas): corrija pela Ficha › Corrigir pagamento"
+                                className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                              >
+                                Abrir ficha
+                              </button>
+                            )}
+                          </>
+                        )}
                         {a && i.pendente && (
                           <button
                             onClick={() => void marcarEnviado(a)}
@@ -642,6 +766,38 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                       </div>
                     </div>
 
+                    {pg && estornando === pg.id_parcela && (
+                      <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/60 dark:bg-amber-900/10 p-3 space-y-2">
+                        <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                          Estornar {formatCurrency(estornoRapido(pg))} do pagamento de{" "}
+                          {pg.registrado_por ?? "—"}? A parcela fica com {formatCurrency(Number(pg.recebido_erp))}, igual à loja.
+                        </p>
+                        <textarea
+                          value={motivoEstorno}
+                          onChange={(e) => setMotivoEstorno(e.target.value)}
+                          rows={2}
+                          className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text"
+                        />
+                        <div className="flex justify-end gap-2">
+                          <button
+                            onClick={() => {
+                              setEstornando(null);
+                              setMotivoEstorno("");
+                            }}
+                            className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
+                          >
+                            Cancelar
+                          </button>
+                          <button
+                            disabled={!motivoEstorno.trim() || gravandoPag === pg.id_parcela}
+                            onClick={() => void confirmarEstorno(pg)}
+                            className="rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700 disabled:opacity-40"
+                          >
+                            {gravandoPag === pg.id_parcela ? "Estornando…" : "Sim, estornar"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
                     {l && reabrindo === l.venda_cancelada_id && (
                       <div className="rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg p-3 space-y-2">
                         <textarea

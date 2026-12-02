@@ -3299,15 +3299,25 @@ export type Database = {
           parcela: number | null;
           valor_original: number | null;
           recebido_app: number;
+          recebido_app_atual: number;
           recebido_erp: number;
           status_erp: string | null;
           pago_no_app_em: string | null;
           registrado_por: string | null;
           forma_pagamento: string | null;
+          pagamento_id: string | null;
+          pagamento_disponivel: number | null;
+          pagamento_parcelas: number | null;
           em_aberto_desde: string;
           conferido_em: string;
           resolvido_em: string | null;
+          enviado_loja_em: string | null;
+          enviado_loja_por: string | null;
         }[];
+      };
+      marcar_divergencia_pagamento_enviada: {
+        Args: { p_id_parcela: number };
+        Returns: undefined;
       };
       distribuicao_carteira_previa: {
         Args: { p_perfis: Json; p_retirar_de?: string[] };

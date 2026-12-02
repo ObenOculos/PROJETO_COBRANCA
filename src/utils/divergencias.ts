@@ -34,6 +34,30 @@ export async function carregarDivergenciasPagamento(): Promise<LinhaDivergenciaP
   return data ?? [];
 }
 
+/** Marca o pedido de baixa enviado a loja (so gestor). */
+export async function marcarDivergenciaPagamentoEnviada(idParcela: number): Promise<void> {
+  const { error } = await supabase.rpc("marcar_divergencia_pagamento_enviada", {
+    p_id_parcela: idParcela,
+  });
+  if (error) throw error;
+}
+
+/** O que ainda falta a loja baixar, pelo recebido ATUAL do app (um estorno
+ * no app tira a linha na hora, sem esperar a importacao). */
+export const faltaBaixarNaLoja = (l: LinhaDivergenciaPagamento): number =>
+  Math.max(
+    0,
+    Math.round((Number(l.recebido_app_atual ?? l.recebido_app) - Number(l.recebido_erp)) * 100) / 100,
+  );
+
+/** Estorno rapido: so quando o ultimo pagamento do app na parcela tocou essa
+ * parcela so (o estorno parcial nao tem como errar de parcela). */
+export const estornoRapido = (l: LinhaDivergenciaPagamento): number => {
+  if (!l.pagamento_id || l.pagamento_parcelas !== 1) return 0;
+  const v = Math.min(faltaBaixarNaLoja(l), Number(l.pagamento_disponivel) || 0);
+  return v >= 0.01 ? Math.round(v * 100) / 100 : 0;
+};
+
 export async function reabrirVendaCancelada(
   vendaCanceladaId: number,
   motivo: string,
