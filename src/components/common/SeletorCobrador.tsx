@@ -197,10 +197,10 @@ export function SeletorCobrador({
                   aria-selected={i === destaque}
                   onMouseEnter={() => setDestaque(i)}
                   onClick={() => escolher(c.id)}
-                  className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
+                  className={`w-full rounded-lg border px-3 py-2 text-left transition-all ${
                     i === destaque
-                      ? "border-blue-400 bg-blue-50 dark:border-blue-600 dark:bg-blue-900/20"
-                      : "border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600"
+                      ? "border-blue-400 bg-blue-50 shadow-[0_2px_6px_rgba(37,99,235,0.12)] dark:border-blue-600 dark:bg-blue-900/20"
+                      : "border-gray-200 bg-white shadow-[0_1px_2px_rgba(0,0,0,0.05)] hover:border-gray-300 hover:shadow-[0_2px_6px_rgba(0,0,0,0.08)] dark:border-dark-border dark:bg-dark-bg-secondary dark:hover:border-gray-600"
                   }`}
                 >
                   <span className="block text-sm font-medium text-gray-900 dark:text-dark-text truncate">
