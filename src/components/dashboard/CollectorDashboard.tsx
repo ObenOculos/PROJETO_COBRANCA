@@ -984,9 +984,12 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     ],
   );
 
-  // Fila: compromissos de hoje (fora da contagem do lote), agendado primeiro.
+  // Fila: compromissos de hoje (fora da contagem do lote), agendado primeiro
+  // -- e, entre os agendados, o pedido do gestor (Maiores devedores, 02/12).
   const compromissosHoje = useMemo(() => {
     const ordem: MotivoParaHoje[] = ["agendado", "promessa"];
+    const doGestor = (doc: string) =>
+      scheduledContactByDocument.get(doc)?.scheduled_by_manager_id ? 0 : 1;
     return openClientGroups
       .filter((g) => {
         const m = motivoParaHojeDe(g.document);
@@ -995,9 +998,10 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
       .sort(
         (a, b) =>
           ordem.indexOf(motivoParaHojeDe(a.document)!) -
-          ordem.indexOf(motivoParaHojeDe(b.document)!),
+            ordem.indexOf(motivoParaHojeDe(b.document)!) ||
+          doGestor(a.document) - doGestor(b.document),
       );
-  }, [openClientGroups, motivoParaHojeDe]);
+  }, [openClientGroups, motivoParaHojeDe, scheduledContactByDocument]);
 
   // Quem pode entrar no PROXIMO lote: deve algo vencido (montarLoteFila
   // confere), sem compromisso marcado (hoje ou futuro), sem contato efetivo
@@ -1901,8 +1905,18 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
       : "Data em que o cliente prometeu pagar";
     return { rotulo, dica, passou, cumprida };
   })();
+  // Pedido do gestor (Maiores devedores, 02/12): agendamento feito por ele,
+  // com o recado nas notas.
+  const pedidoGestor = !!scheduledContact?.scheduled_by_manager_id;
+  const dicaAgendado = pedidoGestor
+    ? `Pedido do gestor${
+        scheduledContact?.notes?.replace(/^Pedido do gestor:?\s*/, "")
+          ? `: ${scheduledContact.notes.replace(/^Pedido do gestor:?\s*/, "")}`
+          : ""
+      }`
+    : "Contato que você agendou no Atender";
   const agendadoRotulo = scheduledContact
-    ? `${isVisitOverdue(scheduledContact) ? "Atrasado: " : ""}${
+    ? `${pedidoGestor ? "Gestor: " : ""}${isVisitOverdue(scheduledContact) ? "Atrasado: " : ""}${
         scheduledContact.channel === "whatsapp" ? "WhatsApp" : "Ligar"
       } em ${new Date(
         scheduledContact.scheduledDate + "T00:00:00",
@@ -2215,10 +2229,15 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
                   ? "text-red-600 dark:text-red-400"
                   : "text-purple-600 dark:text-purple-300"
               }`}
-              title="Contato que você agendou no Atender"
+              title={dicaAgendado}
             >
               <CalendarClock className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{agendadoRotulo}</span>
+            </p>
+          )}
+          {pedidoGestor && dicaAgendado !== "Pedido do gestor" && (
+            <p className="mt-0.5 line-clamp-2 text-[11px] text-purple-700 dark:text-purple-300">
+              {dicaAgendado}
             </p>
           )}
           {retornoInfo && (
@@ -2505,10 +2524,15 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
                     ? "bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:border-red-800 dark:text-red-400"
                     : "bg-purple-50 text-purple-600 border-purple-100 dark:bg-purple-900/20 dark:border-purple-800 dark:text-purple-300"
                 }`}
-                title="Contato que você agendou no Atender"
+                title={dicaAgendado}
               >
                 <CalendarClock className="w-3 h-3" />
                 {agendadoRotulo}
+              </span>
+            )}
+            {pedidoGestor && dicaAgendado !== "Pedido do gestor" && (
+              <span className="max-w-[16rem] text-[11px] text-purple-700 dark:text-purple-300 line-clamp-2">
+                {dicaAgendado}
               </span>
             )}
             {retornoInfo && (

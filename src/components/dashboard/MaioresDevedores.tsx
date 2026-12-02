@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { MessageCircle, Phone, PhoneCall, TrendingDown } from "lucide-react";
+import { CalendarClock, MessageCircle, Phone, PhoneCall, Send, TrendingDown } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { supabase } from "../../lib/supabase";
 import { ClientGroup, isCollectorType } from "../../types";
@@ -21,18 +21,28 @@ import { CobradorOptions } from "../common/CobradorOptions";
 import { SaldoAberto } from "../common/SaldoAberto";
 import { CardSimples } from "./ResumoEmpresa";
 import ClientDetailModal from "./ClientDetailModal";
+import EncaminharClienteModal from "./EncaminharClienteModal";
+import {
+  ChanceRecuperacao,
+  FAIXA_CHANCE_LABEL,
+  chanceRecuperacao,
+  valorProvavel,
+} from "../../filters/chanceRecuperacao";
 
 // Maiores devedores (pedido do dono, 02/12): lista de trabalho do gestor,
 // aba da Atribuicao. Ranking dos clientes com VENCIDO, com valor atualizado
 // (multa + juros de filters/encargos), contatos, cobrador e ultimo contato.
 // O gestor atende pela Ficha (o cliente continua com o cobrador -- decisao
-// do usuario 02/12). Encaminhar e "chance de recuperacao" sao as proximas
-// etapas.
+// do usuario 02/12). Etapa 2: Encaminhar (EncaminharClienteModal) --
+// prioridade com recado para o cobrador atual ou troca com confirmacao.
+// Etapa 3: chance de recuperacao (filters/chanceRecuperacao) e ordem por
+// valor provavel.
 
-type Ordem = "vencido" | "atualizado" | "mais_atraso" | "atraso_recente";
+type Ordem = "vencido" | "provavel" | "atualizado" | "mais_atraso" | "atraso_recente";
 
 const ORDENS: { id: Ordem; rotulo: string }[] = [
   { id: "vencido", rotulo: "Maior vencido" },
+  { id: "provavel", rotulo: "Maior valor provável de recuperar" },
   { id: "atualizado", rotulo: "Maior valor atualizado" },
   { id: "mais_atraso", rotulo: "Mais dias em atraso" },
   { id: "atraso_recente", rotulo: "Atraso mais recente" },
@@ -53,7 +63,15 @@ interface Devedor {
   loja: string | null;
   cobradorId: string | null;
   telefone: string;
+  chance: ChanceRecuperacao;
+  provavel: number;
 }
+
+const CHIP_CHANCE: Record<ChanceRecuperacao["faixa"], string> = {
+  alta: "bg-green-50 text-green-700 border-green-200",
+  media: "bg-amber-50 text-amber-700 border-amber-200",
+  baixa: "bg-gray-50 text-gray-500 border-gray-200",
+};
 
 interface UltimoContato {
   data: string;
@@ -90,7 +108,9 @@ const dataBr = (d: string) => {
 };
 
 const MaioresDevedores: React.FC = () => {
-  const { getClientGroups, acordoAtivoOverdueMap, users } = useCollection();
+  const { getClientGroups, acordoAtivoOverdueMap, users, scheduledVisits } = useCollection();
+  const [encaminhar, setEncaminhar] = useState<Devedor | null>(null);
+  const [aviso, setAviso] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
   const [loja, setLoja] = useState("");
   const [cobrador, setCobrador] = useState("");
@@ -117,16 +137,20 @@ const MaioresDevedores: React.FC = () => {
       const saldo = clientBalanceSplit(g, acordoAtivoOverdueMap);
       if (saldo.vencido <= 0.01) return;
       const enc = encargoCliente(g, acordoAtivoOverdueMap)?.encargo ?? 0;
+      const dias = clientMaxOverdueDays(g, acordoAtivoOverdueMap);
+      const chance = chanceRecuperacao(g, dias);
       lista.push({
         grupo: g,
         vencido: saldo.vencido,
         aVencer: saldo.aVencer,
         encargo: enc,
         atualizado: round2(saldo.vencido + enc),
-        dias: clientMaxOverdueDays(g, acordoAtivoOverdueMap),
+        dias,
         loja: clientReferenceStore(g),
         cobradorId: cobradorDoCliente(g),
         telefone: g.mobile || g.phone || "",
+        chance,
+        provavel: valorProvavel(saldo.vencido, chance),
       });
     });
     return lista;
@@ -160,6 +184,7 @@ const MaioresDevedores: React.FC = () => {
     const ord = filtrados.slice();
     const por: Record<Ordem, (a: Devedor, b: Devedor) => number> = {
       vencido: (a, b) => b.vencido - a.vencido,
+      provavel: (a, b) => b.provavel - a.provavel || b.vencido - a.vencido,
       atualizado: (a, b) => b.atualizado - a.atualizado,
       mais_atraso: (a, b) => b.dias - a.dias || b.vencido - a.vencido,
       atraso_recente: (a, b) => a.dias - b.dias || b.vencido - a.vencido,
@@ -223,6 +248,15 @@ const MaioresDevedores: React.FC = () => {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chaveRanking, versaoContatos]);
+
+  // Agendamento em aberto feito pelo gestor (pedido de prioridade).
+  const pedidoGestor = useMemo(() => {
+    const m = new Map<string, string>();
+    scheduledVisits.forEach((v) => {
+      if (v.status === "agendada" && v.scheduled_by_manager_id) m.set(v.clientDocument, v.scheduledDate);
+    });
+    return m;
+  }, [scheduledVisits]);
 
   const totalSelecao = round2(filtrados.reduce((s, d) => s + d.vencido, 0));
   const somaRanking = round2(ranking.reduce((s, d) => s + d.vencido, 0));
@@ -324,6 +358,23 @@ const MaioresDevedores: React.FC = () => {
                           {d.dias} dias de atraso
                         </span>
                       </span>
+                      <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${CHIP_CHANCE[d.chance.faixa]}`}
+                          title={`Chance de recuperação ${d.chance.nota}/100: ${d.chance.motivos.join(", ")}. Valor provável: ${formatCurrency(d.provavel)}.`}
+                        >
+                          Chance {FAIXA_CHANCE_LABEL[d.chance.faixa].toLowerCase()}
+                        </span>
+                        {pedidoGestor.has(d.grupo.document) && (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-full border border-purple-200 bg-purple-50 px-2 py-0.5 text-[11px] font-semibold text-purple-700"
+                            title="Agendamento do gestor em aberto: sai quando o cobrador registrar o atendimento"
+                          >
+                            <CalendarClock className="h-3 w-3" />
+                            Pedido p/ {dataBr(pedidoGestor.get(d.grupo.document)!)}
+                          </span>
+                        )}
+                      </span>
                     </span>
                   </button>
 
@@ -393,6 +444,15 @@ const MaioresDevedores: React.FC = () => {
                     )}
                     <button
                       type="button"
+                      onClick={() => setEncaminhar(d)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+                      title="Pedir prioridade ao cobrador (com recado) ou trocar o cobrador"
+                    >
+                      <Send className="h-4 w-4" />
+                      Encaminhar
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setFicha(d.grupo)}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
                       title="Abrir a Ficha para atender (o cliente continua com o cobrador)"
@@ -407,6 +467,25 @@ const MaioresDevedores: React.FC = () => {
           </ul>
         )}
       </div>
+
+      {aviso && (
+        <div className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 rounded-xl bg-gray-900 px-4 py-2.5 text-sm text-white shadow-lg">
+          {aviso}
+        </div>
+      )}
+
+      {encaminhar && (
+        <EncaminharClienteModal
+          cliente={encaminhar.grupo}
+          cobradorAtual={encaminhar.cobradorId ? nomePorId.get(encaminhar.cobradorId) ?? null : null}
+          onClose={() => setEncaminhar(null)}
+          onFeito={(msg) => {
+            setEncaminhar(null);
+            setAviso(msg);
+            window.setTimeout(() => setAviso(null), 5000);
+          }}
+        />
+      )}
 
       {ficha && (
         <ClientDetailModal
