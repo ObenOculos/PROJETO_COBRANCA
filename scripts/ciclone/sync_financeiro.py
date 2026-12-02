@@ -137,7 +137,8 @@ class SupabaseRestClient:
 
     def request(self, method: str, table: str, params: dict | None = None,
                 body: list[dict] | None = None, upsert: bool = False,
-                return_representation: bool = False) -> list[dict]:
+                return_representation: bool = False,
+                ignorar_duplicados: bool = False) -> list[dict]:
         query = urlencode(params or {}, doseq=True)
         url = f"{self.base_url}/{quote(table, safe='')}"
         if query:
@@ -149,7 +150,10 @@ class SupabaseRestClient:
         }
         if upsert:
             retorno = "representation" if return_representation else "minimal"
-            headers["Prefer"] = f"resolution=merge-duplicates,return={retorno}"
+            # ignore-duplicates: linha que ja existe fica como esta (nao e
+            # regravada) e, com return=representation, nao volta na resposta.
+            resolucao = "ignore-duplicates" if ignorar_duplicados else "merge-duplicates"
+            headers["Prefer"] = f"resolution={resolucao},return={retorno}"
         request = Request(
             url,
             data=json.dumps(body).encode("utf-8") if body is not None else None,
@@ -678,24 +682,52 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
 
 def resolver_ids_parcela(sb: SupabaseRestClient, uuids: list[str]) -> dict:
     """Garante uma linha em ciclone_titulo_map para cada fncrt_uuid e devolve
-    {fncrt_uuid: id_parcela}. Upsert com Prefer: return=representation -- o
-    proprio POST ja devolve o id_parcela (novo ou existente), sem precisar de
-    um GET separado depois (antes eram ~500+300 requisicoes; agora so ~70)."""
+    {fncrt_uuid: id_parcela}.
+
+    Le o mapa que ja existe (so leitura, por faixa de id_parcela) e insere
+    apenas os titulos novos. Antes era um upsert merge-duplicates dos ~36 mil
+    a cada rodada so para receber o id_parcela de volta: reescrevia a tabela
+    inteira (WAL, vacuum e o Disk IO do Supabase -- 02/12/2026)."""
     mapa: dict = {}
-    for i in range(0, len(uuids), LOTE):
-        lote = uuids[i : i + LOTE]
+    ultimo = 0
+    while True:
+        pagina = sb.request("GET", "ciclone_titulo_map", params={
+            "select": "fncrt_uuid,id_parcela",
+            "id_parcela": f"gt.{ultimo}",
+            "order": "id_parcela",
+            "limit": "1000",
+        })
+        for linha in pagina:
+            mapa[linha["fncrt_uuid"]] = linha["id_parcela"]
+        if len(pagina) < 1000:
+            break
+        ultimo = pagina[-1]["id_parcela"]
+
+    novos = [u for u in uuids if u not in mapa]
+    for i in range(0, len(novos), LOTE):
+        lote = novos[i : i + LOTE]
         resp = sb.request(
             "POST",
             "ciclone_titulo_map",
-            # select=: so as 2 colunas usadas voltam (sem created_at) -- menos
-            # egress, rodando 3x/dia sobre ~36 mil titulos (item 65).
             params={"on_conflict": "fncrt_uuid", "select": "fncrt_uuid,id_parcela"},
             body=[{"fncrt_uuid": u} for u in lote],
             upsert=True,
             return_representation=True,
+            ignorar_duplicados=True,
         )
         for linha in resp:
             mapa[linha["fncrt_uuid"]] = linha["id_parcela"]
+        # Criado por outro processo entre a leitura e o POST: ignore-duplicates
+        # nao devolve -- busca esses pelo uuid.
+        faltam = [u for u in lote if u not in mapa]
+        for j in range(0, len(faltam), LOTE_CONSULTA):
+            pedaco = faltam[j : j + LOTE_CONSULTA]
+            for linha in sb.request("GET", "ciclone_titulo_map", params={
+                "select": "fncrt_uuid,id_parcela",
+                "fncrt_uuid": f"in.({','.join(pedaco)})",
+            }):
+                mapa[linha["fncrt_uuid"]] = linha["id_parcela"]
+    logger.info("ciclone_titulo_map: %d ja mapeados, %d novos", len(uuids) - len(novos), len(novos))
     return mapa
 
 
