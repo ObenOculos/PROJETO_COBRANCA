@@ -42,7 +42,8 @@ import pandas as pd
 import requests
 from bs4 import BeautifulSoup
 
-from cancelados_ssotica import BASE_URL, SAIDA, SSOtica, config_supabase, credenciais_ssotica
+from cancelados_ssotica import (BASE_URL, SAIDA, LojaBloqueada, SSOtica, checar_bloqueio,
+                                config_supabase, credenciais_ssotica)
 
 log = logging.getLogger("contas_receber_ssotica")
 
@@ -137,6 +138,7 @@ def exportar(ss: SSOtica, cod: str, ini: date, fim: date,
     pagina = ss._req("GET", base)
     form = BeautifulSoup(pagina.text, "lxml").find("form", id="formFilter")
     if form is None:
+        checar_bloqueio(pagina.text, cod)
         raise RuntimeError(f"Relatório de contas a receber da loja {cod} não abriu (sessão caiu?).")
     trocar = {"filterForm[situacao][]", "filterForm[tipoPeriodo]", "filterForm[groupBy]",
               "filterForm[empresa]", "filterForm[inicioPeriodo]", "filterForm[fimPeriodo]", "comando"}
@@ -463,9 +465,24 @@ def main() -> None:
     # com as parcelas em aberto no app (o que sumiu pode ter sido cancelado na
     # loja -- o relatório não tem a situação Cancelado).
     no_relatorio: dict[str, set[int]] = {}
+    # 02/12: loja com acesso suspenso na SSÓtica não derruba a rodada (antes
+    # todas as lojas depois dela ficavam sem atualizar). Pula a loja -- e as
+    # outras entradas com o mesmo código --, não regrava a planilha dela e
+    # deixa fora do arquivo de IDs (o sumidas_ssotica.py só confere as lojas
+    # que vieram, então nada dela parece "sumido").
+    bloqueadas: dict[str, list[str]] = {}
     for loja in lojas:
         t0 = time.time()
-        df = tratar(baixar_loja(ss, loja, bruto), loja, apelidos)
+        if loja.cod in bloqueadas:
+            bloqueadas[loja.cod].append(loja.arquivo)
+            log.warning("%s %-38s pulada: acesso suspenso na SSÓtica", loja.cod, loja.arquivo)
+            continue
+        try:
+            df = tratar(baixar_loja(ss, loja, bruto), loja, apelidos)
+        except LojaBloqueada as e:
+            bloqueadas[loja.cod] = [loja.arquivo]
+            log.warning("%s %-38s pulada: %s", loja.cod, loja.arquivo, e)
+            continue
         if loja.arquivo.endswith("_Messejana") and not df.empty:
             lanc = pd.to_datetime(df["Data Lançamento"], dayfirst=True, errors="coerce").dt.date
             buraco = ((lanc >= date(2025, 10, 16)) & (lanc <= date(2025, 10, 28))).sum()
@@ -511,6 +528,9 @@ def main() -> None:
                                    "lojas": {k: sorted(v) for k, v in no_relatorio.items()}}),
                        encoding="utf-8")
         log.info("IDs do relatório gravados em %s (%d lojas)", arq, len(no_relatorio))
+    if bloqueadas:
+        log.warning("LOJAS NÃO ATUALIZADAS (acesso suspenso na SSÓtica): %s",
+                    "; ".join(f"{cod} ({', '.join(arqs)})" for cod, arqs in bloqueadas.items()))
     log.info("Concluído em %.0fs. Planilhas em: %s", time.time() - t_total, " | ".join(map(str, destinos)))
 
 

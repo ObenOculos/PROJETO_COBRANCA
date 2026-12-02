@@ -119,6 +119,22 @@ def config_supabase() -> tuple[str, str]:
 # SSÓtica
 # ---------------------------------------------------------------------------
 
+class LojaBloqueada(RuntimeError):
+    """A SSÓtica suspendeu o acesso da loja (pendência financeira da loja com a SSÓtica)."""
+
+
+_BLOQUEIO = ("acesso ao sistema está suspenso", "acesso ao sistema esta suspenso",
+             "pendências financeiras", "pendencias financeiras")
+
+
+def checar_bloqueio(html: str, loja: str) -> None:
+    """Levanta LojaBloqueada se a página é o aviso de acesso suspenso (02/12:
+    Messejana). Usado também pelo contas_receber_ssotica.py."""
+    texto = BeautifulSoup(html, "lxml").get_text(" ", strip=True).lower()
+    if any(m in texto for m in _BLOQUEIO):
+        raise LojaBloqueada(f"Loja {loja}: acesso suspenso na SSÓtica (pendência financeira).")
+
+
 def _texto(el) -> str:
     return re.sub(r"\s+", " ", el.get_text(" ", strip=True)).strip() if el else ""
 
@@ -171,6 +187,7 @@ class SSOtica:
         url = f"{BASE_URL}/movimentacao/vendas/{loja}/listar"
         pagina = self._req("GET", url)
         if 'id="formFilter"' not in pagina.text:
+            checar_bloqueio(pagina.text, loja)
             raise RuntimeError(f"Tela de vendas da loja {loja} não abriu (sessão caiu?).")
         dados = {
             "_token": _token(pagina.text),
@@ -562,7 +579,12 @@ def main() -> None:
         lido = {}
         for cod in lojas:
             t0 = time.time()
-            vendas, total = ss.canceladas(cod)
+            try:
+                vendas, total = ss.canceladas(cod)
+            except LojaBloqueada as e:
+                # Fica fora de `lido`: a comparação abaixo já pula a loja.
+                log.warning("%s %-32s pulada: %s", cod, LOJAS[cod][0], e)
+                continue
             lido[cod] = {"total_tela": total, "vendas": vendas}
             aviso = "" if total in (None, len(vendas)) else f"  <-- ATENÇÃO: a tela diz {total}"
             log.info("%s %-32s %4d vendas canceladas (%.0fs)%s",
