@@ -185,7 +185,9 @@ const BulkAssignmentModal: React.FC<Props> = ({
     (v) =>
       v.clientDocument &&
       selectedDocs.has(v.clientDocument) &&
-      v.status === "agendada",
+      v.status === "agendada" &&
+      // Ja esta com o cobrador escolhido: nao ha o que perguntar.
+      !(collectorAction === "assign" && v.collectorId === selectedCollector),
   );
   const pendingVisitsCount = pendingVisits.length;
   const incompatibleVisitsCount = pendingVisits.filter(
