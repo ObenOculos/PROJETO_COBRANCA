@@ -97,6 +97,8 @@ const MOTIVO_CARTEIRA_AUTOMATICO: Record<string, string> = {
   // Item 87: cheque em carteira no Ciclone ou "Paga em cheque" do gestor.
   condicao_cheque: "condição de cheque — fica só com o gestor",
   "heranca: parcela sem cobrador": "parcela nova herdou o cobrador do cliente",
+  // Item 104: cliente quitado sai da carteira N dias depois (padrao 7).
+  quitado: "cliente quitado — sai da carteira dias depois de quitar",
 };
 
 type CarteiraRow = Database["public"]["Tables"]["atribuicoes_historico"]["Row"];
