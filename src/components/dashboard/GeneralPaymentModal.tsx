@@ -751,7 +751,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       alocacao.situacao === "fecha"
         ? Math.max(0, round2(encargoMarcadas - jurosInformado))
         : 0;
-    const prefixoNaoCobrado = `Multa e juros do Ciclone não cobrados (${formatCurrency(
+    const prefixoNaoCobrado = `Multa e juros não cobrados (${formatCurrency(
       encargoNaoCobrado,
     )}). Motivo:`;
     /** O que o cobrador escreveu alem do texto preenchido pelo sistema. */
@@ -966,7 +966,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             : modoParcelas &&
                 encargoMarcadas > 0.009 &&
                 Math.abs(jurosInformado - encargoMarcadas) <= 0.01
-              ? `Multa e juros do Ciclone ${ateDataPagamento} (${formatCurrency(encargoMarcadas)}).`
+              ? `Multa e juros ${ateDataPagamento} (${formatCurrency(encargoMarcadas)}).`
               : "";
         if (
           !observations.trim() ||
@@ -1902,7 +1902,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               </strong>
                               <span
                                 className="ml-1 text-xs text-amber-700 dark:text-amber-400 whitespace-nowrap"
-                                title={`Multa e juros de atraso calculados pela regra do Ciclone (Prev. Baixa), ${ateDataPagamento}`}
+                                title={`Multa e juros de atraso calculados pela regra do sistema da loja, ${ateDataPagamento}`}
                               >
                                 · {formatCurrency(alocacao.somaParcelas)} +{" "}
                                 {formatCurrency(encargoMarcadas)} multa/juros
@@ -2105,8 +2105,8 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       >
                         <p>
                           {jurosInformado > 0
-                            ? `Multa e juros do Ciclone ${ateDataPagamento}: ${formatCurrency(encargoMarcadas)}; recebidos ${formatCurrency(jurosInformado)}.`
-                            : `O cliente não está pagando a multa e os juros do Ciclone (${formatCurrency(encargoMarcadas)}).`}{" "}
+                            ? `Multa e juros ${ateDataPagamento}: ${formatCurrency(encargoMarcadas)}; recebidos ${formatCurrency(jurosInformado)}.`
+                            : `O cliente não está pagando a multa e os juros (${formatCurrency(encargoMarcadas)}).`}{" "}
                           Isso só vale com autorização do gestor. Na próxima
                           etapa, escreva o motivo na observação (ex.: "gestor
                           autorizou pagar sem juros").
@@ -2152,7 +2152,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         tom="atencao"
                         titulo={
                           aMaisEhEncargo
-                            ? `${formatCurrency(alocacao.aMais)} = multa e juros do Ciclone`
+                            ? `${formatCurrency(alocacao.aMais)} = multa e juros`
                             : aMaisEhParteDoEncargo
                               ? `${formatCurrency(alocacao.aMais)} de ${formatCurrency(encargoMarcadas)} de multa e juros`
                               : `Valor ${formatCurrency(alocacao.aMais)} acima do esperado`
@@ -2160,7 +2160,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       >
                         {aMaisEhParteDoEncargo ? (
                           <p>
-                            A multa e os juros do Ciclone {ateDataPagamento}{" "}
+                            A multa e os juros {ateDataPagamento}{" "}
                             são{" "}
                             {formatCurrency(encargoMarcadas)} e você recebeu{" "}
                             <strong>{formatCurrency(alocacao.aMais)}</strong>.
@@ -2211,7 +2211,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             </span>
                             <span className="block text-xs">
                               {aMaisEhEncargo
-                                ? "Regra do Ciclone; não abate parcela."
+                                ? "Regra do sistema da loja; não abate parcela."
                                 : aMaisEhParteDoEncargo
                                   ? "Autorizado pelo gestor; não abate parcela."
                                   : "Combinado com o cliente; não abate parcela."}

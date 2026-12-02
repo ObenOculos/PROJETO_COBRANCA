@@ -1,4 +1,5 @@
-// Multa e juros de atraso dos titulos do Ciclone (item 67, 2026-11-16).
+// Multa e juros de atraso dos titulos do Ciclone (item 67, 2026-11-16) e da
+// SSOtica (2026-12-02).
 // Fonte unica: toda tela que mostra "com juros" usa estas funcoes.
 //
 // Regra do Ciclone (conferida nas baixas de 2026 e na coluna "Prev. Baixa"
@@ -12,10 +13,18 @@
 // encargo e cobrado na baixa e pode ser negociado/perdoado. No pagamento o
 // juro continua digitado (item 60) -- a tela so sugere este valor.
 //
-// So para titulo do Ciclone: os percentuais vem de fncrt_percentualmulta /
-// fncrt_percentualjurodia (scripts/ciclone/sync_financeiro.py). Fora dele
-// (SSOtica, planilhas antigas) os campos multa/juros_por_dia nao sao
-// percentual -- 14 titulos com valores soltos em 2026-11-16.
+// Ciclone: os percentuais vem de fncrt_percentualmulta /
+// fncrt_percentualjurodia (scripts/ciclone/sync_financeiro.py).
+//
+// SSOtica (2026-12-02, migration 20261202000009): a importacao grava multa e
+// juros/dia tambem em % do valor da parcela, tirados do que a loja aplicou
+// (scripts/ssotica/contas_receber_ssotica.py). Conta da SSOtica:
+//   multa = valor x % multa                     (uma vez)
+//   juros = (valor x % juros/dia, em centavos) x dias
+// -- o juro AO DIA e arredondado antes de multiplicar pelos dias. Conferido
+// contra o "Valor Reajustado" da SSOtica: 23.642 de 23.642 parcelas iguais.
+// Parcela na carencia da loja chega sem taxa (sem encargo ate a SSOtica
+// aplicar). Planilha antiga (origem) nao tem encargo.
 // Cliente com acordo ativo segue as parcelas do acordo: sem encargo daqui.
 import { ClientGroup, Collection } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
@@ -36,6 +45,11 @@ const JUROS_DIA_MAXIMO_PLAUSIVEL = 1;
 export const isTituloCiclone = (c: Pick<Collection, "nome_da_loja">): boolean =>
   (c.nome_da_loja || "").trim() === LOJA_CICLONE;
 
+/** Parcela das lojas da SSOtica (nem Ciclone nem carga de planilha antiga). */
+const isTituloSsotica = (
+  c: Pick<Collection, "nome_da_loja" | "origem">,
+): boolean => !isTituloCiclone(c) && !c.origem;
+
 export interface EncargoParcela {
   saldo: number;
   dias: number;
@@ -45,15 +59,17 @@ export interface EncargoParcela {
   juros: number;
   /** multa + juros */
   encargo: number;
-  /** saldo + multa + juros (a "Prev. Baixa" do Ciclone) */
+  /** saldo + multa + juros (a "Prev. Baixa" do Ciclone / "Valor" da SSOtica) */
   totalHoje: number;
-  /** Percentual fora do plausivel: nao calcula, pede conferencia no ERP. */
+  /** Percentual fora do plausivel (so Ciclone): nao calcula, pede
+   * conferencia no ERP. */
   conferirNoErp: boolean;
 }
 
 type ParcelaEncargo = Pick<
   Collection,
   | "nome_da_loja"
+  | "origem"
   | "valor_original"
   | "valor_recebido"
   | "desconto"
@@ -72,13 +88,15 @@ const diasEntre = (de: string, ate: string): number => {
 };
 
 /** Encargo de UMA parcela ate hoje -- ou ate `ate` (YYYY-MM-DD, dia em que o
- * cliente pagou, no maximo hoje) -- ou null quando nao ha (fora do Ciclone,
+ * cliente pagou, no maximo hoje) -- ou null quando nao ha (planilha antiga,
  * quitada, no prazo ou sem multa/juros cadastrados). */
 export const encargoParcela = (
   inst: ParcelaEncargo,
   ate?: string,
 ): EncargoParcela | null => {
-  if (!isTituloCiclone(inst) || !hasInstallmentBalance(inst)) return null;
+  const ciclone = isTituloCiclone(inst);
+  if (!ciclone && !isTituloSsotica(inst)) return null;
+  if (!hasInstallmentBalance(inst)) return null;
   const hoje = todayLocalStr();
   const recuo =
     ate && /^\d{4}-\d{2}-\d{2}$/.test(ate) && ate < hoje
@@ -92,7 +110,7 @@ export const encargoParcela = (
   const saldo = round2(
     (inst.valor_original || 0) - (inst.valor_recebido || 0) - (inst.desconto || 0),
   );
-  if (pj > JUROS_DIA_MAXIMO_PLAUSIVEL) {
+  if (ciclone && pj > JUROS_DIA_MAXIMO_PLAUSIVEL) {
     return {
       saldo,
       dias,
@@ -106,7 +124,9 @@ export const encargoParcela = (
     };
   }
   const multa = round2((saldo * pm) / 100);
-  const juros = round2((saldo * pj * dias) / 100);
+  const juros = ciclone
+    ? round2((saldo * pj * dias) / 100)
+    : round2(round2((saldo * pj) / 100) * dias);
   return {
     saldo,
     dias,

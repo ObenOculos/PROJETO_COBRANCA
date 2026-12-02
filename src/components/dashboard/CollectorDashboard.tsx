@@ -2105,7 +2105,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-bold bg-red-100 text-red-700 dark:bg-red-900/20 dark:text-red-400"
                   title={
                     encargo && encargo.encargo > 0.009
-                      ? `Vencido ${formatCurrency(saldo.vencido)} + multa ${formatCurrency(encargo.multa)} + juros ${formatCurrency(encargo.juros)} (Ciclone, até hoje). Cobre o total de hoje, não só o vencido.`
+                      ? `Vencido ${formatCurrency(saldo.vencido)} + multa ${formatCurrency(encargo.multa)} + juros ${formatCurrency(encargo.juros)} (até hoje). Cobre o total de hoje, não só o vencido.`
                       : "Vencido: parcelas com vencimento passado"
                   }
                 >
@@ -2556,7 +2556,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
             // onde vem. Sem caixa, para nao crescer a linha da fila.
             <span
               className="flex flex-col items-end gap-0.5"
-              title={`Vencido ${formatCurrency(saldo.vencido)} + multa ${formatCurrency(encargo.multa)} + juros ${formatCurrency(encargo.juros)} (Ciclone, até hoje). Cobre o total de hoje, não só o vencido.`}
+              title={`Vencido ${formatCurrency(saldo.vencido)} + multa ${formatCurrency(encargo.multa)} + juros ${formatCurrency(encargo.juros)} (até hoje). Cobre o total de hoje, não só o vencido.`}
             >
               <span className="inline-flex items-center gap-1 font-bold text-red-600 dark:text-red-400">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />

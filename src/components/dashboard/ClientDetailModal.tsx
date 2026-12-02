@@ -964,7 +964,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     className="min-w-0 rounded-xl bg-red-50 px-3 py-2 sm:px-4 sm:min-w-[12rem]"
                     title={
                       temEncargo
-                        ? "Este cliente tem multa e juros de atraso: cobre o valor de hoje, não só o vencido. Mesma conta do Ciclone (Prev. Baixa); o valor sobe a cada dia de atraso."
+                        ? "Este cliente tem multa e juros de atraso: cobre o valor de hoje, não só o vencido. Mesma conta do sistema da loja; o valor sobe a cada dia de atraso."
                         : undefined
                     }
                   >

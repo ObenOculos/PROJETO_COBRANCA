@@ -380,9 +380,32 @@ def linhas_para_app(df: pd.DataFrame) -> list[dict]:
                 l[chave] = re.sub(r"\D", "", str(v)) or None if not _vazio(v) else None
             else:
                 l[chave] = None if _vazio(v) else _como_texto(v).strip()
+        l["multa"], l["juros_por_dia"] = _taxas_encargo(reg)
         if l["id_parcela"] is not None:
             linhas.append(l)
     return linhas
+
+
+def _taxas_encargo(reg: dict) -> tuple:
+    """Multa e juros/dia da SSÓtica como PERCENTUAL do valor da parcela, no
+    mesmo formato do Ciclone (o app calcula o encargo do dia em
+    filters/encargos.ts).
+
+    Conferido em 02/12/2026 nas 23.642 parcelas em atraso de todas as lojas:
+    juros aplicado = (centavos por dia) x dias de atraso, sempre exato; a
+    coluna "Juros por dia" é esse valor arredondado para exibir (0,27 onde se
+    aplica 0,26) -- por isso o valor ao dia sai de juros aplicado / dias.
+    Multa aplicada = multa (uma vez). Só vem taxa depois da carência da loja:
+    parcela ainda na carência fica sem taxa e o app não mostra encargo."""
+    valor = _valor(reg.get("Valor Original")) or 0
+    multa = _valor(reg.get("Multa aplicada")) or 0
+    juros = _valor(reg.get("Juros aplicado")) or 0
+    dias = _inteiro(reg.get("Dias Em Atraso")) or 0
+    if valor <= 0:
+        return None, None
+    pm = round(multa / valor * 100, 8) if multa > 0 else None
+    pj = round(round(juros / dias, 2) / valor * 100, 8) if juros > 0 and dias > 0 else None
+    return pm, pj
 
 
 def aplicar_no_app(linhas: list[dict], url: str, chave: str) -> dict:
