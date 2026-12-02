@@ -19,7 +19,7 @@ import {
   SITUACAO_BY_PROFILE,
   channelsForCollectorType,
 } from "../config/profiles";
-import { UserType } from "../types";
+import { AgendamentosNaAtribuicao, UserType } from "../types";
 
 interface ClientWithCollections {
   uniqueKey: string;
@@ -78,9 +78,10 @@ const BulkAssignmentModal: React.FC<Props> = ({
   const [progressCompleted, setProgressCompleted] = useState(0);
   const [progressTotal, setProgressTotal] = useState(0);
   const [progressLog, setProgressLog] = useState<
-    { text: string; type: "ok" | "info" }[]
+    { text: string; type: "ok" | "info" | "warn" }[]
   >([]);
   const [done, setDone] = useState(false);
+  const [foraCount, setForaCount] = useState(0);
   const logEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -93,6 +94,7 @@ const BulkAssignmentModal: React.FC<Props> = ({
       setProgressTotal(0);
       setProgressLog([]);
       setDone(false);
+      setForaCount(0);
     }
   }, [isOpen]);
 
@@ -134,22 +136,23 @@ const BulkAssignmentModal: React.FC<Props> = ({
     .map((key) => clientsData.find((c) => c.uniqueKey === key))
     .filter(Boolean) as ClientWithCollections[];
 
-  // Agendamentos em aberto (status agendada) dos clientes selecionados que
-  // de fato seguiriam para o cobrador escolhido -- so o canal que o perfil
-  // dele usa (ver assignCollectorToClients/channelsForCollectorType). Sem
-  // esse filtro o aviso contava agendamentos que na pratica nao transferem
-  // (ex.: ligacao/whatsapp indo pra um cobrador Externo), divergindo do
-  // resultado real (item 15, docs/PROGRESSO.md).
+  // Agendamentos em aberto (status agendada) dos clientes selecionados. Na
+  // troca de cobrador o servidor leva junto so o canal que o perfil novo usa
+  // (presencial = Externo; ligacao/whatsapp = carteira) e cancela o resto --
+  // nenhum agendamento fica com quem nao tem mais o cliente (02/12).
   const selectedDocs = new Set(
     clientsList.map((c) => c.documento).filter(Boolean),
   );
   const transferableChannels = channelsForCollectorType(targetCollectorType);
-  const pendingVisitsCount = scheduledVisits.filter(
+  const pendingVisits = scheduledVisits.filter(
     (v) =>
       v.clientDocument &&
       selectedDocs.has(v.clientDocument) &&
-      v.status === "agendada" &&
-      transferableChannels.includes(v.channel ?? "presencial"),
+      v.status === "agendada",
+  );
+  const pendingVisitsCount = pendingVisits.length;
+  const incompatibleVisitsCount = pendingVisits.filter(
+    (v) => !transferableChannels.includes(v.channel ?? "presencial"),
   ).length;
   const selectedCollectorName =
     collectors.find((c) => c.id === selectedCollector)?.name ??
@@ -164,7 +167,7 @@ const BulkAssignmentModal: React.FC<Props> = ({
     collectorAction === "remove" ||
     (collectorAction === "assign" && selectedCollector !== "");
 
-  const addLog = (text: string, type: "ok" | "info" = "ok") => {
+  const addLog = (text: string, type: "ok" | "info" | "warn" = "ok") => {
     setProgressLog((prev) => [...prev, { text, type }]);
   };
 
@@ -178,16 +181,18 @@ const BulkAssignmentModal: React.FC<Props> = ({
     ) {
       setShowVisitPrompt(true);
     } else {
-      execute(true);
+      execute("travar");
     }
   };
 
-  const execute = async (transferVisits = true) => {
+  const execute = async (agendamentos: AgendamentosNaAtribuicao) => {
     setShowVisitPrompt(false);
     setStep(3);
     const total = totalBatches;
     setProgressTotal(total);
     let completed = 0;
+    let barrados = 0;
+    let barradosDocs = new Set<string>();
 
     const identifiers = clientsList.map((c) => ({
       document: c.documento || undefined,
@@ -203,7 +208,7 @@ const BulkAssignmentModal: React.FC<Props> = ({
           `Atribuindo ${clientsList.length} clientes a ${collectorName}...`,
           "info",
         );
-        const { transferredVisitDocs } = await assignCollectorToClients(
+        const resultado = await assignCollectorToClients(
           selectedCollector,
           identifiers,
           true,
@@ -216,29 +221,31 @@ const BulkAssignmentModal: React.FC<Props> = ({
               `Lote ${batchDone}/${batchTotal} — clientes ${start}–${end}`,
             );
           },
-          transferVisits,
+          agendamentos,
         );
-        // Atualizacao otimista: reflete a atribuicao no estado local (sem refetch).
-        // So marca como transferido o que o servidor confirmou (ver item 15/
-        // item 14 em docs/PROGRESSO.md — cliente bloqueado pelo guard de
-        // acordo/visita ativa fica com o agendamento junto, nao sozinho).
-        applyLocalAssignment(
-          selectedCollector,
-          identifiers,
-          transferVisits,
-          transferredVisitDocs,
-        );
-        if (pendingVisitsCount > 0) {
-          const blockedCount =
-            pendingVisitsCount - transferredVisitDocs.length;
+        // Atualizacao otimista: reflete no estado local (sem refetch) so o
+        // que o servidor confirmou -- cliente barrado fica como estava.
+        applyLocalAssignment(selectedCollector, identifiers, resultado);
+        if (resultado.transferidos.length > 0) {
           addLog(
-            transferVisits
-              ? `${transferredVisitDocs.length} agendamento(s) transferido(s) junto` +
-                  (blockedCount > 0
-                    ? ` — ${blockedCount} mantido(s) com o cobrador atual (cliente bloqueado por acordo/visita ativa)`
-                    : "")
-              : `${pendingVisitsCount} agendamento(s) mantido(s) com o cobrador atual`,
-            "info",
+            `Agendamento transferido junto: ${resultado.transferidos.length} cliente(s)`,
+          );
+        }
+        if (resultado.cancelados.length > 0) {
+          addLog(
+            `Agendamento cancelado (troca de cobrador): ${resultado.cancelados.length} cliente(s)`,
+          );
+        }
+        barrados = resultado.bloqueados.length;
+        barradosDocs = new Set(resultado.bloqueados);
+        setForaCount(barrados);
+        if (resultado.bloqueados.length > 0) {
+          const nomes = resultado.bloqueados.map(
+            (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
+          );
+          addLog(
+            `${resultado.bloqueados.length} cliente(s) NÃO mudaram de cobrador (acordo ativo ou cancelamento de visita aguardando aprovação): ${nomes.join(", ")}`,
+            "warn",
           );
         }
       } else if (collectorAction === "remove") {
@@ -266,9 +273,11 @@ const BulkAssignmentModal: React.FC<Props> = ({
       if (statusAction !== "skip") {
         addLog("Atualizando status das parcelas...", "info");
         const statusValue = statusAction === "empty" ? null : statusAction;
-        const allIds = clientsList.flatMap((c) =>
-          c.collections.map((col) => col.id_parcela),
-        );
+        // Cliente que ficou com o cobrador atual (barrado) mantem a situacao:
+        // senao ficaria, por exemplo, "Cobrança Interna" com o Externo.
+        const allIds = clientsList
+          .filter((c) => !barradosDocs.has(c.documento))
+          .flatMap((c) => c.collections.map((col) => col.id_parcela));
         const chunkSize = 500;
         for (let i = 0; i < allIds.length; i += chunkSize) {
           const chunk = allIds.slice(i, i + chunkSize);
@@ -288,7 +297,11 @@ const BulkAssignmentModal: React.FC<Props> = ({
       // Sem refetch: o estado local ja foi atualizado de forma otimista, entao a
       // tela reflete tudo preservando filtros, busca, paginacao e scroll.
       addLog("Tela atualizada sem recarregar.", "info");
-      addLog("Concluído com sucesso!");
+      if (barrados > 0) {
+        addLog(`Concluído, mas ${barrados} cliente(s) ficaram de fora (ver acima).`, "warn");
+      } else {
+        addLog("Concluído com sucesso!");
+      }
       setDone(true);
       onComplete?.();
     } catch (err) {
@@ -596,6 +609,8 @@ const BulkAssignmentModal: React.FC<Props> = ({
                     </span>
                     {entry.type === "ok" ? (
                       <span className="text-green-400 mt-0.5 font-bold">✓</span>
+                    ) : entry.type === "warn" ? (
+                      <span className="text-amber-400 mt-0.5 font-bold">!</span>
                     ) : (
                       <span className="text-blue-400 mt-0.5 animate-pulse">
                         »
@@ -629,7 +644,8 @@ const BulkAssignmentModal: React.FC<Props> = ({
                     Sincronização Concluída
                   </p>
                   <p className="text-[10px] font-bold text-green-600/70 dark:text-green-400/70">
-                    {clientsList.length} clientes atualizados na base de dados
+                    {clientsList.length - foraCount} clientes atualizados na base de dados
+                    {foraCount > 0 && ` · ${foraCount} ficaram de fora`}
                   </p>
                 </div>
               </div>
@@ -672,22 +688,29 @@ const BulkAssignmentModal: React.FC<Props> = ({
                   </span>
                   ?
                 </p>
+                {incompatibleVisitsCount > 0 && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-2 leading-relaxed">
+                    {incompatibleVisitsCount === pendingVisitsCount
+                      ? "O canal desses agendamentos não serve para o novo cobrador: eles serão cancelados de qualquer forma."
+                      : `${incompatibleVisitsCount} deles têm canal que não serve para o novo cobrador e serão cancelados de qualquer forma.`}
+                  </p>
+                )}
               </div>
             </div>
             <div className="flex flex-col gap-2">
               <button
                 type="button"
-                onClick={() => execute(true)}
+                onClick={() => execute("transferir")}
                 className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-all"
               >
                 Sim, transferir agendamentos
               </button>
               <button
                 type="button"
-                onClick={() => execute(false)}
+                onClick={() => execute("cancelar")}
                 className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
               >
-                Não, manter apenas os clientes
+                Não, cancelar os agendamentos
               </button>
             </div>
           </div>

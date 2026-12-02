@@ -375,6 +375,23 @@ export interface AuthContextType {
 /** Escopo da carga de BANCO_DADOS. Ver `CollectionContextType.collectionsScope`. */
 export type CollectionsScope = "active" | "all";
 
+/**
+ * O que fazer com o agendamento em aberto ao trocar o cliente de cobrador
+ * (atribuir_clientes_em_lote, 20261202000001): "transferir" leva junto o que
+ * o canal permite e cancela o resto; "cancelar" cancela tudo; "travar"
+ * (padrao) nao move cliente com agendamento em aberto.
+ */
+export type AgendamentosNaAtribuicao = "transferir" | "cancelar" | "travar";
+
+/** Resultado da atribuicao, confirmado pelo servidor (documentos). */
+export interface AtribuicaoResultado {
+  parcelas: number;
+  transferidos: string[];
+  cancelados: string[];
+  /** Ficaram com o cobrador atual: acordo ativo ou agendamento travado. */
+  bloqueados: string[];
+}
+
 export interface CollectionContextType {
   collections: Collection[];
   users: User[];
@@ -495,8 +512,8 @@ export interface CollectionContextType {
     clientIdentifiers: { document?: string; clientName?: string }[],
     skipRefresh?: boolean,
     onBatchProgress?: (completed: number, total: number) => void,
-    transferVisits?: boolean,
-  ) => Promise<{ transferredVisitDocs: string[] }>;
+    agendamentos?: AgendamentosNaAtribuicao,
+  ) => Promise<AtribuicaoResultado>;
   removeCollectorFromClients: (
     clientIdentifiers: { document?: string; clientName?: string }[],
     skipRefresh?: boolean,
@@ -506,8 +523,7 @@ export interface CollectionContextType {
   applyLocalAssignment: (
     collectorId: string,
     clientIdentifiers: { document?: string; clientName?: string }[],
-    transferVisits?: boolean,
-    transferredVisitDocs?: string[],
+    resultado?: AtribuicaoResultado,
   ) => void;
   applyLocalRemoval: (
     clientIdentifiers: { document?: string; clientName?: string }[],

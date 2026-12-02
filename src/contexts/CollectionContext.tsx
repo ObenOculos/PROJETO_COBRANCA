@@ -39,6 +39,8 @@ import {
   AcordoLancamentoCiclone,
   AcordoLancamentoCicloneStatus,
   SistemaLancamentoAcordo,
+  AgendamentosNaAtribuicao,
+  AtribuicaoResultado,
 } from "../types";
 import { supabase } from "../lib/supabase";
 import { avisarPendenciasMudaram } from "../services/pendenciasCorrecoes";
@@ -3752,9 +3754,11 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     clientIdentifiers: { document?: string; clientName?: string }[],
     skipRefresh = false,
     onBatchProgress?: (completed: number, total: number) => void,
-    transferVisits = true,
-  ): Promise<{ transferredVisitDocs: string[] }> => {
-    let transferredVisitDocs: string[] = [];
+    agendamentos: AgendamentosNaAtribuicao = "travar",
+  ): Promise<AtribuicaoResultado> => {
+    const transferidos = new Set<string>();
+    const cancelados = new Set<string>();
+    const bloqueados = new Set<string>();
     try {
       console.log(
         `Iniciando atribuição de ${clientIdentifiers.length} clientes ao cobrador ${collectorId}`,
@@ -3794,6 +3798,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
             p_situacao: situacaoRule.confirm,
             p_gerente_id: user?.id,
             p_manter_situacoes: [...situacaoRule.keep],
+            // "travar" = comportamento antigo (cliente com agendamento em
+            // aberto nao muda). Transferir/cancelar acontece no servidor, na
+            // mesma transacao da troca de cobrador (02/12).
+            p_agendamentos: agendamentos === "travar" ? undefined : agendamentos,
           },
         );
 
@@ -3802,7 +3810,16 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           throw error;
         }
 
-        totalParcelasAtualizadas += data ?? 0;
+        const r = (data ?? {}) as {
+          parcelas?: number;
+          transferidos?: string[];
+          cancelados?: string[];
+          bloqueados?: string[];
+        };
+        r.transferidos?.forEach((d) => transferidos.add(d));
+        r.cancelados?.forEach((d) => cancelados.add(d));
+        r.bloqueados?.forEach((d) => bloqueados.add(d));
+        totalParcelasAtualizadas += r.parcelas ?? 0;
         batchesCompleted++;
         onBatchProgress?.(batchesCompleted, totalBatches);
         console.log(
@@ -3810,96 +3827,16 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         );
       }
 
-      // Os agendamentos seguem a carteira (quando transferVisits): as visitas
-      // AGENDADAS dos clientes reatribuidos passam para o novo cobrador. Visitas
-      // ja realizadas/canceladas sao historico e nao mudam. Se transferVisits for
-      // false, os agendamentos permanecem com o cobrador atual.
-      // So migra o CANAL que o perfil de destino de fato usa (presencial pro
-      // Externo, ligacao/whatsapp pra carteira) -- sem isso, mover um cliente
-      // de carteira pra um cobrador externo (ou vice-versa) empurrava o
-      // agendamento junto mesmo que o perfil novo nao tenha tela pra ele,
-      // deixando o contato orfao (item 15, docs/PROGRESSO.md).
-      const transferableChannels = channelsForCollectorType(targetType);
-      if (transferVisits && transferableChannels.length > 0) {
-        const documentos = clientIdentifiers
-          .map((id) => id.document)
-          .filter((d): d is string => !!d);
-        const visitBatch = 300;
-
-        // 1) So vale a pena checar quem de fato tem agendamento aberto e
-        // compativel com o canal do perfil de destino.
-        const candidateDocs = new Set<string>();
-        for (let i = 0; i < documentos.length; i += visitBatch) {
-          const docs = documentos.slice(i, i + visitBatch);
-          const { data, error: candidateError } = await supabase
-            .from("scheduled_visits")
-            .select("client_document")
-            .in("client_document", docs)
-            .eq("status", "agendada")
-            .in("channel", transferableChannels as string[]);
-          if (candidateError) {
-            console.error(
-              "Erro ao buscar agendamentos candidatos a transferencia:",
-              candidateError,
-            );
-            continue;
-          }
-          data?.forEach(
-            (v) => v.client_document && candidateDocs.add(v.client_document),
-          );
-        }
-
-        // 2) Das/dos candidatas(os), so migra quem a RPC acima de fato
-        // reatribuiu ao novo cobrador. Um cliente com acordo ou visita/
-        // contato ativo pode ter sido bloqueado pelo guard da RPC (item 14)
-        // -- nesse caso o cliente continua com o cobrador atual, e o
-        // agendamento tem que continuar junto com ele, nunca seguir pro
-        // novo cobrador sozinho (fica orfao: aponta pra quem nao tem mais
-        // esse cliente na carteira).
-        if (candidateDocs.size > 0) {
-          const candidateArr = Array.from(candidateDocs);
-          const confirmedDocs: string[] = [];
-          for (let i = 0; i < candidateArr.length; i += visitBatch) {
-            const docs = candidateArr.slice(i, i + visitBatch);
-            const { data, error: confirmError } = await supabase
-              .from("BANCO_DADOS")
-              .select("documento")
-              .in("documento", docs)
-              .eq("user_id", collectorId);
-            if (confirmError) {
-              console.error(
-                "Erro ao confirmar reatribuicao antes de migrar agendamentos:",
-                confirmError,
-              );
-              continue;
-            }
-            data?.forEach((r) => r.documento && confirmedDocs.push(r.documento));
-          }
-          transferredVisitDocs = Array.from(new Set(confirmedDocs));
-
-          for (let i = 0; i < transferredVisitDocs.length; i += visitBatch) {
-            const docs = transferredVisitDocs.slice(i, i + visitBatch);
-            const { error: visitError } = await supabase
-              .from("scheduled_visits")
-              .update({ collector_id: collectorId })
-              .in("client_document", docs)
-              .eq("status", "agendada")
-              .in("channel", transferableChannels as string[]);
-            if (visitError) {
-              console.error(
-                "Erro ao migrar agendamentos da carteira:",
-                visitError,
-              );
-            }
-          }
-        }
-      }
-
       if (!skipRefresh) await refreshData();
       console.log(
         `✅ Atribuição concluída: ${clientIdentifiers.length} clientes (${totalParcelasAtualizadas} parcelas) atribuídos ao cobrador ${collectorId}`,
       );
-      return { transferredVisitDocs };
+      return {
+        parcelas: totalParcelasAtualizadas,
+        transferidos: Array.from(transferidos),
+        cancelados: Array.from(cancelados),
+        bloqueados: Array.from(bloqueados),
+      };
     } catch (err) {
       console.error("Erro ao atribuir cobrador aos clientes:", err);
       setError(
@@ -4008,10 +3945,14 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   const applyLocalAssignment = (
     collectorId: string,
     identifiers: { document?: string; clientName?: string }[],
-    transferVisits = true,
-    transferredVisitDocs?: string[],
+    resultado?: AtribuicaoResultado,
   ) => {
-    const { docSet, nameSet } = buildIdentifierSets(identifiers);
+    // Cliente barrado no servidor (acordo ativo / agendamento travado)
+    // continua com o cobrador atual: nao entra no patch otimista.
+    const bloqueados = new Set(resultado?.bloqueados ?? []);
+    const { docSet, nameSet } = buildIdentifierSets(
+      identifiers.filter((id) => !id.document || !bloqueados.has(id.document)),
+    );
     const targetType = users.find((u) => u.id === collectorId)?.type;
     // Espelha exatamente a regra que a RPC aplica no servidor, para o estado
     // otimista nao divergir do que sera persistido.
@@ -4019,7 +3960,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
     setAllCollections((prev) =>
       prev.map((c) =>
-        collectionMatchesIdentifiers(c, docSet, nameSet)
+        collectionMatchesIdentifiers(c, docSet, nameSet) &&
+        !(c.documento && bloqueados.has(c.documento))
           ? {
               ...c,
               user_id: collectorId,
@@ -4030,23 +3972,33 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       ),
     );
 
-    // Usa a confirmacao vinda do servidor (assignCollectorToClients) de quais
-    // documentos de fato tiveram o cliente reatribuido -- um cliente com
-    // acordo ou visita/contato ativo pode ter sido bloqueado pelo guard da
-    // RPC (item 14), e nesse caso o agendamento continua com o cobrador
-    // atual. Sem essa lista, o patch otimista espelhava so o filtro de
-    // canal e marcava como transferido um agendamento que na verdade ficou
-    // parado (orfao, item 15, docs/PROGRESSO.md).
-    if (transferVisits && transferredVisitDocs && transferredVisitDocs.length > 0) {
-      const transferredSet = new Set(transferredVisitDocs);
-      setScheduledVisits((prev) =>
-        prev.map((v) =>
-          v.clientDocument && transferredSet.has(v.clientDocument)
-            ? { ...v, collectorId }
-            : v,
-        ),
-      );
-    }
+    // Agendamentos: espelha o que a RPC fez (atribuir_clientes_em_lote,
+    // 20261202000001) -- canal compativel transferido, o resto cancelado.
+    const transferidos = new Set(resultado?.transferidos ?? []);
+    const cancelados = new Set(resultado?.cancelados ?? []);
+    if (transferidos.size === 0 && cancelados.size === 0) return;
+    const canais = channelsForCollectorType(targetType);
+    const agora = new Date().toISOString();
+    setScheduledVisits((prev) =>
+      prev.map((v) => {
+        if (!v.clientDocument || v.status !== "agendada") return v;
+        if (
+          transferidos.has(v.clientDocument) &&
+          canais.includes(v.channel ?? "presencial")
+        ) {
+          return { ...v, collectorId };
+        }
+        if (cancelados.has(v.clientDocument)) {
+          return {
+            ...v,
+            status: "cancelada",
+            cancellationRequestDate: agora,
+            cancellationRequestReason: "Troca de cobrador",
+          };
+        }
+        return v;
+      }),
+    );
   };
 
   const applyLocalRemoval = (

@@ -2824,8 +2824,9 @@ export type Database = {
           p_manter_situacoes?: string[];
           p_situacao?: string;
           p_user_id: string;
+          p_agendamentos?: string;
         };
-        Returns: number;
+        Returns: Json;
       };
       atribuir_cobrador: {
         Args: { p_documento: string; p_user_id: string };
