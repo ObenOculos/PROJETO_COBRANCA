@@ -12,6 +12,7 @@ import {
   Users,
   CloudUpload,
   FileSignature,
+  TrendingDown,
 } from "lucide-react";
 import FilterBar from "../common/FilterBar";
 import { CollectionTable } from "./CollectionTable";
@@ -38,6 +39,7 @@ import DailyCashReport from "./DailyCashReport";
 import AbaPedidosGestor from "./AbaPedidosGestor";
 import AcordoConfiguracaoPadrao from "./AcordoConfiguracaoPadrao";
 import CarteiraDistribuicao from "./CarteiraDistribuicao";
+import MaioresDevedores from "./MaioresDevedores";
 import TabTransition from "../common/TabTransition";
 import { useCollection } from "../../contexts/CollectionContext";
 import { todayLocalStr } from "../../config/visitStatus";
@@ -162,12 +164,11 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   } | null>(null);
 
   // Abas da pagina Atribuicao (reuniao 16/11, itens 5/6).
-  type AtribuicaoView = "manual" | "automatica";
+  type AtribuicaoView = "manual" | "automatica" | "maiores";
   const [atribuicaoView, setAtribuicaoView] = useState<AtribuicaoView>(() => {
     try {
-      return localStorage.getItem("managerAtribuicaoView") === "automatica"
-        ? "automatica"
-        : "manual";
+      const salva = localStorage.getItem("managerAtribuicaoView");
+      return salva === "automatica" || salva === "maiores" ? salva : "manual";
     } catch {
       return "manual";
     }
@@ -362,10 +363,11 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   const [atribuicaoVisitadas, setAtribuicaoVisitadas] = useState({
     manual: false,
     automatica: false,
+    maiores: false,
   });
   useEffect(() => {
     if (activeTab !== "clients") return;
-    if (atribuicaoView === "manual" && baseCarregando) return;
+    if (atribuicaoView !== "automatica" && baseCarregando) return;
     setAtribuicaoVisitadas((v) =>
       v[atribuicaoView] ? v : { ...v, [atribuicaoView]: true },
     );
@@ -638,6 +640,12 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             label: "Automática / Alcance",
             short: "Automática",
           },
+          {
+            id: "maiores",
+            icon: TrendingDown,
+            label: "Maiores devedores",
+            short: "Maiores",
+          },
         ];
         return (
           <div className="space-y-4">
@@ -684,6 +692,17 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
               atribuicaoVisitadas.automatica) && (
               <div className={atribuicaoView === "automatica" ? "" : "hidden"}>
                 <CarteiraDistribuicao />
+              </div>
+            )}
+            {/* Maiores devedores (02/12): precisa da base inteira, como a
+                Manual. */}
+            {atribuicaoView === "maiores" &&
+              carregandoTudo &&
+              telaCarregandoTudo}
+            {((atribuicaoView === "maiores" && !carregandoTudo) ||
+              atribuicaoVisitadas.maiores) && (
+              <div className={atribuicaoView === "maiores" ? "" : "hidden"}>
+                <MaioresDevedores />
               </div>
             )}
           </div>
