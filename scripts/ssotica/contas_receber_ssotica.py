@@ -308,7 +308,10 @@ def salvar(df: pd.DataFrame, caminho: Path) -> None:
 # App (BANCO_DADOS) — as regras ficam na função importar_parcelas_ssotica
 # ---------------------------------------------------------------------------
 
-LOTE_APP = 2000
+# 500: com 2000, a 1ª rodada depois da multa/juros (02/12, ~2 mil parcelas
+# mudando num lote só, cada uma passando pelos gatilhos de BANCO_DADOS)
+# estourou o statement_timeout na Externa Crateús.
+LOTE_APP = 500
 ARQUIVO_IDS = "contas_receber_ids.json"   # lido pelo sumidas_ssotica.py
 CAMPOS_APP = {   # coluna da planilha -> chave da função
     "Nome da Loja": "nome_da_loja", "Data Lançamento": "data_lancamento",

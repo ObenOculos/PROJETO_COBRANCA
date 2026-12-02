@@ -20,6 +20,7 @@ import {
   Banknote,
   Clock,
   Percent,
+  FileText,
 } from "lucide-react";
 import {
   ClientGroup,
@@ -65,6 +66,12 @@ import AcordoDetailModal from "./AcordoDetailModal";
 import LinhaDoTempoCliente from "./LinhaDoTempoCliente";
 import { PainelChequeFicha, SeloCheque } from "./SeloChequeFicha";
 import { useCondicaoCheque } from "../../hooks/useCondicaoCheque";
+import { montarExtratoDivida } from "../../filters/extratoDivida";
+import {
+  gerarExtratoDividaPdf,
+  nomeArquivoExtratoDivida,
+} from "../../utils/extratoDividaPdf";
+import { resolverCredorAcordo } from "../../utils/credorAcordo";
 import {
   USER_TYPE_LABELS,
   isWalletCollectorType,
@@ -252,6 +259,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     getAcordoAtivoDoCliente,
     clientesRegistry,
     acordoAtivoOverdueMap,
+    cadastroCredor,
   } = useCollection();
   const { user } = useAuth();
   const nomePorUsuario = React.useMemo(
@@ -726,11 +734,57 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       </>
     );
   const temRecebido = clientSales.some((sale) => sale.totalReceived > 0);
+  // Extrato da divida (02/12): para todos, quando ha algo em aberto.
+  const mostrarExtrato = !!acordoAtivo || hasRealPendingValue;
+  const [gerandoExtrato, setGerandoExtrato] = useState(false);
+  const abrirExtrato = async () => {
+    if (gerandoExtrato) return;
+    setGerandoExtrato(true);
+    // Aba aberta ja no clique (antes do await): navegador bloqueia popup
+    // aberto depois. Sem aba (bloqueado/celular), baixa o arquivo.
+    const aba = window.open("", "_blank");
+    try {
+      const extrato = montarExtratoDivida(
+        { document: clientGroup.document, sales: clientSales },
+        acordoAtivoOverdueMap,
+      );
+      const pdf = await gerarExtratoDividaPdf({
+        devedor: { nome: clientGroup.client, documento: clientGroup.document },
+        empresa: resolverCredorAcordo(cadastroCredor, extrato.lojaPrincipal),
+        extrato,
+      });
+      if (aba) {
+        aba.location.href = String(pdf.output("bloburl"));
+      } else {
+        pdf.save(nomeArquivoExtratoDivida(clientGroup.client));
+      }
+    } catch (e) {
+      aba?.close();
+      console.error("Falha ao gerar o extrato da dívida", e);
+    } finally {
+      setGerandoExtrato(false);
+    }
+  };
   // Gestor sempre tem o menu (marcar/desmarcar "Paga em cheque").
   const mostrarMenuMais =
-    souGestor || (isCollectorType(userType) && temRecebido);
+    souGestor || (isCollectorType(userType) && temRecebido) || mostrarExtrato;
   const itensMenuMais = (
     <>
+      {mostrarExtrato && (
+        <button
+          type="button"
+          onClick={() => {
+            setMenuMaisAberto(false);
+            void abrirExtrato();
+          }}
+          disabled={gerandoExtrato}
+          className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 text-left disabled:opacity-50"
+          title="PDF com cada parcela em aberto: principal, multa, juros e valor atualizado de hoje. Para ver na ligação, imprimir ou mandar ao cliente."
+        >
+          <FileText className="h-4 w-4 text-gray-500" />
+          {gerandoExtrato ? "Gerando extrato…" : "Extrato da dívida"}
+        </button>
+      )}
       {temRecebido && (
         <button
           id="edit-payments"

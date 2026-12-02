@@ -34,16 +34,16 @@ export interface TermoAcordoParams {
   devedor: DevedorInfo;
 }
 
-type RGB = [number, number, number];
-const PRIMARY: RGB = [79, 70, 229]; // indigo-600
-const PRIMARY_DARK: RGB = [55, 48, 163]; // indigo-800
-const PRIMARY_SOFT: RGB = [238, 242, 255]; // indigo-50
-const TEXT: RGB = [31, 41, 55]; // gray-800
-const MUTED: RGB = [107, 114, 128]; // gray-500
-const LINE: RGB = [226, 232, 240]; // slate-200
-const BG_SOFT: RGB = [248, 250, 252]; // slate-50
+export type RGB = [number, number, number];
+export const PRIMARY: RGB = [79, 70, 229]; // indigo-600
+export const PRIMARY_DARK: RGB = [55, 48, 163]; // indigo-800
+export const PRIMARY_SOFT: RGB = [238, 242, 255]; // indigo-50
+export const TEXT: RGB = [31, 41, 55]; // gray-800
+export const MUTED: RGB = [107, 114, 128]; // gray-500
+export const LINE: RGB = [226, 232, 240]; // slate-200
+export const BG_SOFT: RGB = [248, 250, 252]; // slate-50
 
-const formatCpfCnpj = (value: string): string => {
+export const formatCpfCnpj = (value: string): string => {
   const digits = (value || "").replace(/\D/g, "");
   if (digits.length === 11) {
     return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
@@ -60,7 +60,7 @@ const formatCpfCnpj = (value: string): string => {
 // Monta "R$ 1.234,56" com espaco normal (nao NBSP) -- a fonte padrao do
 // jsPDF (helvetica/WinAnsi) nao tem o glifo de NBSP que o
 // Intl.NumberFormat("pt-BR") usa e imprimiria um quadrado no lugar.
-const formatMoneyPdf = (value: number): string => {
+export const formatMoneyPdf = (value: number): string => {
   const numero = value.toLocaleString("pt-BR", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
@@ -68,7 +68,7 @@ const formatMoneyPdf = (value: number): string => {
   return "R$ " + numero;
 };
 
-const formatDateBr = (dateStr: string): string => {
+export const formatDateBr = (dateStr: string): string => {
   const [y, m, d] = dateStr.split("-").map(Number);
   return new Date(y, m - 1, d).toLocaleDateString("pt-BR");
 };
@@ -110,7 +110,7 @@ const loadImage = (src: string): Promise<HTMLImageElement> =>
  * app (loja no padrao); null = loja configurada sem logo. Falha de carga
  * segue sem logo.
  */
-const desenharLogo = async (
+export const desenharLogo = async (
   doc: jsPDF,
   empresa: CredorAcordo | null,
   x: number,
