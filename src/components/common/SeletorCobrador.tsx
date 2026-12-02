@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
 import { agruparPorPerfil } from "../../config/profiles";
 import { UserType } from "../../types";
-import { formatCurrencyCompact } from "../../utils/formatters";
 
 export interface CobradorEscolhivel {
   id: string;
@@ -21,6 +20,14 @@ const semAcento = (s: string) =>
     .normalize("NFD")
     .replace(/[̀-ͯ]/g, "")
     .toLowerCase();
+
+/** Valor resumido para a pilula: R$ 850 / R$ 52 mil / R$ 1,2 mi. */
+const valorResumido = (v: number) => {
+  if (v >= 1_000_000)
+    return `R$ ${(v / 1_000_000).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} mi`;
+  if (v >= 1_000) return `R$ ${Math.round(v / 1_000).toLocaleString("pt-BR")} mil`;
+  return `R$ ${Math.round(v).toLocaleString("pt-BR")}`;
+};
 
 /**
  * Escolha de cobrador com busca (02/12): digita parte do nome e a lista,
@@ -55,13 +62,34 @@ export function SeletorCobrador({
 
   const escolhido = cobradores.find((c) => c.id === value);
 
-  const detalhe = (id: string) => {
-    const k = carteira?.get(id);
+  // Clientes e vencido da carteira, em pilulas abaixo do nome.
+  const pilulas = (id: string) => {
     if (!carteira) return null;
-    if (!k || k.clientes === 0) return "sem clientes";
-    return `${k.clientes.toLocaleString("pt-BR")} ${k.clientes === 1 ? "cliente" : "clientes"}${
-      k.vencido > 0.01 ? ` · ${formatCurrencyCompact(k.vencido)} vencido` : ""
-    }`;
+    const k = carteira.get(id);
+    if (!k || k.clientes === 0) {
+      return (
+        <div className="mt-1 flex flex-wrap gap-1">
+          <span className="rounded-full bg-gray-100 dark:bg-dark-bg px-2 py-0.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+            sem clientes
+          </span>
+        </div>
+      );
+    }
+    return (
+      <div className="mt-1 flex flex-wrap gap-1">
+        <span className="rounded-full bg-gray-100 dark:bg-dark-bg px-2 py-0.5 text-[11px] font-medium text-gray-600 dark:text-dark-text-secondary">
+          {k.clientes.toLocaleString("pt-BR")} {k.clientes === 1 ? "cliente" : "clientes"}
+        </span>
+        {k.vencido > 0.01 && (
+          <span
+            className="rounded-full bg-red-50 dark:bg-red-900/20 px-2 py-0.5 text-[11px] font-medium text-red-700 dark:text-red-300"
+            title="Vencido na carteira"
+          >
+            {valorResumido(k.vencido)} vencido
+          </span>
+        )}
+      </div>
+    );
   };
 
   if (escolhido) {
@@ -71,11 +99,7 @@ export function SeletorCobrador({
           <div className="text-sm font-semibold text-gray-900 dark:text-dark-text truncate">
             {escolhido.name}
           </div>
-          {detalhe(escolhido.id) && (
-            <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-              {detalhe(escolhido.id)}
-            </div>
-          )}
+          {pilulas(escolhido.id)}
         </div>
         <button
           type="button"
@@ -138,7 +162,7 @@ export function SeletorCobrador({
           </button>
         )}
       </div>
-      <div className="max-h-56 overflow-y-auto" role="listbox">
+      <div className="max-h-72 overflow-y-auto p-2 space-y-2" role="listbox">
         {ordem.length === 0 && (
           <div className="px-3 py-4 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
             Nenhum cobrador com &ldquo;{busca}&rdquo;
@@ -147,13 +171,13 @@ export function SeletorCobrador({
         {grupos.map((g) => (
           <div key={g.label}>
             {grupos.length > 1 && (
-              <div className="sticky top-0 bg-gray-50 dark:bg-dark-bg px-3 py-1 text-[11px] font-semibold text-gray-500 dark:text-dark-text-secondary">
+              <div className="sticky top-0 z-10 bg-white dark:bg-dark-bg-secondary px-1 pb-1 text-[11px] font-semibold text-gray-500 dark:text-dark-text-secondary">
                 {g.label}
               </div>
             )}
+            <div className="space-y-1.5">
             {g.itens.map((c) => {
               const i = ordem.indexOf(c);
-              const info = detalhe(c.id);
               return (
                 <button
                   key={c.id}
@@ -162,23 +186,20 @@ export function SeletorCobrador({
                   aria-selected={i === destaque}
                   onMouseEnter={() => setDestaque(i)}
                   onClick={() => escolher(c.id)}
-                  className={`w-full flex items-center justify-between gap-3 px-3 py-2 text-left text-sm ${
+                  className={`w-full rounded-lg border px-3 py-2 text-left transition-colors ${
                     i === destaque
-                      ? "bg-blue-50 dark:bg-blue-900/20"
-                      : "hover:bg-gray-50 dark:hover:bg-dark-bg"
+                      ? "border-blue-400 bg-blue-50 dark:border-blue-600 dark:bg-blue-900/20"
+                      : "border-gray-200 dark:border-dark-border hover:border-gray-300 dark:hover:border-gray-600"
                   }`}
                 >
-                  <span className="text-gray-900 dark:text-dark-text truncate">
+                  <span className="block text-sm font-medium text-gray-900 dark:text-dark-text truncate">
                     {c.name}
                   </span>
-                  {info && (
-                    <span className="shrink-0 text-xs text-gray-500 dark:text-dark-text-secondary">
-                      {info}
-                    </span>
-                  )}
+                  {pilulas(c.id)}
                 </button>
               );
             })}
+            </div>
           </div>
         ))}
       </div>
