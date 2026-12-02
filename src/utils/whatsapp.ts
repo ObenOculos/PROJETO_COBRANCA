@@ -53,32 +53,6 @@ const urlWhatsApp = (telefone: string, mensagem?: string): string => {
   return `https://web.whatsapp.com/send?phone=${numero}${texto ? `&text=${texto}` : ""}`;
 };
 
-/** Abre a url na aba fixa (computador) ou em aba nova (celular). */
-const abrirAba = (url: string): void => {
-  const aba = window.open(url, ehCelular() ? "_blank" : WHATSAPP_TAB);
-  if (aba) {
-    try {
-      aba.opener = null;
-    } catch {
-      // aba de outra origem ja carregada: o navegador pode recusar; inofensivo
-    }
-    aba.focus();
-  }
-};
-
-/**
- * Manda um texto sem destinatario: o WhatsApp abre com a mensagem pronta e
- * a pessoa escolhe o contato ou grupo (ex.: lista para o chefe).
- */
-export const compartilharWhatsApp = (mensagem: string): void => {
-  const texto = encodeURIComponent(mensagem);
-  abrirAba(
-    ehCelular()
-      ? `https://wa.me/?text=${texto}`
-      : `https://web.whatsapp.com/send?text=${texto}`,
-  );
-};
-
 /**
  * Abre a conversa (na aba fixa, no computador). Sem numero, nao faz nada.
  *
@@ -89,5 +63,13 @@ export const compartilharWhatsApp = (mensagem: string): void => {
 export const abrirWhatsApp = (telefone: string, mensagem?: string): void => {
   const url = urlWhatsApp(telefone, mensagem);
   if (!url) return;
-  abrirAba(url);
+  const aba = window.open(url, ehCelular() ? "_blank" : WHATSAPP_TAB);
+  if (aba) {
+    try {
+      aba.opener = null;
+    } catch {
+      // aba de outra origem ja carregada: o navegador pode recusar; inofensivo
+    }
+    aba.focus();
+  }
 };

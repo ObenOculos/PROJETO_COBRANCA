@@ -43,19 +43,9 @@ export const MUTED: RGB = [107, 114, 128]; // gray-500
 export const LINE: RGB = [226, 232, 240]; // slate-200
 export const BG_SOFT: RGB = [248, 250, 252]; // slate-50
 
-export const formatCpfCnpj = (value: string): string => {
-  const digits = (value || "").replace(/\D/g, "");
-  if (digits.length === 11) {
-    return digits.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/, "$1.$2.$3-$4");
-  }
-  if (digits.length === 14) {
-    return digits.replace(
-      /(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,
-      "$1.$2.$3/$4-$5",
-    );
-  }
-  return value || "";
-};
+// Fonte unica em utils/formatters; reexportado por compatibilidade.
+import { formatCpfCnpj } from "./formatters";
+export { formatCpfCnpj };
 
 // Monta "R$ 1.234,56" com espaco normal (nao NBSP) -- a fonte padrao do
 // jsPDF (helvetica/WinAnsi) nao tem o glifo de NBSP que o

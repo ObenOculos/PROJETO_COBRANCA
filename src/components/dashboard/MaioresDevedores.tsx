@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarClock, MessageCircle, Phone, PhoneCall, Send, TrendingDown } from "lucide-react";
+import { CalendarClock, FileText, MessageCircle, Phone, PhoneCall, Send, TrendingDown } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { supabase } from "../../lib/supabase";
 import { ClientGroup, isCollectorType } from "../../types";
@@ -12,8 +12,8 @@ import {
 } from "../../filters/clientStatus";
 import { encargoCliente } from "../../filters/encargos";
 import { formatCurrency } from "../../utils/formatters";
-import { abrirWhatsApp, compartilharWhatsApp } from "../../utils/whatsapp";
-import { todayLocalStr } from "../../config/visitStatus";
+import { abrirWhatsApp } from "../../utils/whatsapp";
+import { razaoSocialDistinta } from "../../utils/clienteNome";
 import { comRetentativa } from "../../utils/supabaseRetry";
 import { ATTEMPT_RESULT_LABELS } from "../../config/collectionAttempts";
 import { USER_TYPE_LABELS } from "../../config/profiles";
@@ -266,44 +266,65 @@ const MaioresDevedores: React.FC = () => {
   const semCobradorRanking = ranking.filter((d) => !d.cobradorId).length;
   const pct = totalSelecao > 0 ? Math.round((somaRanking / totalSelecao) * 100) : 0;
 
-  // Lista como esta na tela (filtros + ordem + Top N), em texto para o
-  // WhatsApp: o gestor escolhe o contato/grupo (pedido do chefe, 02/12).
-  const enviarWhatsApp = () => {
-    const cobNome =
-      cobrador === SEM_COBRADOR
-        ? "Sem cobrador"
-        : cobrador
-          ? nomePorId.get(cobrador)?.name ?? ""
-          : "";
-    const filtros = [
-      loja ? rotuloLoja(loja) : "",
-      cobNome,
-      busca.trim() ? `busca "${busca.trim()}"` : "",
-    ].filter(Boolean);
-    const linhas = ranking.map((d, i) => {
-      const cob = d.cobradorId ? nomePorId.get(d.cobradorId)?.name : null;
-      // Vendedor: cadastro do Ciclone (so clientes de la tem).
-      const vendedor = clientesRegistry.get(d.grupo.document)?.vendedor_responsavel?.trim();
-      return [
-        `${i + 1}. *${d.grupo.client}*`,
-        `   Vencido ${formatCurrency(d.vencido)}${
-          d.encargo > 0.009 ? ` · atualizado ${formatCurrency(d.atualizado)}` : ""
-        } · ${d.dias} dias`,
-        `   ${d.loja ? rotuloLoja(d.loja) : "Sem loja"} · Cobrador: ${cob ?? "sem cobrador"}`,
-        ...(vendedor ? [`   Vendedor: ${vendedor}`] : []),
-      ].join("\n");
-    });
-    const texto = [
-      `*Top ${ranking.length} devedores* (${dataBr(todayLocalStr())})`,
-      `Ordem: ${ORDENS.find((o) => o.id === ordem)?.rotulo ?? ""}${
-        filtros.length ? ` · ${filtros.join(" · ")}` : ""
-      }`,
-      `Total vencido: *${formatCurrency(somaRanking)}* (${pct}% do vencido da seleção)`,
-      `Com multa e juros: ${formatCurrency(round2(somaRanking + encargoRanking))}`,
-      "",
-      linhas.join("\n\n"),
-    ].join("\n");
-    compartilharWhatsApp(texto);
+  // Lista como esta na tela (filtros + ordem + Top N) em PDF para baixar
+  // (pedido do chefe, 02/12: PDF organizado, so baixar).
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+  const baixarPdf = async () => {
+    if (gerandoPdf || ranking.length === 0) return;
+    setGerandoPdf(true);
+    try {
+      const cobNome =
+        cobrador === SEM_COBRADOR
+          ? "Sem cobrador"
+          : cobrador
+            ? nomePorId.get(cobrador)?.name ?? ""
+            : "";
+      const criterio = [
+        `Ordem: ${ORDENS.find((o) => o.id === ordem)?.rotulo ?? ""}`,
+        loja ? `Loja: ${rotuloLoja(loja)}` : "Todas as lojas",
+        cobNome ? `Cobrador: ${cobNome}` : "Todos os cobradores",
+        busca.trim() ? `Busca: "${busca.trim()}"` : "",
+      ]
+        .filter(Boolean)
+        .join("  ·  ");
+      // Codigo, razao social e vendedor: cadastro do Ciclone (so clientes de
+      // la tem). grupo.client e o nome fantasia (utils/clienteNome).
+      const linhas = ranking.map((d) => {
+        const cad = clientesRegistry.get(d.grupo.document);
+        const cob = d.cobradorId ? nomePorId.get(d.cobradorId)?.name : "";
+        return {
+          codigo: cad?.codigo_cliente_erp?.trim() ?? "",
+          documento: d.grupo.document,
+          nome: d.grupo.client,
+          empresa: razaoSocialDistinta(cad?.razao_social, d.grupo.client) ?? "",
+          loja: d.loja ? rotuloLoja(d.loja) : "",
+          cobrador: cob ?? "",
+          vendedor: cad?.vendedor_responsavel?.trim() ?? "",
+          dias: d.dias,
+          vencido: d.vencido,
+          atualizado: d.atualizado,
+        };
+      });
+      const { gerarMaioresDevedoresPdf, nomeArquivoMaioresDevedores } = await import(
+        "../../utils/maioresDevedoresPdf"
+      );
+      const pdf = await gerarMaioresDevedoresPdf({
+        titulo: `Top ${ranking.length} devedores`,
+        criterio,
+        totalVencido: somaRanking,
+        totalAtualizado: round2(somaRanking + encargoRanking),
+        pct,
+        clientesSelecao: filtrados.length,
+        linhas,
+      });
+      pdf.save(nomeArquivoMaioresDevedores());
+    } catch (e) {
+      console.error("Maiores devedores: falha ao gerar o PDF", e);
+      setAviso("Não foi possível gerar o PDF. Tente de novo.");
+      window.setTimeout(() => setAviso(null), 5000);
+    } finally {
+      setGerandoPdf(false);
+    }
   };
 
   const selectCls =
@@ -365,13 +386,13 @@ const MaioresDevedores: React.FC = () => {
           </select>
           <button
             type="button"
-            onClick={enviarWhatsApp}
-            disabled={ranking.length === 0}
-            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-100 disabled:opacity-50"
-            title="Abre o WhatsApp com a lista desta tela pronta; você escolhe o contato ou grupo"
+            onClick={() => void baixarPdf()}
+            disabled={ranking.length === 0 || gerandoPdf}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+            title="Baixa um PDF com a lista desta tela (filtros, ordem e Top)"
           >
-            <MessageCircle className="h-4 w-4" />
-            Enviar no WhatsApp
+            <FileText className="h-4 w-4" />
+            {gerandoPdf ? "Gerando PDF…" : "Baixar PDF"}
           </button>
         </div>
 
