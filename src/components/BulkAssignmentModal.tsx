@@ -73,6 +73,8 @@ const ACOES: {
 /** O que aconteceu, para a tela final (no lugar do antigo log em "terminal"). */
 interface Resumo {
   movidos: number;
+  /** Ja estavam com o cobrador escolhido (ou sem cobrador, na remocao). */
+  jaEstavam: number;
   transferidos: number;
   cancelados: number;
   barrados: string[];
@@ -219,11 +221,16 @@ const BulkAssignmentModal: React.FC<Props> = ({
   const fechar = fase === "rodando" ? () => {} : onClose;
 
   const execute = async () => {
+    // Sem pergunta, "Atribuir" usa a regra nova mesmo assim (agendamento
+    // acompanha o cliente): a trava antiga segurava cliente cujo agendamento
+    // ja era do cobrador escolhido. Remover sem pergunta = nao ha agendamento.
     const modo: AgendamentosNaAtribuicao = mostrarAgendamentos
       ? collectorAction === "remove"
         ? "cancelar"
         : agendamentos
-      : "travar";
+      : collectorAction === "assign"
+        ? "transferir"
+        : "travar";
     setFase("rodando");
     setProgressTotal(Math.max(totalBatches, 1));
     let completed = 0;
@@ -233,6 +240,7 @@ const BulkAssignmentModal: React.FC<Props> = ({
     };
     const r: Resumo = {
       movidos: 0,
+      jaEstavam: 0,
       transferidos: 0,
       cancelados: 0,
       barrados: [],
@@ -253,7 +261,16 @@ const BulkAssignmentModal: React.FC<Props> = ({
       r.barrados = resultado.bloqueados.map(
         (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
       );
-      r.movidos = clientsList.length - resultado.bloqueados.length;
+      const ja = clientsList.filter((c) =>
+        collectorAction === "assign"
+          ? c.collectorId === selectedCollector
+          : !c.collectorId,
+      ).length;
+      r.jaEstavam = ja;
+      r.movidos = Math.max(
+        clientsList.length - resultado.bloqueados.length - ja,
+        0,
+      );
     };
 
     try {
@@ -564,6 +581,21 @@ const BulkAssignmentModal: React.FC<Props> = ({
                       ) : (
                         <>
                           {plural(resumo.movidos, "cliente ficou", "clientes ficaram")}{" "}
+                          sem cobrador
+                        </>
+                      )}
+                    </LinhaResumo>
+                  )}
+                  {collectorAction !== "skip" && resumo.jaEstavam > 0 && (
+                    <LinhaResumo>
+                      {collectorAction === "assign" ? (
+                        <>
+                          {plural(resumo.jaEstavam, "cliente já estava", "clientes já estavam")}{" "}
+                          com <strong>{selectedCollectorName}</strong>
+                        </>
+                      ) : (
+                        <>
+                          {plural(resumo.jaEstavam, "cliente já estava", "clientes já estavam")}{" "}
                           sem cobrador
                         </>
                       )}
