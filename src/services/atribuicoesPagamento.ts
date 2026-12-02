@@ -158,15 +158,21 @@ export const carregarPainelAtribuicao = async (): Promise<
   return (data ?? []) as LinhaPainelAtribuicao[];
 };
 
-/** Pedidos em aberto + decididos desde `desde` (ISO). So gestor ve todos. */
+/** Pedidos em aberto + decididos desde `desde` (ISO), e antes de `ate`
+ * quando informado (decididos por mes, 02/12). So gestor ve todos. */
 export const listarAtribuicoesGestor = async (
   desde: string,
+  ate?: string,
 ): Promise<AtribuicaoPagamento[]> =>
   fetchAllRows<AtribuicaoPagamento>((from, to) =>
     supabase
       .from("atribuicoes_pagamento")
       .select("*")
-      .or(`decisao.is.null,decidido_em.gte.${desde}`)
+      .or(
+        ate
+          ? `decisao.is.null,and(decidido_em.gte.${desde},decidido_em.lt.${ate})`
+          : `decisao.is.null,decidido_em.gte.${desde}`,
+      )
       .order("created_at", { ascending: false })
       .order("id")
       .range(from, to)

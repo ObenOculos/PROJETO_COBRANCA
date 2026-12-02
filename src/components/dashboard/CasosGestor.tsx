@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
-  ChevronLeft,
-  ChevronRight,
   Hourglass,
   ListChecks,
   Loader2,
   PhoneOff,
-  Search,
   ShieldAlert,
   Store,
   UserCheck,
@@ -15,16 +12,28 @@ import {
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
 import { SaldoAberto } from "../common/SaldoAberto";
-import ClientDetailModal from "./ClientDetailModal";
+import {
+  CampoBusca,
+  FiltroCobradores,
+  SeletorMes,
+} from "../common/KitListaGestor";
+import {
+  contarPorCobrador,
+  diasDesde,
+  limitesDoMes,
+  mesAtualStr,
+  nomeDoMes,
+  pilulaFiltro as pilula,
+  POR_PAGINA_CORRECOES as POR_PAGINA,
+} from "../../utils/listaGestor";
+import { useFichaCliente } from "../../hooks/useFichaCliente";
 import { useCollection } from "../../contexts/CollectionContext";
-import { useAuth } from "../../contexts/AuthContext";
 import { supabase } from "../../lib/supabase";
 import { Database } from "../../types/database.types";
 import { ClientGroup, Collection } from "../../types";
 import { isCancelado } from "../../types/status";
 import { MOTIVO_CASO_LABEL } from "../../config/reincidencia";
 import { rescheduleReasonLabel } from "../../config/rescheduleReasons";
-import { todayLocalStr } from "../../config/visitStatus";
 import {
   ClientBalanceSplit,
   clientMaxOverdueDays,
@@ -55,12 +64,6 @@ const ORDENS: { key: Ordem; label: string }[] = [
   { key: "tentativas", label: "Mais tentativas" },
 ];
 
-const POR_PAGINA = 20;
-const MESES = [
-  "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
-  "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
-];
-
 /** Situacao do cliente para decidir: saldo, atraso e loja de referencia. */
 interface InfoCliente {
   saldo: ClientBalanceSplit;
@@ -71,27 +74,13 @@ interface InfoCliente {
 const dataBR = (iso: string | null) =>
   iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
 
-/** Dias inteiros desde um instante (timestamp do banco). */
-const diasDesde = (iso: string) =>
-  Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 86400000));
-
-const pilula = (ativo: boolean) =>
-  `inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
-    ativo
-      ? "border-blue-600 bg-blue-600 text-white"
-      : "border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-  }`;
-
 const CasosGestor: React.FC = () => {
   const {
     users,
     fetchScheduledVisits,
     refreshCollections,
     acordoAtivoOverdueMap,
-    requestCollections,
-    getClientGroups,
   } = useCollection();
-  const { user } = useAuth();
 
   const [pendentes, setPendentes] = useState<Caso[] | null>(null);
   const [decididos, setDecididos] = useState<Caso[] | null>(null);
@@ -106,7 +95,7 @@ const CasosGestor: React.FC = () => {
   const [motivo, setMotivo] = useState("");
   const [ordem, setOrdem] = useState<Ordem>("vencido");
   const [pagina, setPagina] = useState(1);
-  const [mes, setMes] = useState(() => todayLocalStr().slice(0, 7));
+  const [mes, setMes] = useState(mesAtualStr);
 
   // Decisao: uma linha (id) ou o lote ("lote").
   const [aberto, setAberto] = useState<string | null>(null);
@@ -117,11 +106,10 @@ const CasosGestor: React.FC = () => {
   const [erroAcao, setErroAcao] = useState<string | null>(null);
   const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
-  // Ficha: os titulos nao estao carregados nesta aba; o clique pede a base
-  // ativa (todo reincidente tem saldo) e abre quando ela chega.
-  const [ficha, setFicha] = useState<ClientGroup | null>(null);
-  const [fichaPendente, setFichaPendente] = useState<string | null>(null);
-  const [baseCarregada, setBaseCarregada] = useState(false);
+  // Ficha: todo reincidente tem saldo, basta a carteira.
+  const fichaCliente = useFichaCliente();
+  const abrirFicha = fichaCliente.abrir;
+  const fichaPendente = fichaCliente.pendente;
 
   const nomePorId = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
@@ -150,9 +138,7 @@ const CasosGestor: React.FC = () => {
   }, []);
 
   const carregarDecididos = useCallback(async () => {
-    const [y, m] = mes.split("-").map(Number);
-    const de = new Date(y, m - 1, 1).toISOString();
-    const ate = new Date(y, m, 1).toISOString();
+    const { de, ate } = limitesDoMes(mes);
     const { data, error } = await supabase
       .from("casos_gestor")
       .select("*")
@@ -237,22 +223,10 @@ const CasosGestor: React.FC = () => {
     };
   }, [pendentes, acordoAtivoOverdueMap]);
 
-  const abrirFicha = (documento: string) => {
-    setFichaPendente(documento);
-    void requestCollections().then(() => setBaseCarregada(true));
-  };
-  useEffect(() => {
-    if (!fichaPendente || !baseCarregada) return;
-    const g = getClientGroups().find((c) => c.document === fichaPendente);
-    if (g) setFicha(g);
-    else setAviso("Não foi possível abrir a ficha: cliente sem títulos em aberto.");
-    setFichaPendente(null);
-  }, [fichaPendente, baseCarregada, getClientGroups]);
-
   // ---- filtros ----
-  const casaFiltro = useCallback(
+  /** Busca e motivo (sem o cobrador: base da contagem por cobrador). */
+  const casaFiltroSem = useCallback(
     (c: Caso) => {
-      if (cobrador && c.collector_id !== cobrador) return false;
       if (motivo && c.motivo !== motivo) return false;
       const t = busca.trim().toLowerCase();
       if (
@@ -264,7 +238,12 @@ const CasosGestor: React.FC = () => {
       }
       return true;
     },
-    [cobrador, motivo, busca],
+    [motivo, busca],
+  );
+  const casaFiltro = useCallback(
+    (c: Caso) =>
+      (!cobrador || c.collector_id === cobrador) && casaFiltroSem(c),
+    [cobrador, casaFiltroSem],
   );
 
   const listaBase = useMemo(
@@ -273,22 +252,16 @@ const CasosGestor: React.FC = () => {
   );
 
   // Contagem por cobrador respeita busca e motivo (nao o proprio cobrador).
-  const porCobrador = useMemo(() => {
-    const m = new Map<string, number>();
-    listaBase.forEach((c) => {
-      if (motivo && c.motivo !== motivo) return;
-      const t = busca.trim().toLowerCase();
-      if (
-        t &&
-        !(c.cliente_nome ?? "").toLowerCase().includes(t) &&
-        !documentoCombina(c.documento, busca)
-      ) {
-        return;
-      }
-      m.set(c.collector_id, (m.get(c.collector_id) ?? 0) + 1);
-    });
-    return Array.from(m.entries()).sort((a, b) => b[1] - a[1]);
-  }, [listaBase, motivo, busca]);
+  const porCobrador = useMemo(
+    () =>
+      contarPorCobrador(
+        listaBase.filter((c) =>
+          casaFiltroSem(c),
+        ),
+        (c) => c.collector_id,
+      ),
+    [listaBase, casaFiltroSem],
+  );
 
   const filtrados = useMemo(() => {
     const l = listaBase.filter(casaFiltro);
@@ -396,14 +369,6 @@ const CasosGestor: React.FC = () => {
   ).length;
   const todosDaPagina =
     paginaItens.length > 0 && paginaItens.every((c) => selecionados.has(c.id));
-
-  const mudarMes = (delta: number) => {
-    const [y, m] = mes.split("-").map(Number);
-    const d = new Date(y, m - 1 + delta, 1);
-    setMes(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`);
-  };
-  const mesAtual = todayLocalStr().slice(0, 7);
-  const [anoMes, numMes] = mes.split("-").map(Number);
 
   const painelDecisao = (c: Caso | null) => (
     <div className="rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg p-3 space-y-2">
@@ -517,7 +482,7 @@ const CasosGestor: React.FC = () => {
             <SummaryCard
               selecionado={secao === "decididos"}
               icon={ListChecks}
-              title={`Decididos em ${MESES[numMes - 1].toLowerCase()}`}
+              title={`Decididos em ${nomeDoMes(mes)}`}
               value={decididos === null ? "…" : String(decididos.length)}
               valueTone="neutral"
               caption={decididos?.length === 1 ? "caso" : "casos"}
@@ -553,16 +518,7 @@ const CasosGestor: React.FC = () => {
           {/* Filtros */}
           <div className="space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="relative flex-1 min-w-[12rem]">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                <input
-                  type="text"
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  placeholder="Buscar por nome ou CPF"
-                  className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg py-1.5 pl-8 pr-3 text-sm text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-              </div>
+              <CampoBusca valor={busca} onChange={setBusca} />
               {secao === "analise" ? (
                 <select
                   value={ordem}
@@ -577,26 +533,7 @@ const CasosGestor: React.FC = () => {
                   ))}
                 </select>
               ) : (
-                <div className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-1 py-0.5">
-                  <button
-                    onClick={() => mudarMes(-1)}
-                    className="rounded p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary"
-                    aria-label="Mês anterior"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="min-w-[8.5rem] text-center text-sm font-medium text-gray-800 dark:text-dark-text">
-                    {MESES[numMes - 1]} {anoMes}
-                  </span>
-                  <button
-                    onClick={() => mudarMes(1)}
-                    disabled={mes >= mesAtual}
-                    className="rounded p-1 text-gray-500 hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary disabled:opacity-30"
-                    aria-label="Próximo mês"
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
+                <SeletorMes mes={mes} onChange={setMes} />
               )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -616,19 +553,12 @@ const CasosGestor: React.FC = () => {
                 <CalendarClock className="h-3 w-3" /> Remarcações
               </button>
               <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
-              <button className={pilula(!cobrador)} onClick={() => setCobrador("")}>
-                Todos os cobradores
-              </button>
-              {porCobrador.map(([id, n]) => (
-                <button
-                  key={id}
-                  className={pilula(cobrador === id)}
-                  onClick={() => setCobrador(cobrador === id ? "" : id)}
-                >
-                  {nomePorId.get(id) ?? "Cobrador"}
-                  <span className="opacity-70">{n}</span>
-                </button>
-              ))}
+              <FiltroCobradores
+                contagem={porCobrador}
+                selecionado={cobrador}
+                onChange={setCobrador}
+                nomePorId={nomePorId}
+              />
             </div>
           </div>
 
@@ -829,7 +759,7 @@ const CasosGestor: React.FC = () => {
                 <div className="py-6 text-center text-sm text-gray-500">Carregando…</div>
               ) : filtrados.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
-                  Nenhum caso decidido em {MESES[numMes - 1].toLowerCase()}
+                  Nenhum caso decidido em {nomeDoMes(mes)}
                   {busca || cobrador || motivo ? " com estes filtros" : ""}.
                 </div>
               ) : (
@@ -891,13 +821,7 @@ const CasosGestor: React.FC = () => {
         </>
       )}
 
-      {ficha && (
-        <ClientDetailModal
-          clientGroup={ficha}
-          userType={user?.type || "manager"}
-          onClose={() => setFicha(null)}
-        />
-      )}
+      {fichaCliente.ficha}
     </div>
   );
 };

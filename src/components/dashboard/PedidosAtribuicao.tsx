@@ -7,9 +7,26 @@ import {
   Store,
   Hourglass,
   ListChecks,
+  Loader2,
   Undo2,
   XCircle,
 } from "lucide-react";
+import Pagination from "../common/Pagination";
+import {
+  CampoBusca,
+  FiltroCobradores,
+  SeletorMes,
+} from "../common/KitListaGestor";
+import {
+  contarPorCobrador,
+  diasDesde,
+  limitesDoMes,
+  mesAtualStr,
+  nomeDoMes,
+  POR_PAGINA_CORRECOES as POR_PAGINA,
+} from "../../utils/listaGestor";
+import { useFichaCliente } from "../../hooks/useFichaCliente";
+import { documentoCombina } from "../../filters/documento";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { round2 } from "../../filters/clientStatus";
@@ -31,9 +48,17 @@ import {
 // a Conferência de recebimentos, que agora mostra a conversa do cobrador antes
 // da baixa e o pedido de cada parcela. A decisao e da RPC decidir_atribuicao_pagamento
 // (uma vez por lote; confere de novo a parcela no ERP).
+//
+// 02/12: nome "Crédito ao cobrador" (o gestor nao lembrava para que servia),
+// Ficha, busca, cobrador, ordem (padrao: esperando ha mais tempo), 20 por
+// pagina, decidir varios de uma vez e decididos por mes (kit de Correções).
 
-/** Decididos que ainda aparecem na aba (dias). */
-const DIAS_HISTORICO = 30;
+type Ordem = "espera" | "valor" | "pagamento";
+const ORDENS: { key: Ordem; label: string }[] = [
+  { key: "espera", label: "Esperando há mais tempo" },
+  { key: "valor", label: "Maior valor" },
+  { key: "pagamento", label: "Pagamento mais recente" },
+];
 
 const rotuloResultado = (r: string): string =>
   (ATTEMPT_RESULT_LABELS as Record<string, string>)[r] ?? r;
@@ -50,7 +75,7 @@ interface Lote {
   total: number;
 }
 
-const CHAVE_CACHE_LOJA = "correcoes|pagosNaLoja";
+const chaveCache = (mes: string) => `correcoes|pagosNaLoja|${mes}`;
 type CacheLoja = {
   lista: AtribuicaoPagamento[];
   linhas: LinhaPainelAtribuicao[];
@@ -60,11 +85,12 @@ const PedidosAtribuicao: React.FC = () => {
   const { users } = useCollection();
   // Cache de tela (26/11): voltar a aba mostra o ultimo carregado na hora
   // (o painel leva ~0,4-0,9 s no banco). Acao do gestor recarrega sempre.
+  const [mes, setMes] = useState(mesAtualStr);
   const [pedidos, setPedidos] = useState<AtribuicaoPagamento[] | null>(
-    () => lerCacheTela<CacheLoja>(CHAVE_CACHE_LOJA)?.valor.lista ?? null,
+    () => lerCacheTela<CacheLoja>(chaveCache(mesAtualStr()))?.valor.lista ?? null,
   );
   const [painel, setPainel] = useState<LinhaPainelAtribuicao[]>(
-    () => lerCacheTela<CacheLoja>(CHAVE_CACHE_LOJA)?.valor.linhas ?? [],
+    () => lerCacheTela<CacheLoja>(chaveCache(mesAtualStr()))?.valor.linhas ?? [],
   );
   const [erro, setErro] = useState<string | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
@@ -75,6 +101,14 @@ const PedidosAtribuicao: React.FC = () => {
   const [aviso, setAviso] = useState<string | null>(null);
   // Uma secao por vez (item 38): os cards do topo escolhem qual aparece.
   const [secao, setSecao] = useState<"analise" | "decididos">("analise");
+  const [busca, setBusca] = useState("");
+  const [cobrador, setCobrador] = useState("");
+  const [ordem, setOrdem] = useState<Ordem>("espera");
+  const [pagina, setPagina] = useState(1);
+  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
+  const [progresso, setProgresso] = useState<string | null>(null);
+  // Cliente ja pagou (pode estar quitado): a Ficha precisa dos quitados.
+  const fichaCliente = useFichaCliente({ incluirQuitados: true });
 
   const nomePorId = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
@@ -86,27 +120,32 @@ const PedidosAtribuicao: React.FC = () => {
   const carregar = useCallback(async () => {
     setErro(null);
     try {
-      const desde = new Date(
-        Date.now() - DIAS_HISTORICO * 86400000,
-      ).toISOString();
+      const { de, ate } = limitesDoMes(mes);
       const [lista, linhas] = await Promise.all([
-        listarAtribuicoesGestor(desde),
+        listarAtribuicoesGestor(de, ate),
         carregarPainelAtribuicao(),
       ]);
       setPedidos(lista);
       setPainel(linhas);
-      gravarCacheTela<CacheLoja>(CHAVE_CACHE_LOJA, { lista, linhas });
+      gravarCacheTela<CacheLoja>(chaveCache(mes), { lista, linhas });
     } catch (e) {
       console.error("Erro ao carregar pagos na loja:", e);
       setErro(e instanceof Error ? e.message : "Falha ao carregar.");
       setPedidos([]);
     }
-  }, []);
+  }, [mes]);
 
   useEffect(() => {
-    if (lerCacheTela(CHAVE_CACHE_LOJA)?.fresco) return;
+    const cache = lerCacheTela<CacheLoja>(chaveCache(mes));
+    if (cache) {
+      setPedidos(cache.valor.lista);
+      setPainel(cache.valor.linhas);
+      if (cache.fresco) return;
+    } else {
+      setPedidos(null);
+    }
     void carregar();
-  }, [carregar]);
+  }, [carregar, mes]);
 
   const agrupar = (lista: AtribuicaoPagamento[]): Lote[] => {
     const m = new Map<string, Lote>();
@@ -127,6 +166,53 @@ const PedidosAtribuicao: React.FC = () => {
     () => agrupar((pedidos ?? []).filter((p) => p.decisao)),
     [pedidos],
   );
+
+  // ---- filtros, ordem e pagina ----
+  const loteCasaBusca = useCallback(
+    (l: Lote) => {
+      const t = busca.trim().toLowerCase();
+      if (!t) return true;
+      const p0 = l.itens[0];
+      return (
+        (p0.cliente ?? "").toLowerCase().includes(t) ||
+        documentoCombina(p0.documento, busca)
+      );
+    },
+    [busca],
+  );
+  const listaSecao = secao === "analise" ? abertos : decididos;
+  const porCobrador = useMemo(
+    () =>
+      contarPorCobrador(
+        listaSecao.filter(loteCasaBusca),
+        (l) => l.itens[0].solicitado_por_id,
+      ),
+    [listaSecao, loteCasaBusca],
+  );
+  const filtrados = useMemo(() => {
+    const l = listaSecao.filter(
+      (x) =>
+        loteCasaBusca(x) &&
+        (!cobrador || x.itens[0].solicitado_por_id === cobrador),
+    );
+    if (secao === "decididos") return l;
+    const chave: Record<Ordem, (x: Lote) => number> = {
+      espera: (x) => -new Date(x.itens[0].created_at).getTime(),
+      valor: (x) => x.total,
+      pagamento: (x) => new Date(x.itens[0].data_pagamento).getTime(),
+    };
+    return [...l].sort(
+      (a, b) => chave[ordem](b) - chave[ordem](a) || a.lote.localeCompare(b.lote),
+    );
+  }, [listaSecao, loteCasaBusca, cobrador, secao, ordem]);
+  useEffect(() => setPagina(1), [busca, cobrador, ordem, secao, mes]);
+  useEffect(() => setSelecionados(new Set()), [busca, cobrador, secao]);
+  const paginaItens = filtrados.slice(
+    (pagina - 1) * POR_PAGINA,
+    pagina * POR_PAGINA,
+  );
+  const todosDaPagina =
+    paginaItens.length > 0 && paginaItens.every((l) => selecionados.has(l.lote));
 
   // Conversas por parcela (todos os cobradores), para o detalhe do pedido.
   const conversasPorParcela = useMemo(() => {
@@ -177,6 +263,49 @@ const PedidosAtribuicao: React.FC = () => {
     }
   };
 
+  /** Decide os lotes marcados, um por vez (mesma RPC; a recusa leva o
+   * mesmo motivo para todos). */
+  const decidirLote = async () => {
+    if (acao === "recusar" && !resposta.trim()) {
+      setErroAcao("Escreva o motivo da recusa para os cobradores.");
+      return;
+    }
+    const alvo = abertos.filter((l) => selecionados.has(l.lote));
+    setSalvando(true);
+    setErroAcao(null);
+    let ok = 0;
+    let valor = 0;
+    const falhas: string[] = [];
+    for (const l of alvo) {
+      setProgresso(`${ok + falhas.length + 1} de ${alvo.length}`);
+      try {
+        invalidarHistoricoCliente(l.itens[0].documento);
+        const r = await decidirAtribuicaoPagamento({
+          lote: l.lote,
+          aprovar: acao === "aprovar",
+          resposta,
+        });
+        ok += 1;
+        valor += Number(r.valor ?? l.total);
+      } catch (e) {
+        falhas.push(
+          `${l.itens[0].cliente ?? l.itens[0].documento}: ${e instanceof Error ? e.message : "falha"}`,
+        );
+      }
+    }
+    setProgresso(null);
+    setAviso(
+      (acao === "aprovar"
+        ? `${ok} ${ok === 1 ? "pedido aprovado" : "pedidos aprovados"} (${formatCurrency(valor)}).`
+        : `${ok} ${ok === 1 ? "pedido recusado" : "pedidos recusados"}.`) +
+        (falhas.length ? ` ${falhas.length} com falha: ${falhas.join("; ")}` : ""),
+    );
+    setAberto(null);
+    setSelecionados(new Set());
+    await carregar();
+    setSalvando(false);
+  };
+
   /** Quem conversou com o cliente antes do pagamento, para um lote. */
   const conversasDoLote = (l: Lote) => {
     const porCobrador = new Map<string, LinhaPainelAtribuicao>();
@@ -198,27 +327,113 @@ const PedidosAtribuicao: React.FC = () => {
   const recusados = decididos.filter((l) => l.itens[0].decisao === "recusado");
   const totalAprovado = aprovados.reduce((s, l) => s + l.total, 0);
 
+  const painelDecisao = (l: Lote | null) => {
+    const p0 = l?.itens[0];
+    return (
+      <div className="rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg p-3 space-y-2">
+        {l === null && (
+          <p className="text-xs text-gray-700 dark:text-dark-text">
+            {acao === "aprovar"
+              ? `${selecionados.size} pedidos aprovados: cada valor é creditado ao cobrador que pediu, na data do pagamento.`
+              : `${selecionados.size} pedidos recusados, com o mesmo motivo para todos.`}
+          </p>
+        )}
+        <label className="block">
+          <span className="text-[11px] font-semibold text-gray-600 dark:text-dark-text-secondary">
+            {acao === "aprovar"
+              ? "Resposta ao cobrador (opcional)"
+              : "Motivo da recusa (obrigatório)"}
+          </span>
+          {acao === "recusar" && (
+            <div className="mt-1">
+              <ModelosMensagem
+                modelos={MODELOS_RECUSA_GESTOR}
+                onEscolher={setResposta}
+              />
+            </div>
+          )}
+          <input
+            type="text"
+            value={resposta}
+            onChange={(e) => setResposta(e.target.value)}
+            className="mt-0.5 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-teal-500"
+          />
+        </label>
+        {acao === "aprovar" && l && p0 && (
+          <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+            Credita {formatCurrency(l.total)} a {nome(p0.solicitado_por_id)} em{" "}
+            {formatDate(p0.data_pagamento)}. O valor vale o que estiver
+            baixado no ERP na hora da aprovação.
+          </div>
+        )}
+        {erroAcao && (
+          <div className="text-xs text-red-600 dark:text-red-400">{erroAcao}</div>
+        )}
+        <div className="flex justify-end gap-2">
+          <button
+            onClick={() => setAberto(null)}
+            disabled={salvando}
+            className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => void (l === null ? decidirLote() : decidir(l))}
+            disabled={salvando}
+            className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
+              acao === "aprovar"
+                ? "bg-teal-600 hover:bg-teal-700"
+                : "bg-red-600 hover:bg-red-700"
+            }`}
+          >
+            {salvando && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            {salvando
+              ? progresso
+                ? `Gravando ${progresso}…`
+                : "Gravando…"
+              : acao === "aprovar"
+                ? "Confirmar aprovação"
+                : "Confirmar recusa"}
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  /** Nome do cliente que abre a Ficha. */
+  const nomeCliente = (p0: AtribuicaoPagamento, classe: string) => (
+    <>
+      <button
+        onClick={() => fichaCliente.abrir(p0.documento)}
+        title="Abrir a ficha do cliente"
+        className={`text-left text-blue-700 dark:text-blue-400 hover:underline ${classe}`}
+      >
+        {p0.cliente ?? p0.documento}
+      </button>
+      {fichaCliente.pendente === p0.documento && (
+        <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" />
+      )}
+    </>
+  );
+
   return (
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
       <div>
         <h2 className="text-xl lg:text-2xl font-bold text-gray-900 dark:text-dark-text flex items-center">
           <Store className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-teal-600 flex-shrink-0" />
-          Pagos na loja depois da cobrança
+          Pedidos de crédito ao cobrador
         </h2>
         <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
-          Cliente pagou na loja ou no banco depois de conversar com o cobrador.
-          Aprovado, fica registrado no nome dele, na data do pagamento — não
-          mexe na parcela nem no caixa.
+          O cobrador conversou com o cliente e ele foi pagar na loja ou no
+          banco. Aprovado, o valor conta no desempenho do cobrador (não mexe na
+          parcela nem no caixa).
         </p>
       </div>
 
       {aviso && (
         <div className="flex items-start justify-between gap-3 rounded-lg bg-teal-50 dark:bg-teal-900/20 px-3 py-2 text-sm text-teal-800 dark:text-teal-300">
           <span>{aviso}</span>
-          <button
-            onClick={() => setAviso(null)}
-            className="text-xs font-medium underline"
-          >
+          <button onClick={() => setAviso(null)} className="text-xs font-medium underline">
             ok
           </button>
         </div>
@@ -237,132 +452,225 @@ const PedidosAtribuicao: React.FC = () => {
         <>
           {/* Cards: cada um junta os numeros da secao e a abre ao clicar */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {(
-              [
+            <SummaryCard
+              selecionado={secao === "analise"}
+              icon={Hourglass}
+              title="Em análise"
+              value={String(abertos.length)}
+              valueTone={abertos.length > 0 ? "red" : "neutral"}
+              caption={abertos.length === 1 ? "pedido" : "pedidos"}
+              rows={[{ label: "Valor", value: formatCurrency(totalAbertos) }]}
+              compact
+              onClick={() => setSecao("analise")}
+              hint="Mostrar esta lista"
+            />
+            <SummaryCard
+              selecionado={secao === "decididos"}
+              icon={ListChecks}
+              title={`Decididos em ${nomeDoMes(mes)}`}
+              value={String(decididos.length)}
+              valueTone="neutral"
+              caption={decididos.length === 1 ? "pedido" : "pedidos"}
+              rows={[
                 {
-                  id: "analise",
-                  icon: Hourglass,
-                  title: "Em análise",
-                  value: String(abertos.length),
-                  valueTone: abertos.length > 0 ? "red" : "neutral",
-                  caption: abertos.length === 1 ? "pedido" : "pedidos",
-                  rows: [
-                    { label: "Valor", value: formatCurrency(totalAbertos) },
-                  ],
+                  label: "Aprovados",
+                  value: `${aprovados.length} · ${formatCurrency(totalAprovado)}`,
+                  tone: "green",
                 },
-                {
-                  id: "decididos",
-                  icon: ListChecks,
-                  title: `Decididos (${DIAS_HISTORICO} dias)`,
-                  value: String(decididos.length),
-                  valueTone: "neutral",
-                  caption: decididos.length === 1 ? "pedido" : "pedidos",
-                  rows: [
-                    {
-                      label: "Aprovados",
-                      value: `${aprovados.length} · ${formatCurrency(totalAprovado)}`,
-                      tone: "green",
-                    },
-                    {
-                      label: "Recusados",
-                      value: String(recusados.length),
-                    },
-                    ...(desfeitos.length > 0
-                      ? [
-                          {
-                            label: "Desfeitos",
-                            value: String(desfeitos.length),
-                          },
-                        ]
-                      : []),
-                  ],
-                },
-              ] as const
-            ).map((c) => (
-              <SummaryCard
-                key={c.id}
-                selecionado={secao === c.id}
-                icon={c.icon}
-                title={c.title}
-                value={c.value}
-                valueTone={c.valueTone}
-                caption={c.caption}
-                rows={[...c.rows]}
-                compact
-                onClick={() => setSecao(c.id)}
-                hint="Mostrar esta lista"
-              />
-            ))}
+                { label: "Recusados", value: String(recusados.length) },
+                ...(desfeitos.length > 0
+                  ? [{ label: "Desfeitos", value: String(desfeitos.length) }]
+                  : []),
+              ]}
+              compact
+              onClick={() => setSecao("decididos")}
+              hint="Mostrar esta lista"
+            />
           </div>
+
+          {/* Filtros */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <CampoBusca valor={busca} onChange={setBusca} />
+              {secao === "analise" ? (
+                <select
+                  value={ordem}
+                  onChange={(e) => setOrdem(e.target.value as Ordem)}
+                  aria-label="Ordenar por"
+                  className="rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-700 dark:text-dark-text"
+                >
+                  {ORDENS.map((o) => (
+                    <option key={o.key} value={o.key}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <SeletorMes mes={mes} onChange={setMes} />
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FiltroCobradores
+                contagem={porCobrador}
+                selecionado={cobrador}
+                onChange={setCobrador}
+                nomePorId={nomePorId}
+              />
+            </div>
+          </div>
+          {fichaCliente.falhou && (
+            <div className="text-xs text-amber-700 dark:text-amber-400">
+              Não foi possível abrir a ficha deste cliente.
+            </div>
+          )}
 
           {/* Em analise */}
           {secao === "analise" && (
             <section className="space-y-2">
-              <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                Em análise ({abertos.length})
-              </h3>
-              {abertos.length === 0 ? (
+              {filtrados.length > 0 && (
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <label className="inline-flex items-center gap-2 text-gray-600 dark:text-dark-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={todosDaPagina}
+                      onChange={() =>
+                        setSelecionados((s) => {
+                          const n = new Set(s);
+                          paginaItens.forEach((l) =>
+                            todosDaPagina ? n.delete(l.lote) : n.add(l.lote),
+                          );
+                          return n;
+                        })
+                      }
+                      className="h-4 w-4 rounded border-gray-300"
+                    />
+                    Marcar a página
+                  </label>
+                  {selecionados.size > 0 && aberto !== "lote" && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-semibold text-gray-800 dark:text-dark-text">
+                        {selecionados.size} marcados
+                      </span>
+                      <button
+                        onClick={() => abrir("lote", "aprovar")}
+                        className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" /> Aprovar
+                      </button>
+                      <button
+                        onClick={() => abrir("lote", "recusar")}
+                        className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                      >
+                        <XCircle className="h-3.5 w-3.5" /> Recusar
+                      </button>
+                      <button
+                        onClick={() => setSelecionados(new Set())}
+                        className="text-gray-500 underline"
+                      >
+                        limpar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {aberto === "lote" && painelDecisao(null)}
+
+              {filtrados.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
-                  Nenhum pedido esperando decisão.
+                  {abertos.length === 0
+                    ? "Nenhum pedido esperando decisão."
+                    : "Nenhum pedido com estes filtros."}
                 </div>
               ) : (
                 <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
-                  {abertos.map((l) => {
+                  {paginaItens.map((l) => {
                     const p0 = l.itens[0];
                     const conversas = conversasDoLote(l);
                     const outros = conversas.filter(
                       (c) => c.cobrador_id !== p0.solicitado_por_id,
                     );
+                    const espera = diasDesde(p0.created_at);
                     return (
                       <div key={l.lote} className="px-3 py-3 space-y-2">
-                        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                          <div className="min-w-0 space-y-0.5">
-                            <div className="text-sm font-semibold text-gray-900 dark:text-dark-text">
-                              {p0.cliente ?? "(sem nome)"}{" "}
-                              <span className="text-xs font-normal text-gray-400">
-                                {p0.documento}
-                              </span>
+                        <div className="flex gap-3">
+                          <input
+                            type="checkbox"
+                            checked={selecionados.has(l.lote)}
+                            onChange={() =>
+                              setSelecionados((s) => {
+                                const n = new Set(s);
+                                if (n.has(l.lote)) n.delete(l.lote);
+                                else n.add(l.lote);
+                                return n;
+                              })
+                            }
+                            className="mt-1 h-4 w-4 flex-shrink-0 rounded border-gray-300"
+                            aria-label="Marcar pedido"
+                          />
+                          <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
+                            <div className="min-w-0 flex-1 space-y-0.5">
+                              <div className="text-sm">
+                                {nomeCliente(p0, "font-semibold")}{" "}
+                                <span className="text-xs font-normal text-gray-400">
+                                  {p0.documento}
+                                </span>
+                              </div>
+                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                                {nome(p0.solicitado_por_id)} pediu em{" "}
+                                {dataHora(p0.created_at)}
+                              </div>
+                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                                {l.itens
+                                  .map(
+                                    (it) =>
+                                      `venda #${it.venda ?? "—"} parc. ${it.parcela ?? "—"} (${formatCurrency(Number(it.valor))})`,
+                                  )
+                                  .join(", ")}
+                              </div>
+                              <div className="text-sm text-gray-700 dark:text-dark-text italic">
+                                “{p0.observacao}”
+                              </div>
                             </div>
-                            <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                              {nome(p0.solicitado_por_id)} pediu em{" "}
-                              {dataHora(p0.created_at)}
+                            <div className="flex lg:flex-col items-center lg:items-end gap-3 lg:gap-0.5 flex-shrink-0 lg:min-w-[9rem]">
+                              <div className="text-sm font-semibold text-gray-900 dark:text-dark-text whitespace-nowrap">
+                                {formatCurrency(l.total)}
+                              </div>
+                              <div className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
+                                pago em {formatDate(p0.data_pagamento)}
+                              </div>
+                              <div
+                                className={`text-[11px] whitespace-nowrap ${
+                                  espera >= 7
+                                    ? "font-semibold text-red-600 dark:text-red-400"
+                                    : "text-gray-400"
+                                }`}
+                              >
+                                esperando há {espera} {espera === 1 ? "dia" : "dias"}
+                              </div>
                             </div>
-                            <div className="text-sm text-gray-800 dark:text-dark-text">
-                              <strong>{formatCurrency(l.total)}</strong> pago em{" "}
-                              {formatDate(p0.data_pagamento)} ·{" "}
-                              {l.itens
-                                .map(
-                                  (it) =>
-                                    `venda #${it.venda ?? "—"} parc. ${it.parcela ?? "—"} (${formatCurrency(Number(it.valor))})`,
-                                )
-                                .join(", ")}
-                            </div>
-                            <div className="text-sm text-gray-700 dark:text-dark-text italic">
-                              “{p0.observacao}”
-                            </div>
+                            {aberto !== l.lote && (
+                              <div className="flex gap-2 flex-shrink-0">
+                                <button
+                                  onClick={() => abrir(l.lote, "aprovar")}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                                >
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  Aprovar
+                                </button>
+                                <button
+                                  onClick={() => abrir(l.lote, "recusar")}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                                >
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  Recusar
+                                </button>
+                              </div>
+                            )}
                           </div>
-                          {aberto !== l.lote && (
-                            <div className="flex gap-2 flex-shrink-0">
-                              <button
-                                onClick={() => abrir(l.lote, "aprovar")}
-                                className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
-                              >
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Aprovar
-                              </button>
-                              <button
-                                onClick={() => abrir(l.lote, "recusar")}
-                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
-                              >
-                                <XCircle className="h-3.5 w-3.5" />
-                                Recusar
-                              </button>
-                            </div>
-                          )}
                         </div>
 
                         {/* Prova da tratativa: quem conversou antes do pagamento */}
-                        <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/40 px-3 py-2 text-xs space-y-0.5">
+                        <div className="ml-7 rounded-lg bg-gray-50 dark:bg-dark-bg/40 px-3 py-2 text-xs space-y-0.5">
                           <div className="font-semibold text-gray-700 dark:text-dark-text">
                             Conversas nos 30 dias antes do pagamento
                           </div>
@@ -396,101 +704,40 @@ const PedidosAtribuicao: React.FC = () => {
                           )}
                         </div>
 
-                        {aberto === l.lote && (
-                          <div className="rounded-lg border border-gray-200 dark:border-dark-border p-3 space-y-2">
-                            <label className="block">
-                              <span className="text-[11px] font-semibold text-gray-600 dark:text-dark-text-secondary">
-                                {acao === "aprovar"
-                                  ? "Resposta ao cobrador (opcional)"
-                                  : "Motivo da recusa (obrigatório)"}
-                              </span>
-                              {acao === "recusar" && (
-                                <div className="mt-1">
-                                  <ModelosMensagem
-                                    modelos={MODELOS_RECUSA_GESTOR}
-                                    onEscolher={setResposta}
-                                  />
-                                </div>
-                              )}
-                              <input
-                                type="text"
-                                value={resposta}
-                                onChange={(e) => setResposta(e.target.value)}
-                                className="mt-0.5 w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-teal-500"
-                              />
-                            </label>
-                            {acao === "aprovar" && (
-                              <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                                Credita {formatCurrency(l.total)} a{" "}
-                                {nome(p0.solicitado_por_id)} em{" "}
-                                {formatDate(p0.data_pagamento)}. O valor vale o
-                                que estiver baixado no ERP na hora da aprovação.
-                              </div>
-                            )}
-                            {erroAcao && (
-                              <div className="text-xs text-red-600 dark:text-red-400">
-                                {erroAcao}
-                              </div>
-                            )}
-                            <div className="flex justify-end gap-2">
-                              <button
-                                onClick={() => setAberto(null)}
-                                className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
-                              >
-                                Cancelar
-                              </button>
-                              <button
-                                onClick={() => void decidir(l)}
-                                disabled={salvando}
-                                className={`rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
-                                  acao === "aprovar"
-                                    ? "bg-teal-600 hover:bg-teal-700"
-                                    : "bg-red-600 hover:bg-red-700"
-                                }`}
-                              >
-                                {salvando
-                                  ? "Gravando…"
-                                  : acao === "aprovar"
-                                    ? "Confirmar aprovação"
-                                    : "Confirmar recusa"}
-                              </button>
-                            </div>
-                          </div>
-                        )}
+                        {aberto === l.lote && painelDecisao(l)}
                       </div>
                     );
                   })}
                 </div>
               )}
+              <Pagination
+                page={pagina}
+                total={filtrados.length}
+                perPage={POR_PAGINA}
+                onChange={setPagina}
+              />
             </section>
           )}
 
           {secao === "decididos" && (
             <section className="space-y-2">
-              <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                Decididos nos últimos {DIAS_HISTORICO} dias
-              </h3>
-              {decididos.length === 0 && (
+              {filtrados.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
-                  Nenhum pedido decidido nos últimos {DIAS_HISTORICO} dias.
+                  Nenhum pedido decidido em {nomeDoMes(mes)}
+                  {busca || cobrador ? " com estes filtros" : ""}.
                 </div>
-              )}
-              <ul className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
-                {decididos.map((l) => {
-                  const p0 = l.itens[0];
-                  const desfeito = !!p0.desfeita_em;
-                  const aprovado = p0.decisao === "aprovado" && !desfeito;
-                  return (
-                    <li
-                      key={l.lote}
-                      className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary space-y-2"
-                    >
-                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                        <div
-                          className={
-                            desfeito ? "line-through decoration-gray-400" : ""
-                          }
-                        >
+              ) : (
+                <ul className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
+                  {paginaItens.map((l) => {
+                    const p0 = l.itens[0];
+                    const desfeito = !!p0.desfeita_em;
+                    const aprovado = p0.decisao === "aprovado" && !desfeito;
+                    return (
+                      <li
+                        key={l.lote}
+                        className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary space-y-2"
+                      >
+                        <div className={desfeito ? "line-through decoration-gray-400" : ""}>
                           <span
                             className={`inline-flex items-center gap-1 font-semibold ${
                               desfeito
@@ -507,11 +754,7 @@ const PedidosAtribuicao: React.FC = () => {
                             ) : (
                               <XCircle className="h-3 w-3" />
                             )}
-                            {desfeito
-                              ? "Desfeito"
-                              : aprovado
-                                ? "Aprovado"
-                                : "Recusado"}
+                            {desfeito ? "Desfeito" : aprovado ? "Aprovado" : "Recusado"}
                           </span>{" "}
                           {p0.excecao && (
                             <span
@@ -521,40 +764,43 @@ const PedidosAtribuicao: React.FC = () => {
                               exceção do gestor
                             </span>
                           )}{" "}
-                          · {p0.cliente ?? p0.documento} ·{" "}
-                          {nome(p0.solicitado_por_id)} ·{" "}
-                          {formatCurrency(l.total)} pago em{" "}
+                          · {nomeCliente(p0, "font-medium")} ·{" "}
+                          {nome(p0.solicitado_por_id)} · {formatCurrency(l.total)} pago em{" "}
                           {formatDate(p0.data_pagamento)} · decidido por{" "}
-                          {(p0.decidido_por_id &&
-                            nomePorId.get(p0.decidido_por_id)) ||
+                          {(p0.decidido_por_id && nomePorId.get(p0.decidido_por_id)) ||
                             "gestor"}{" "}
                           em{" "}
                           {p0.decidido_em
-                            ? new Date(p0.decidido_em).toLocaleDateString(
-                                "pt-BR",
-                              )
+                            ? new Date(p0.decidido_em).toLocaleDateString("pt-BR")
                             : ""}
                           {p0.resposta && ` — ${p0.resposta}`}
                         </div>
-                      </div>
-                      {desfeito && (
-                        <div className="text-gray-500 dark:text-dark-text-secondary">
-                          Desfeito por{" "}
-                          {(p0.desfeita_por_id &&
-                            nomePorId.get(p0.desfeita_por_id)) ||
-                            "gestor"}{" "}
-                          em {dataHora(p0.desfeita_em as string)} —{" "}
-                          {p0.desfeita_motivo}
-                        </div>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+                        {desfeito && (
+                          <div className="text-gray-500 dark:text-dark-text-secondary">
+                            Desfeito por{" "}
+                            {(p0.desfeita_por_id && nomePorId.get(p0.desfeita_por_id)) ||
+                              "gestor"}{" "}
+                            em {dataHora(p0.desfeita_em as string)} —{" "}
+                            {p0.desfeita_motivo}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              <Pagination
+                page={pagina}
+                total={filtrados.length}
+                perPage={POR_PAGINA}
+                onChange={setPagina}
+              />
             </section>
           )}
         </>
       )}
+
+      {fichaCliente.ficha}
     </div>
   );
 };

@@ -25,7 +25,7 @@ type Visao =
 
 const VISOES: { key: Visao; label: string }[] = [
   { key: "correcoes", label: "Correções de pagamento" },
-  { key: "loja", label: "Pagos na loja" },
+  { key: "loja", label: "Crédito ao cobrador" },
   { key: "descontos", label: "Descontos" },
   { key: "reincidentes", label: "Reincidentes" },
   { key: "cheques", label: "Cheques" },
