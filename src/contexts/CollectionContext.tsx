@@ -233,6 +233,8 @@ const COLLECTIONS_CONCURRENCY = 8;
 // Sem realtime em BANCO_DADOS: ao voltar para a aba, a carteira so e
 // recarregada se a ultima carga tiver mais que isto.
 const COLLECTIONS_STALE_MS = 30 * 60 * 1000;
+// Pagamentos sao poucos (~6 mil linhas): podem ser relidos com mais folga.
+const PAYMENTS_STALE_MS = 5 * 60 * 1000;
 
 const CollectionContext = createContext<CollectionContextType | undefined>(
   undefined,
@@ -377,9 +379,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
   // Quando a carteira terminou de carregar pela ultima vez (0 = nunca).
   const collectionsCarregadasEmRef = React.useRef(0);
-  const paymentsRefreshTimer = React.useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
+  // Quando sale_payments foi lida do banco pela ultima vez (0 = nunca).
+  const pagamentosLidosEmRef = React.useRef(0);
   // Uma carga de BANCO_DADOS por vez: duas concorrentes escreveriam em
   // setAllCollections fora de ordem, e a mais lenta sobrescreveria a mais nova.
   // Quem pede durante uma carga recebe a promessa da PROXIMA (que traz os
@@ -982,7 +983,6 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   };
 
   useEffect(() => {
-    let realtimeChannel: any = null;
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
 
     // Wait for AuthContext to finish loading before making any decisions
@@ -1080,52 +1080,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           setLoading(false);
         });
 
-      // Configurar listener em tempo real para mudanças nas tabelas
-      console.log("Configurando listeners em tempo real...");
-      // BANCO_DADOS NAO e escutada em tempo real (2026-11-16, egress do
-      // Supabase): cada rotina (Ciclone 3x/dia, SSOtica, carteira 7h) altera
-      // milhares de linhas, e o Supabase mandava cada linha para cada aba
-      // aberta, que depois baixava a carteira inteira de novo. As acoes do
-      // proprio usuario ja recarregam (refreshData); o que outros mudaram
-      // entra ao voltar para a aba depois de COLLECTIONS_STALE_MS (efeito
-      // de visibilitychange abaixo) ou no F5.
-      realtimeChannel = supabase
-        .channel("database_changes")
-        .on(
-          "postgres_changes",
-          {
-            event: "*", // Escutar todos os eventos (INSERT, UPDATE, DELETE)
-            schema: "public",
-            table: "sale_payments",
-          },
-          () => {
-            // Varias mudancas seguidas (estorno + ajuste, lote) viram uma
-            // releitura so dos pagamentos.
-            if (paymentsRefreshTimer.current)
-              clearTimeout(paymentsRefreshTimer.current);
-            paymentsRefreshTimer.current = setTimeout(() => {
-              paymentsRefreshTimer.current = null;
-              invalidatePayments();
-              fetchSalePayments(false);
-            }, 1500);
-          },
-        )
-        .subscribe((status) => {
-          console.log("Status da conexão realtime:", status);
-          // CLOSED é um estado NORMAL do ciclo de vida do canal: dispara no
-          // teardown do effect (logout, troca de usuário, unmount). Não é erro.
-          //
-          // Em CHANNEL_ERROR/TIMED_OUT o próprio supabase-js reconecta o socket
-          // e refaz o join do canal automaticamente (com backoff). Por isso NÃO
-          // fazemos unsubscribe manual aqui — fazer isso removia o canal e
-          // impedia justamente o auto-reconnect (era a causa do loop de "CLOSED
-          // / tentando reconectar"). Apenas registramos para diagnóstico.
-          if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-            console.warn(
-              `Conexão realtime instável (${status}); o Supabase tentará reconectar automaticamente.`,
-            );
-          }
-        });
+      // Sem tempo real (02/12, Disk IO do Supabase): com qualquer aba
+      // escutando, o Realtime consultava o banco a cada poucos segundos, o
+      // dia inteiro (realtime.list_changes era a consulta mais pesada do
+      // projeto), so para reler sale_payments. BANCO_DADOS ja tinha saido em
+      // 16/11 (egress). As acoes do proprio usuario recarregam na hora
+      // (refreshData); o que outros mudaram entra ao voltar para a aba
+      // (efeito de visibilitychange abaixo) ou no F5.
     } else {
       console.log("Usuário não logado, limpando dados...");
       setAllCollections([]);
@@ -1157,26 +1118,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       setGlobalLoading(false);
     }
 
-    // Cleanup: remover listener quando o componente for desmontado ou usuário mudar
+    // Cleanup: ao desmontar ou trocar de usuario.
     return () => {
-      // A valvula de 60 s do boot e a releitura de pagamentos agendada
-      // pertencem a esta sessao: disparadas depois do logout derrubariam o
-      // loading da proxima.
+      // A valvula de 60 s do boot pertence a esta sessao: disparada depois
+      // do logout derrubaria o loading da proxima.
       if (timeoutId) clearTimeout(timeoutId);
       collectionsCarregadasEmRef.current = 0;
-      if (paymentsRefreshTimer.current) {
-        clearTimeout(paymentsRefreshTimer.current);
-        paymentsRefreshTimer.current = null;
-      }
-      if (realtimeChannel) {
-        console.log("Removendo listener em tempo real...");
-        try {
-          realtimeChannel.unsubscribe();
-          supabase.removeChannel(realtimeChannel);
-        } catch (error) {
-          console.warn("Erro ao remover canal realtime:", error);
-        }
-      }
+      pagamentosLidosEmRef.current = 0;
     };
     // So QUEM esta logado (id) dispara a carga: o objeto `user` e recriado
     // para a mesma pessoa (restauracao da sessao, perfil relido) e cada
@@ -1187,10 +1135,20 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   // troca de aba), recarrega a carteira se a ultima carga passou de
   // COLLECTIONS_STALE_MS. So para quem ja pediu a carteira (gestor que nao
   // abriu nenhuma aba que dependa dela nao baixa nada).
+  //
+  // Pagamentos (sem realtime desde 02/12): ao voltar, rele sale_payments se a
+  // ultima leitura passou de PAYMENTS_STALE_MS -- e o que traz o pagamento
+  // que outra pessoa registrou.
   useEffect(() => {
     if (!user) return;
     const aoVoltar = () => {
       if (document.visibilityState !== "visible") return;
+      const pagosEm = pagamentosLidosEmRef.current;
+      if (pagosEm > 0 && Date.now() - pagosEm >= PAYMENTS_STALE_MS) {
+        pagamentosLidosEmRef.current = Date.now(); // evita rajada
+        invalidatePayments();
+        void fetchSalePayments(false);
+      }
       if (!collectionsRequestedRef.current) return;
       const carregadaEm = collectionsCarregadasEmRef.current;
       if (carregadaEm === 0) return; // primeira carga ainda em andamento
@@ -4155,6 +4113,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       const paymentsComJuros = jurosDosEstornos(convertedPayments);
 
       setSalePayments(paymentsComJuros);
+      pagamentosLidosEmRef.current = Date.now();
 
       // Cache the data
       dataCache.set(cacheKey, paymentsComJuros);
