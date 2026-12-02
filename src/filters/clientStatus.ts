@@ -244,6 +244,48 @@ export const clientMaxOverdueDays = (
   return maxAtraso;
 };
 
+/**
+ * Filtro de status de pagamento das pills/dropdown (Cobranca e Atribuicao),
+ * fonte unica (02/12). "Em atraso" (valor "pendente") quer dizer TEM PARCELA
+ * VENCIDA com saldo (clientMaxOverdueDays > 0, ja segue o acordo ativo) -- e
+ * nao "nada pago", como era: "Em atraso" sozinho trazia cliente sem pagamento
+ * que so tinha parcela a vencer. Pago/Parcial sao o status agregado
+ * (getClientPaymentStatus) e somam entre si (OU); "Em atraso" CRUZA com eles
+ * (E): "Em atraso" + "Parcial" = pagou parte E tem vencido.
+ * "cancelado" fica de fora (base separada; cada tela trata a parte).
+ */
+export const clientMatchesPaymentStatus = (
+  documento: string,
+  collections: Collection[],
+  statuses: string[],
+  acordoAtivoParcelas?: AcordoAtivoOverdueMap,
+): boolean => {
+  const ativos = statuses
+    .filter((s) => s && !isCanceladoFilter(s))
+    .map(normalizePaymentStatus);
+  if (ativos.length === 0) return true;
+  const querAtraso = ativos.includes("pendente");
+  const situacoes: ClientPaymentStatus[] = ativos.filter(
+    (s) => s !== "pendente",
+  );
+  if (
+    situacoes.length > 0 &&
+    !situacoes.includes(getClientPaymentStatus(collections))
+  ) {
+    return false;
+  }
+  if (!querAtraso) return true;
+  return (
+    clientMaxOverdueDays(
+      {
+        document: documento,
+        sales: [{ installments: collections } as SaleGroup],
+      },
+      acordoAtivoParcelas,
+    ) > 0
+  );
+};
+
 /** Saldo do cliente dividido entre o que ja venceu e o que ainda vai vencer. */
 export interface ClientBalanceSplit {
   /** Parcelas com vencimento passado: o que precisa ser cobrado hoje. */

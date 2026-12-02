@@ -71,7 +71,7 @@ import { razaoSocialDistinta } from "../utils/clienteNome";
 import { isCancelado, isForaDaCobranca } from "../types/status";
 import {
   clientKey,
-  getClientPaymentStatus,
+  clientMatchesPaymentStatus,
   getClientPending,
   hasInstallmentBalance,
   hasOpenBalance,
@@ -3004,8 +3004,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     // cai em uma unica categoria e a soma fecha com o total.
     // Status de pagamento (multi-select): classifica por CLIENTE (agregado).
     // "cancelado" puxa de uma base separada (clientes 100% cancelados, fora da
-    // base ativa); pendente/pago/parcial saem da base ativa. A uniao permite
-    // combinar varios status ao mesmo tempo (ex.: Pago + Em atraso).
+    // base ativa); Em atraso/Pago/Parcial saem da base ativa: Pago e Parcial
+    // somam, "Em atraso" cruza com eles (clientMatchesPaymentStatus).
     const rawStatusList = Array.isArray(filters.status)
       ? filters.status
       : filters.status
@@ -3037,7 +3037,6 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     } else if (activeWanted.length === 0) {
       activeCollections = []; // somente cancelado
     } else {
-      const wanted = new Set(activeWanted);
       const statusGroups = new Map<string, Collection[]>();
       collections.forEach((c) => {
         const key = clientKey(c);
@@ -3046,8 +3045,16 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         statusGroups.get(key)!.push(c);
       });
       const matchingClientKeys = new Set<string>();
+      // Pago/Parcial somam; "Em atraso" cruza com eles (clientStatus, 02/12).
       statusGroups.forEach((cols, key) => {
-        if (wanted.has(getClientPaymentStatus(cols))) {
+        if (
+          clientMatchesPaymentStatus(
+            cols[0]?.documento || key,
+            cols,
+            activeWanted,
+            acordoAtivoOverdueMap,
+          )
+        ) {
           matchingClientKeys.add(key);
         }
       });
@@ -3326,7 +3333,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     }
 
     return filtered;
-  }, [collections, rawCollections, scheduledVisits]);
+  }, [collections, rawCollections, scheduledVisits, acordoAtivoOverdueMap]);
 
   // Derivacoes (grupos por cliente, estatisticas, desempenho): o resultado
   // vale so para os dados de AGORA -- o Map vive dentro do useMemo e e

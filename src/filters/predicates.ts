@@ -8,7 +8,8 @@
 import { Collection } from "../types";
 import { parseAndNormalizeDate, toYYYYMMDD } from "./dates";
 import {
-  getClientPaymentStatus,
+  AcordoAtivoOverdueMap,
+  clientMatchesPaymentStatus,
   hasInstallmentBalance,
   normalizePaymentStatus,
 } from "./clientStatus";
@@ -91,6 +92,7 @@ export interface ClientFilters {
 const matchesPaymentStatus = (
   client: FilterableClient,
   paymentStatus?: string | string[],
+  acordoAtivoParcelas?: AcordoAtivoOverdueMap,
 ): boolean => {
   const list = (
     Array.isArray(paymentStatus)
@@ -100,15 +102,16 @@ const matchesPaymentStatus = (
         : []
   ).filter(Boolean);
   if (list.length === 0) return true;
-
-  const status = getClientPaymentStatus(client.collections);
-  // Multi-select: basta casar com QUALQUER status selecionado.
-  return list.some((p) => {
-    // A base de clientes da Atribuicao e a ativa (sem cancelados), entao nenhum
-    // cliente classifica como "cancelado" aqui.
-    if (p.trim().toLowerCase() === "cancelado") return false;
-    return status === normalizePaymentStatus(p);
-  });
+  // A base de clientes da Atribuicao e a ativa (sem cancelados): so
+  // "Cancelado" marcado nao casa ninguem.
+  if (list.every((p) => p.trim().toLowerCase() === "cancelado")) return false;
+  // Pago/Parcial somam; "Em atraso" cruza com eles (ver clientStatus).
+  return clientMatchesPaymentStatus(
+    client.documento,
+    client.collections,
+    list,
+    acordoAtivoParcelas,
+  );
 };
 
 const matchesLaunchRange = (
@@ -305,6 +308,8 @@ export interface ClientFilterLookups {
   lastVisitOutcome?: Map<string, string>;
   /** documento -> status da ultima visita. */
   lastVisitStatus?: Map<string, string>;
+  /** Parcelas do acordo ativo (filtro "Em atraso" segue o acordo). */
+  acordoAtivoParcelas?: AcordoAtivoOverdueMap;
 }
 
 /** Aplica todos os filtros de cliente. */
@@ -313,7 +318,8 @@ export const clientMatchesFilters = (
   filters: ClientFilters,
   lookups: ClientFilterLookups = {},
 ): boolean => {
-  const { createdAt, lastVisitOutcome, lastVisitStatus } = lookups;
+  const { createdAt, lastVisitOutcome, lastVisitStatus, acordoAtivoParcelas } =
+    lookups;
   return (
     matchesSearch(client, filters.search) &&
     (!filters.collector || client.collectorId === filters.collector) &&
@@ -324,7 +330,7 @@ export const clientMatchesFilters = (
       client.collections.some((c) => c.nome_da_loja === filters.store)) &&
     matchesSituacao(client, filters.situacao) &&
     matchesOrigem(client, filters.origem) &&
-    matchesPaymentStatus(client, filters.paymentStatus) &&
+    matchesPaymentStatus(client, filters.paymentStatus, acordoAtivoParcelas) &&
     matchesDueRange(client, filters) &&
     matchesLaunchRange(client, filters) &&
     matchesAmount(client, filters) &&

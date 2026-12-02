@@ -704,8 +704,9 @@ export const ClientAssignment = React.memo(
         createdAt: clientCreatedAtMap,
         lastVisitOutcome: lastVisitOutcomeByClient(scheduledVisits),
         lastVisitStatus: lastVisitStatusByClient(scheduledVisits),
+        acordoAtivoParcelas: acordoAtivoOverdueMap,
       }),
-      [clientCreatedAtMap, scheduledVisits],
+      [clientCreatedAtMap, scheduledVisits, acordoAtivoOverdueMap],
     );
 
     const filteredClients = useMemo(() => {
