@@ -1,6 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { CobradorOptions } from "./common/CobradorOptions";
+import {
+  CarteiraPorCobrador,
+  SeletorCobrador,
+} from "./common/SeletorCobrador";
 import {
   Users,
   UserPlus,
@@ -38,7 +41,9 @@ interface Props {
   onClose: () => void;
   selectedClients: Set<string>;
   clientsData: ClientWithCollections[];
-  collectors: { id: string; name: string; type?: UserType }[];
+  collectors: { id: string; name: string; type?: UserType; active?: boolean }[];
+  /** Clientes e vencido por cobrador, mostrados ao lado do nome. */
+  carteira?: CarteiraPorCobrador;
   onComplete?: () => void;
 }
 
@@ -90,6 +95,7 @@ const BulkAssignmentModal: React.FC<Props> = ({
   selectedClients,
   clientsData,
   collectors,
+  carteira,
   onComplete,
 }) => {
   const {
@@ -391,16 +397,15 @@ const BulkAssignmentModal: React.FC<Props> = ({
                 </div>
 
                 {collectorAction === "assign" && (
-                  <select
-                    id="bulk-collector"
-                    name="bulkCollector"
-                    value={selectedCollector}
-                    onChange={(e) => setSelectedCollector(e.target.value)}
-                    className={`${selectCls} mt-2`}
-                  >
-                    <option value="">Escolha o cobrador…</option>
-                    <CobradorOptions cobradores={collectors} />
-                  </select>
+                  <div className="mt-2">
+                    {/* So ativos: inativo nao recebe cliente (02/12). */}
+                    <SeletorCobrador
+                      cobradores={collectors.filter((c) => c.active !== false)}
+                      value={selectedCollector}
+                      onChange={setSelectedCollector}
+                      carteira={carteira}
+                    />
+                  </div>
                 )}
                 {collectorAction === "remove" && (
                   <p className="mt-2 text-xs text-gray-500 dark:text-dark-text-secondary">

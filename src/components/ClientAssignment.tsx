@@ -1266,6 +1266,27 @@ export const ClientAssignment = React.memo(
       `${n.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
     const emAbertoTotal = mainStats.vencido + mainStats.aVencer;
 
+    // Tamanho da carteira por cobrador (clientes e vencido), mostrado no
+    // seletor do "Atribuir cobrador" (02/12). Mesma conta das linhas da lista
+    // (collectionsBalanceSplit, com acordo ativo valem as parcelas dele). So
+    // calcula com o modal aberto.
+    const carteiraPorCobrador = useMemo(() => {
+      const mapa = new Map<string, { clientes: number; vencido: number }>();
+      if (!showBulkModal) return mapa;
+      clientsData.forEach((c) => {
+        if (!c.collectorId) return;
+        const atual = mapa.get(c.collectorId) ?? { clientes: 0, vencido: 0 };
+        atual.clientes += 1;
+        atual.vencido += collectionsBalanceSplit(
+          c.documento || "",
+          c.collections,
+          acordoAtivoOverdueMap,
+        ).vencido;
+        mapa.set(c.collectorId, atual);
+      });
+      return mapa;
+    }, [showBulkModal, clientsData, acordoAtivoOverdueMap]);
+
     const handleShowAll = () => {
       setFilterStatus("");
       setFilterCreatedFrom("");
@@ -2434,6 +2455,7 @@ export const ClientAssignment = React.memo(
           selectedClients={selectedClients}
           clientsData={clientsData}
           collectors={collectors}
+          carteira={carteiraPorCobrador}
           onComplete={() => setSelectedClients(new Set())}
         />
 
