@@ -3853,7 +3853,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     clientIdentifiers: { document?: string; clientName?: string }[],
     skipRefresh = false,
     onBatchProgress?: (completed: number, total: number) => void,
-  ) => {
+    agendamentos: "cancelar" | "travar" = "travar",
+  ): Promise<AtribuicaoResultado> => {
+    const cancelados = new Set<string>();
+    const bloqueados = new Set<string>();
     try {
       console.log(`Removendo cobrador de ${clientIdentifiers.length} clientes`);
 
@@ -3884,16 +3887,25 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
             p_documentos: documentBatch as string[],
             p_clientes: clientNameBatch as string[],
             p_usuario_id: user?.id,
+            // "cancelar": agendamento em aberto e cancelado no servidor, na
+            // mesma transacao (02/12). "travar" = comportamento antigo.
+            p_agendamentos: agendamentos === "travar" ? undefined : agendamentos,
           },
         );
-        const parcelasAfetadas = data ?? 0;
 
         if (updateError) {
           console.error("Erro ao atualizar parcelas do lote:", updateError);
           throw updateError;
         }
 
-        totalParcelasAtualizadas += parcelasAfetadas;
+        const r = (data ?? {}) as {
+          parcelas?: number;
+          cancelados?: string[];
+          bloqueados?: string[];
+        };
+        r.cancelados?.forEach((d) => cancelados.add(d));
+        r.bloqueados?.forEach((d) => bloqueados.add(d));
+        totalParcelasAtualizadas += r.parcelas ?? 0;
         batchesCompleted++;
         onBatchProgress?.(batchesCompleted, totalBatches);
         console.log(
@@ -3905,6 +3917,12 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       console.log(
         `✅ Remoção concluída: ${clientIdentifiers.length} clientes (${totalParcelasAtualizadas} parcelas) removidos do cobrador`,
       );
+      return {
+        parcelas: totalParcelasAtualizadas,
+        transferidos: [],
+        cancelados: Array.from(cancelados),
+        bloqueados: Array.from(bloqueados),
+      };
     } catch (err) {
       console.error("Erro ao remover cobrador dos clientes:", err);
       setError(err instanceof Error ? err.message : "Erro ao remover cobrador");
@@ -4003,13 +4021,34 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
   const applyLocalRemoval = (
     identifiers: { document?: string; clientName?: string }[],
+    resultado?: AtribuicaoResultado,
   ) => {
+    // Cliente barrado no servidor continua com o cobrador.
+    const bloqueados = new Set(resultado?.bloqueados ?? []);
     const { docSet, nameSet } = buildIdentifierSets(identifiers);
     setAllCollections((prev) =>
       prev.map((c) =>
-        collectionMatchesIdentifiers(c, docSet, nameSet)
+        collectionMatchesIdentifiers(c, docSet, nameSet) &&
+        !(c.documento && bloqueados.has(c.documento))
           ? { ...c, user_id: null }
           : c,
+      ),
+    );
+    const cancelados = new Set(resultado?.cancelados ?? []);
+    if (cancelados.size === 0) return;
+    const agora = new Date().toISOString();
+    setScheduledVisits((prev) =>
+      prev.map((v) =>
+        v.clientDocument &&
+        v.status === "agendada" &&
+        cancelados.has(v.clientDocument)
+          ? {
+              ...v,
+              status: "cancelada",
+              cancellationRequestDate: agora,
+              cancellationRequestReason: "Troca de cobrador",
+            }
+          : v,
       ),
     );
   };

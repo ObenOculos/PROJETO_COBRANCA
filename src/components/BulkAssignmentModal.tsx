@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { CobradorOptions } from "./common/CobradorOptions";
 import {
   Users,
@@ -19,7 +20,11 @@ import {
   SITUACAO_BY_PROFILE,
   channelsForCollectorType,
 } from "../config/profiles";
-import { AgendamentosNaAtribuicao, UserType } from "../types";
+import {
+  AgendamentosNaAtribuicao,
+  AtribuicaoResultado,
+  UserType,
+} from "../types";
 
 interface ClientWithCollections {
   uniqueKey: string;
@@ -171,18 +176,43 @@ const BulkAssignmentModal: React.FC<Props> = ({
     setProgressLog((prev) => [...prev, { text, type }]);
   };
 
-  // Ao confirmar: se houver agendamentos em aberto numa atribuição, pergunta
-  // antes se devem ser transferidos junto.
+  // Ao confirmar: se houver agendamentos em aberto, pergunta antes o que
+  // fazer com eles (atribuir: transferir ou cancelar; remover: cancelar).
   const handleConfirmClick = () => {
     if (
-      collectorAction === "assign" &&
-      selectedCollector &&
-      pendingVisitsCount > 0
+      pendingVisitsCount > 0 &&
+      ((collectorAction === "assign" && selectedCollector) ||
+        collectorAction === "remove")
     ) {
       setShowVisitPrompt(true);
     } else {
       execute("travar");
     }
+  };
+
+  // Registra no log o que o servidor fez com os agendamentos e quem ficou de
+  // fora; devolve os documentos barrados (continuam com o cobrador atual).
+  const relatar = (resultado: AtribuicaoResultado) => {
+    if (resultado.transferidos.length > 0) {
+      addLog(
+        `Agendamento transferido junto: ${resultado.transferidos.length} cliente(s)`,
+      );
+    }
+    if (resultado.cancelados.length > 0) {
+      addLog(
+        `Agendamento cancelado (troca de cobrador): ${resultado.cancelados.length} cliente(s)`,
+      );
+    }
+    if (resultado.bloqueados.length > 0) {
+      const nomes = resultado.bloqueados.map(
+        (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
+      );
+      addLog(
+        `${resultado.bloqueados.length} cliente(s) NÃO mudaram de cobrador (acordo ativo ou cancelamento de visita aguardando aprovação): ${nomes.join(", ")}`,
+        "warn",
+      );
+    }
+    return new Set(resultado.bloqueados);
   };
 
   const execute = async (agendamentos: AgendamentosNaAtribuicao) => {
@@ -226,34 +256,15 @@ const BulkAssignmentModal: React.FC<Props> = ({
         // Atualizacao otimista: reflete no estado local (sem refetch) so o
         // que o servidor confirmou -- cliente barrado fica como estava.
         applyLocalAssignment(selectedCollector, identifiers, resultado);
-        if (resultado.transferidos.length > 0) {
-          addLog(
-            `Agendamento transferido junto: ${resultado.transferidos.length} cliente(s)`,
-          );
-        }
-        if (resultado.cancelados.length > 0) {
-          addLog(
-            `Agendamento cancelado (troca de cobrador): ${resultado.cancelados.length} cliente(s)`,
-          );
-        }
-        barrados = resultado.bloqueados.length;
-        barradosDocs = new Set(resultado.bloqueados);
+        barradosDocs = relatar(resultado);
+        barrados = barradosDocs.size;
         setForaCount(barrados);
-        if (resultado.bloqueados.length > 0) {
-          const nomes = resultado.bloqueados.map(
-            (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
-          );
-          addLog(
-            `${resultado.bloqueados.length} cliente(s) NÃO mudaram de cobrador (acordo ativo ou cancelamento de visita aguardando aprovação): ${nomes.join(", ")}`,
-            "warn",
-          );
-        }
       } else if (collectorAction === "remove") {
         addLog(
           `Removendo cobrador de ${clientsList.length} clientes...`,
           "info",
         );
-        await removeCollectorFromClients(
+        const resultado = await removeCollectorFromClients(
           identifiers,
           true,
           (batchDone: number, batchTotal: number) => {
@@ -265,9 +276,13 @@ const BulkAssignmentModal: React.FC<Props> = ({
               `Lote ${batchDone}/${batchTotal} — clientes ${start}–${end}`,
             );
           },
+          agendamentos === "cancelar" ? "cancelar" : "travar",
         );
         // Atualizacao otimista: limpa o cobrador no estado local (sem refetch).
-        applyLocalRemoval(identifiers);
+        applyLocalRemoval(identifiers, resultado);
+        barradosDocs = relatar(resultado);
+        barrados = barradosDocs.size;
+        setForaCount(barrados);
       }
 
       if (statusAction !== "skip") {
@@ -663,59 +678,99 @@ const BulkAssignmentModal: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Confirmação: transferir agendamentos em aberto junto com os clientes? */}
-      {showVisitPrompt && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-          <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl max-w-sm w-full p-6 shadow-2xl">
-            <div className="flex items-start gap-3 mb-5">
-              <div className="p-2.5 bg-amber-50 dark:bg-amber-900/20 rounded-xl shrink-0">
-                <CalendarClock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
-              </div>
-              <div>
-                <h3 className="text-base font-bold text-gray-900 dark:text-dark-text">
-                  Agendamentos em aberto
-                </h3>
-                <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1 leading-relaxed">
-                  Os clientes selecionados têm{" "}
-                  <span className="font-bold text-gray-700 dark:text-dark-text">
-                    {pendingVisitsCount}
-                  </span>{" "}
-                  agendamento{pendingVisitsCount === 1 ? "" : "s"} em aberto com
-                  o cobrador atual. Deseja transferi-
-                  {pendingVisitsCount === 1 ? "lo" : "los"} junto para{" "}
-                  <span className="font-bold text-gray-700 dark:text-dark-text">
-                    {selectedCollectorName}
-                  </span>
-                  ?
-                </p>
-                {incompatibleVisitsCount > 0 && (
-                  <p className="text-xs text-amber-700 dark:text-amber-400 mt-2 leading-relaxed">
-                    {incompatibleVisitsCount === pendingVisitsCount
-                      ? "O canal desses agendamentos não serve para o novo cobrador: eles serão cancelados de qualquer forma."
-                      : `${incompatibleVisitsCount} deles têm canal que não serve para o novo cobrador e serão cancelados de qualquer forma.`}
+      {/* Confirmação do que fazer com os agendamentos em aberto. Vai por
+          portal para o body: dentro do painel do Modal (que tem transform) o
+          "fixed inset-0" ficava preso ao painel, sem cobrir a tela inteira. */}
+      {showVisitPrompt &&
+        createPortal(
+          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
+            <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl max-w-sm w-full p-6 shadow-2xl">
+              <div className="flex items-start gap-3 mb-5">
+                <div className="p-2.5 bg-amber-50 dark:bg-amber-900/20 rounded-xl shrink-0">
+                  <CalendarClock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                </div>
+                <div>
+                  <h3 className="text-base font-bold text-gray-900 dark:text-dark-text">
+                    Agendamentos em aberto
+                  </h3>
+                  <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1 leading-relaxed">
+                    Os clientes selecionados têm{" "}
+                    <span className="font-bold text-gray-700 dark:text-dark-text">
+                      {pendingVisitsCount}
+                    </span>{" "}
+                    agendamento{pendingVisitsCount === 1 ? "" : "s"} em aberto.{" "}
+                    {collectorAction === "remove" ? (
+                      <>
+                        Para remover o cobrador, {pendingVisitsCount === 1 ? "ele será cancelado" : "eles serão cancelados"}{" "}
+                        (motivo &ldquo;Troca de cobrador&rdquo;, fica no histórico).
+                      </>
+                    ) : (
+                      <>
+                        Deseja transferi-{pendingVisitsCount === 1 ? "lo" : "los"} junto para{" "}
+                        <span className="font-bold text-gray-700 dark:text-dark-text">
+                          {selectedCollectorName}
+                        </span>
+                        ?
+                      </>
+                    )}
                   </p>
+                  {collectorAction === "assign" && incompatibleVisitsCount > 0 && (
+                    <p className="text-xs text-amber-700 dark:text-amber-400 mt-2 leading-relaxed">
+                      {incompatibleVisitsCount === pendingVisitsCount
+                        ? "O canal desses agendamentos não serve para o novo cobrador: eles serão cancelados de qualquer forma."
+                        : `${incompatibleVisitsCount} deles têm canal que não serve para o novo cobrador e serão cancelados de qualquer forma.`}
+                    </p>
+                  )}
+                </div>
+              </div>
+              <div className="flex flex-col gap-2">
+                {collectorAction === "remove" ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => execute("cancelar")}
+                      className="w-full px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-all"
+                    >
+                      Remover e cancelar agendamentos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowVisitPrompt(false)}
+                      className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
+                    >
+                      Voltar
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => execute("transferir")}
+                      className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-all"
+                    >
+                      Sim, transferir agendamentos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => execute("cancelar")}
+                      className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
+                    >
+                      Não, cancelar os agendamentos
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowVisitPrompt(false)}
+                      className="w-full px-4 py-2 text-gray-400 hover:text-gray-600 dark:hover:text-dark-text text-xs font-semibold transition-all"
+                    >
+                      Voltar
+                    </button>
+                  </>
                 )}
               </div>
             </div>
-            <div className="flex flex-col gap-2">
-              <button
-                type="button"
-                onClick={() => execute("transferir")}
-                className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-all"
-              >
-                Sim, transferir agendamentos
-              </button>
-              <button
-                type="button"
-                onClick={() => execute("cancelar")}
-                className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
-              >
-                Não, cancelar os agendamentos
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </Modal>
   );
 };

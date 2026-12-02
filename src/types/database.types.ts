@@ -3739,8 +3739,9 @@ export type Database = {
           p_clientes?: string[];
           p_documentos?: string[];
           p_usuario_id?: string;
+          p_agendamentos?: string;
         };
-        Returns: number;
+        Returns: Json;
       };
       resolve_auth_email: { Args: { p_login: string }; Returns: string };
       saldo_acordo_parcela: { Args: { p_parcela_id: string }; Returns: number };

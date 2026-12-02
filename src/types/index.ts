@@ -518,7 +518,8 @@ export interface CollectionContextType {
     clientIdentifiers: { document?: string; clientName?: string }[],
     skipRefresh?: boolean,
     onBatchProgress?: (completed: number, total: number) => void,
-  ) => Promise<void>;
+    agendamentos?: "cancelar" | "travar",
+  ) => Promise<AtribuicaoResultado>;
   // Patches locais otimistas (refletem na UI sem refetch).
   applyLocalAssignment: (
     collectorId: string,
@@ -527,6 +528,7 @@ export interface CollectionContextType {
   ) => void;
   applyLocalRemoval: (
     clientIdentifiers: { document?: string; clientName?: string }[],
+    resultado?: AtribuicaoResultado,
   ) => void;
   applyLocalStatus: (idParcelas: number[], situacao: string | null) => void;
   // Acordos de renegociacao (perfis carteira: Interno/Terceirizado/
