@@ -78,6 +78,24 @@ export const PRIMARY_SITUACAO: Record<Exclude<UserType, "manager">, string> = {
 };
 
 /**
+ * Situacoes de "cobrador trabalhando": so fazem sentido com cobrador. Quando o
+ * cliente perde o cobrador, viram vazio (decisao do usuario 02/12, item 106).
+ * O banco aplica no gatilho trg_bancodados_sem_cobrador_situacao (migration
+ * 20261202000006) -- manter as duas listas iguais. "Aguardando X",
+ * encerramentos e "Em acordo" ficam.
+ */
+export const SITUACOES_COM_COBRADOR: readonly string[] = [
+  ...Object.values(PRIMARY_SITUACAO),
+  "Em tratamento",
+];
+
+/** Situacao que a parcela fica ao perder o cobrador. */
+export const situacaoAoSairDaCarteira = (
+  situacao: string | null | undefined,
+): string | null =>
+  situacao && SITUACOES_COM_COBRADOR.includes(situacao) ? null : (situacao ?? null);
+
+/**
  * Canais de agendamento (`scheduled_visits.channel`) que cada perfil de
  * cobrador de fato usa/le na sua tela — Externo so trabalha com visita
  * presencial (VisitScheduler); carteira (WALLET_COLLECTOR_TYPES) so

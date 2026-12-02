@@ -49,6 +49,7 @@ import {
   assignmentSituacaoRule,
   resolveSituacaoOnAssign,
   channelsForCollectorType,
+  situacaoAoSairDaCarteira,
   isWalletCollectorType,
 } from "../config/profiles";
 import {
@@ -4030,7 +4031,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       prev.map((c) =>
         collectionMatchesIdentifiers(c, docSet, nameSet) &&
         !(c.documento && bloqueados.has(c.documento))
-          ? { ...c, user_id: null }
+          ? {
+              ...c,
+              user_id: null,
+              // Espelha o gatilho do banco (item 106): sem cobrador, situacao
+              // de cobrador trabalhando vira vazio.
+              situacao: situacaoAoSairDaCarteira(c.situacao),
+            }
           : c,
       ),
     );
