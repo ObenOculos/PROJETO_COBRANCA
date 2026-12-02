@@ -139,15 +139,21 @@ export const decidirPedidoDesconto = async (p: {
   };
 };
 
-/** Gestor: pedidos em aberto + decididos desde `desde` (ISO). */
+/** Gestor: pedidos em aberto + decididos desde `desde` (ISO) e, com `ate`,
+ * antes dele (decididos por mes). */
 export const listarPedidosDescontoGestor = async (
   desde: string,
+  ate?: string,
 ): Promise<PedidoDescontoGestor[]> => {
   const linhas = await fetchAllRows<PedidoDescontoGestor>((from, to) =>
     supabase
       .from("pedidos_desconto")
       .select("*")
-      .or(`decisao.is.null,decidido_em.gte.${desde}`)
+      .or(
+        ate
+          ? `decisao.is.null,and(decidido_em.gte.${desde},decidido_em.lt.${ate})`
+          : `decisao.is.null,decidido_em.gte.${desde}`,
+      )
       .order("created_at", { ascending: false })
       .order("id")
       .range(from, to)

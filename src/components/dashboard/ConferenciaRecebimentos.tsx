@@ -1130,7 +1130,7 @@ const ConferenciaRecebimentos: React.FC = () => {
                   <div>{formatCurrency(totais.cedrus)} do Cedrus</div>
                 )}
                 {totais.loja > 0 && (
-                  <div title="Pagos na loja depois da cobrança, aprovados em Correções › Crédito ao cobrador: contam como registrados pelo cobrador.">
+                  <div title="Pagos na loja depois da cobrança, aprovados em Correções › Pedidos dos cobradores: contam como registrados pelo cobrador.">
                     {formatCurrency(totais.loja)} pago na loja (aprovado)
                   </div>
                 )}

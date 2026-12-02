@@ -27,12 +27,17 @@ export interface PedidoCorrecao {
 export const listarPedidosCorrecao = async (filtro: {
   documento?: string;
   desde?: string; // ISO; so com documento ausente
+  ate?: string; // ISO exclusivo; com desde, decididos so do intervalo (mes)
 }): Promise<PedidoCorrecao[]> =>
   fetchAllRows<PedidoCorrecao>((from, to) => {
     let q = supabase.from("pedidos_correcao_pagamento").select("*");
     if (filtro.documento) q = q.eq("documento", filtro.documento);
     else if (filtro.desde)
-      q = q.or(`decisao.is.null,decidido_em.gte.${filtro.desde}`);
+      q = q.or(
+        filtro.ate
+          ? `decisao.is.null,and(decidido_em.gte.${filtro.desde},decidido_em.lt.${filtro.ate})`
+          : `decisao.is.null,decidido_em.gte.${filtro.desde}`,
+      );
     return q
       .order("created_at", { ascending: false })
       .order("id")

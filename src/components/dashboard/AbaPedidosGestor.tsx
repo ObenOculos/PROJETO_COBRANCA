@@ -1,57 +1,59 @@
 import React, { useEffect, useState } from "react";
 import { Scale } from "lucide-react";
-import PedidosCorrecao from "./PedidosCorrecao";
-import PedidosAtribuicao from "./PedidosAtribuicao";
-import PedidosDesconto from "./PedidosDesconto";
+import PedidosCobradores, { TipoPedido } from "./PedidosCobradores";
 import CasosGestor from "./CasosGestor";
 import PainelCheques from "./PainelCheques";
 import PainelDivergencias from "./PainelDivergencias";
 import PainelAcordosNovos from "./PainelAcordosNovos";
 
-// Aba "Correções" do gestor: pedidos de correção de pagamento (item 62) e
-// pagos na loja depois da cobrança (item 66), pedidos de desconto (item 71)
-// clientes reincidentes (item 83), clientes em condição de cheque (item 87)
-// e divergências app × ERP (item 89).
+// Aba "Correções" do gestor: pedidos dos cobradores (crédito de pago na loja,
+// estorno e desconto -- uma caixa de entrada desde 02/12, antes tres
+// subabas), clientes reincidentes (item 83), clientes em condição de cheque
+// (item 87), divergências app × ERP (item 89) e acordos novos.
 // Cada um carrega só quando aparece.
 
 type Visao =
-  | "correcoes"
-  | "loja"
-  | "descontos"
+  | "pedidos"
   | "reincidentes"
   | "cheques"
   | "divergencias"
   | "acordos";
 
 const VISOES: { key: Visao; label: string }[] = [
-  { key: "correcoes", label: "Correções de pagamento" },
-  { key: "loja", label: "Crédito ao cobrador" },
-  { key: "descontos", label: "Descontos" },
+  { key: "pedidos", label: "Pedidos dos cobradores" },
   { key: "reincidentes", label: "Reincidentes" },
   { key: "cheques", label: "Cheques" },
   { key: "divergencias", label: "Divergências" },
   { key: "acordos", label: "Acordos novos" },
 ];
 
+/** Nomes antigos das subabas (links e avisos ainda mandam) -> tipo do pedido. */
+const TIPO_ANTIGO: Record<string, TipoPedido> = {
+  loja: "credito",
+  correcoes: "estorno",
+  descontos: "desconto",
+};
+
 const AbaPedidosGestor: React.FC = () => {
-  // A Conferência de recebimentos abre direto em "Pagos na loja" (link do
-  // pedido em análise): le e apaga a aba pedida.
-  const [visao, setVisao] = useState<Visao>(() => {
+  // A Conferência de recebimentos abre direto nos créditos (link do pedido em
+  // análise): le e apaga a aba pedida.
+  const [pedida] = useState<string | null>(() => {
     try {
-      const pedida = localStorage.getItem("correcoesVisao");
+      const v = localStorage.getItem("correcoesVisao");
       localStorage.removeItem("correcoesVisao");
-      return pedida === "loja" ||
-        pedida === "descontos" ||
-        pedida === "reincidentes" ||
-        pedida === "cheques" ||
-        pedida === "divergencias" ||
-        pedida === "acordos"
-        ? pedida
-        : "correcoes";
+      return v;
     } catch {
-      return "correcoes";
+      return null;
     }
   });
+  const [visao, setVisao] = useState<Visao>(() =>
+    pedida === "reincidentes" ||
+    pedida === "cheques" ||
+    pedida === "divergencias" ||
+    pedida === "acordos"
+      ? pedida
+      : "pedidos",
+  );
   // Subabas ja abertas ficam montadas e so escondidas (26/11): trocar de
   // subaba nao refaz a busca nem mostra "carregando" de novo. Cada uma ainda
   // so carrega quando aparece pela primeira vez.
@@ -65,17 +67,16 @@ const AbaPedidosGestor: React.FC = () => {
   // Aviso do sino "acordos sem envio" com a aba ja aberta: troca a subaba.
   useEffect(() => {
     const ouvir = (e: Event) => {
-      const v = (e as CustomEvent<{ destino?: { correcoes?: Visao } }>).detail
+      const v = (e as CustomEvent<{ destino?: { correcoes?: string } }>).detail
         ?.destino?.correcoes;
-      if (v) abrir(v);
+      if (!v) return;
+      abrir(v in TIPO_ANTIGO ? "pedidos" : (v as Visao));
     };
     window.addEventListener("notificationClick", ouvir);
     return () => window.removeEventListener("notificationClick", ouvir);
   }, []);
   const PAINEIS: Record<Visao, React.ReactNode> = {
-    correcoes: <PedidosCorrecao />,
-    loja: <PedidosAtribuicao />,
-    descontos: <PedidosDesconto />,
+    pedidos: <PedidosCobradores tipoInicial={pedida ? TIPO_ANTIGO[pedida] : undefined} />,
     reincidentes: <CasosGestor />,
     cheques: <PainelCheques />,
     divergencias: <PainelDivergencias />,
