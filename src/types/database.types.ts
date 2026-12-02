@@ -2828,20 +2828,6 @@ export type Database = {
         };
         Returns: Json;
       };
-      atribuir_cobrador: {
-        Args: { p_documento: string; p_user_id: string };
-        Returns: undefined;
-      };
-      atribuir_cobrador_parcela: {
-        Args: { p_id_parcela: number; p_user_id: string };
-        Returns: undefined;
-      };
-      atribuir_multiplos_clientes: {
-        Args: { p_documentos: string[]; p_user_id: string };
-        Returns: {
-          documentos_atualizados: number;
-        }[];
-      };
       atribuir_pagamento_excecao: {
         Args: {
           p_cobrador_id: string;
@@ -3748,7 +3734,6 @@ export type Database = {
         Args: { p_acordo_id: string };
         Returns: number;
       };
-      remover_cobrador: { Args: { p_documento: string }; Returns: undefined };
       remover_cobrador_em_lote: {
         Args: {
           p_clientes?: string[];
@@ -3805,12 +3790,6 @@ export type Database = {
       titulo_em_acordo_ativo: {
         Args: { p_id_parcela: number };
         Returns: boolean;
-      };
-      transferir_clientes: {
-        Args: { p_cobrador_destino: string; p_cobrador_origem: string };
-        Returns: {
-          clientes_transferidos: number;
-        }[];
       };
       ultimos_contatos_titulos: {
         Args: { p_desde: string; p_efetivos: string[]; p_ids: string[] };

@@ -1,0 +1,82 @@
+-- Remove 5 funcoes antigas de atribuicao (revisao da atribuicao, 02/12,
+-- item 105). Nenhuma tela, script, outra funcao ou objeto do banco usa
+-- (conferido em producao e no repo). Nao tinham trava nenhuma (acordo ativo,
+-- agendamento em aberto, historico de atribuicao): so a RLS segurava o
+-- cobrador; um gestor contornava as regras da atribuir_clientes_em_lote /
+-- remover_cobrador_em_lote. O caminho oficial sao essas duas RPCs.
+--
+-- Corpo de producao (pg_get_functiondef, 02/12), para recriar se preciso:
+--
+-- CREATE OR REPLACE FUNCTION public.atribuir_cobrador(p_documento text, p_user_id uuid)
+--  RETURNS void
+--  LANGUAGE plpgsql
+-- AS $function$
+-- BEGIN
+--     UPDATE public."BANCO_DADOS"
+--     SET user_id = p_user_id
+--     WHERE documento = p_documento;
+-- END;
+-- $function$
+--
+-- CREATE OR REPLACE FUNCTION public.atribuir_cobrador_parcela(p_id_parcela bigint, p_user_id uuid)
+--  RETURNS void
+--  LANGUAGE plpgsql
+-- AS $function$
+-- BEGIN
+--     UPDATE public."BANCO_DADOS"
+--     SET user_id = p_user_id
+--     WHERE id_parcela = p_id_parcela;
+-- END;
+-- $function$
+--
+-- CREATE OR REPLACE FUNCTION public.atribuir_multiplos_clientes(p_documentos text[], p_user_id uuid)
+--  RETURNS TABLE(documentos_atualizados integer)
+--  LANGUAGE plpgsql
+-- AS $function$
+-- DECLARE
+--     v_count INT;
+-- BEGIN
+--     UPDATE public."BANCO_DADOS"
+--     SET user_id = p_user_id
+--     WHERE documento = ANY(p_documentos);
+--    
+--     GET DIAGNOSTICS v_count = ROW_COUNT;
+--    
+--     RETURN QUERY SELECT v_count;
+-- END;
+-- $function$
+--
+-- CREATE OR REPLACE FUNCTION public.remover_cobrador(p_documento text)
+--  RETURNS void
+--  LANGUAGE plpgsql
+-- AS $function$
+-- BEGIN
+--     UPDATE public."BANCO_DADOS"
+--     SET user_id = NULL
+--     WHERE documento = p_documento;
+-- END;
+-- $function$
+--
+-- CREATE OR REPLACE FUNCTION public.transferir_clientes(p_cobrador_origem uuid, p_cobrador_destino uuid)
+--  RETURNS TABLE(clientes_transferidos integer)
+--  LANGUAGE plpgsql
+-- AS $function$
+-- DECLARE
+--     v_count INT;
+-- BEGIN
+--     UPDATE public."BANCO_DADOS"
+--     SET user_id = p_cobrador_destino
+--     WHERE user_id = p_cobrador_origem;
+--    
+--     GET DIAGNOSTICS v_count = ROW_COUNT;
+--    
+--     RETURN QUERY SELECT v_count;
+-- END;
+-- $function$
+--
+
+DROP FUNCTION IF EXISTS public.atribuir_cobrador(text, uuid);
+DROP FUNCTION IF EXISTS public.atribuir_cobrador_parcela(bigint, uuid);
+DROP FUNCTION IF EXISTS public.atribuir_multiplos_clientes(text[], uuid);
+DROP FUNCTION IF EXISTS public.remover_cobrador(text);
+DROP FUNCTION IF EXISTS public.transferir_clientes(uuid, uuid);
