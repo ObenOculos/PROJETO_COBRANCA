@@ -12,7 +12,8 @@ import {
 } from "../../filters/clientStatus";
 import { encargoCliente } from "../../filters/encargos";
 import { formatCurrency } from "../../utils/formatters";
-import { abrirWhatsApp } from "../../utils/whatsapp";
+import { abrirWhatsApp, compartilharWhatsApp } from "../../utils/whatsapp";
+import { todayLocalStr } from "../../config/visitStatus";
 import { comRetentativa } from "../../utils/supabaseRetry";
 import { ATTEMPT_RESULT_LABELS } from "../../config/collectionAttempts";
 import { USER_TYPE_LABELS } from "../../config/profiles";
@@ -108,7 +109,8 @@ const dataBr = (d: string) => {
 };
 
 const MaioresDevedores: React.FC = () => {
-  const { getClientGroups, acordoAtivoOverdueMap, users, scheduledVisits } = useCollection();
+  const { getClientGroups, acordoAtivoOverdueMap, users, scheduledVisits, clientesRegistry } =
+    useCollection();
   const [encaminhar, setEncaminhar] = useState<Devedor | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
@@ -264,6 +266,46 @@ const MaioresDevedores: React.FC = () => {
   const semCobradorRanking = ranking.filter((d) => !d.cobradorId).length;
   const pct = totalSelecao > 0 ? Math.round((somaRanking / totalSelecao) * 100) : 0;
 
+  // Lista como esta na tela (filtros + ordem + Top N), em texto para o
+  // WhatsApp: o gestor escolhe o contato/grupo (pedido do chefe, 02/12).
+  const enviarWhatsApp = () => {
+    const cobNome =
+      cobrador === SEM_COBRADOR
+        ? "Sem cobrador"
+        : cobrador
+          ? nomePorId.get(cobrador)?.name ?? ""
+          : "";
+    const filtros = [
+      loja ? rotuloLoja(loja) : "",
+      cobNome,
+      busca.trim() ? `busca "${busca.trim()}"` : "",
+    ].filter(Boolean);
+    const linhas = ranking.map((d, i) => {
+      const cob = d.cobradorId ? nomePorId.get(d.cobradorId)?.name : null;
+      // Vendedor: cadastro do Ciclone (so clientes de la tem).
+      const vendedor = clientesRegistry.get(d.grupo.document)?.vendedor_responsavel?.trim();
+      return [
+        `${i + 1}. *${d.grupo.client}*`,
+        `   Vencido ${formatCurrency(d.vencido)}${
+          d.encargo > 0.009 ? ` · atualizado ${formatCurrency(d.atualizado)}` : ""
+        } · ${d.dias} dias`,
+        `   ${d.loja ? rotuloLoja(d.loja) : "Sem loja"} · Cobrador: ${cob ?? "sem cobrador"}`,
+        ...(vendedor ? [`   Vendedor: ${vendedor}`] : []),
+      ].join("\n");
+    });
+    const texto = [
+      `*Top ${ranking.length} devedores* (${dataBr(todayLocalStr())})`,
+      `Ordem: ${ORDENS.find((o) => o.id === ordem)?.rotulo ?? ""}${
+        filtros.length ? ` · ${filtros.join(" · ")}` : ""
+      }`,
+      `Total vencido: *${formatCurrency(somaRanking)}* (${pct}% do vencido da seleção)`,
+      `Com multa e juros: ${formatCurrency(round2(somaRanking + encargoRanking))}`,
+      "",
+      linhas.join("\n\n"),
+    ].join("\n");
+    compartilharWhatsApp(texto);
+  };
+
   const selectCls =
     "rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg py-1.5 pl-2 pr-7 text-sm text-gray-800 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500";
 
@@ -321,6 +363,16 @@ const MaioresDevedores: React.FC = () => {
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={enviarWhatsApp}
+            disabled={ranking.length === 0}
+            className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-green-200 bg-green-50 px-3 py-1.5 text-sm font-medium text-green-700 hover:bg-green-100 disabled:opacity-50"
+            title="Abre o WhatsApp com a lista desta tela pronta; você escolhe o contato ou grupo"
+          >
+            <MessageCircle className="h-4 w-4" />
+            Enviar no WhatsApp
+          </button>
         </div>
 
         {ranking.length === 0 ? (
