@@ -18,6 +18,7 @@ import { ModelosMensagem } from "../common/ModelosMensagem";
 import {
   CampoBusca,
   FiltroCobradores,
+  MarcaSelecao,
   SeletorMes,
 } from "../common/KitListaGestor";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -939,24 +940,19 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
             <section className="space-y-2">
               {marcaveis.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <label
-                    className="inline-flex items-center gap-2 text-gray-600 dark:text-dark-text-secondary"
-                    title="Estornos não entram: são decididos um por vez"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={todosDaPagina}
-                      onChange={() =>
-                        setSelecionados((s) => {
-                          const n = new Set(s);
-                          marcaveis.forEach((i) => (todosDaPagina ? n.delete(i.key) : n.add(i.key)));
-                          return n;
-                        })
-                      }
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    Marcar a página
-                  </label>
+                  <MarcaSelecao
+                    marcado={todosDaPagina}
+                    parcial={marcaveis.some((i) => selecionados.has(i.key))}
+                    rotulo="Marcar a página"
+                    titulo="Estornos não entram: são decididos um por vez"
+                    onChange={() =>
+                      setSelecionados((s) => {
+                        const n = new Set(s);
+                        marcaveis.forEach((i) => (todosDaPagina ? n.delete(i.key) : n.add(i.key)));
+                        return n;
+                      })
+                    }
+                  />
                   {selecionados.size > 0 && aberto !== "lote" && (
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-gray-800 dark:text-dark-text">
@@ -996,14 +992,19 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                     const conversas = i.lote ? conversasDoLote(i.lote) : [];
                     const outros = conversas.filter((c) => c.cobrador_id !== i.cobradorId);
                     return (
-                      <div key={i.key} className="px-3 py-3 space-y-2">
+                      <div
+                        key={i.key}
+                        className={`px-3 py-3 space-y-2 transition-colors ${
+                          selecionados.has(i.key) ? "bg-teal-50/70 dark:bg-teal-900/10 shadow-[inset_3px_0_0_0_rgb(13,148,136)]" : ""
+                        }`}
+                      >
                         <div className="flex gap-3">
                           {i.tipo === "estorno" ? (
-                            <span className="w-4 flex-shrink-0" title="Estorno: decidido um por vez" />
+                            <span className="w-5 flex-shrink-0" title="Estorno: decidido um por vez" />
                           ) : (
-                            <input
-                              type="checkbox"
-                              checked={selecionados.has(i.key)}
+                            <MarcaSelecao
+                              className="mt-0.5"
+                              marcado={selecionados.has(i.key)}
                               onChange={() =>
                                 setSelecionados((s) => {
                                   const n = new Set(s);
@@ -1012,8 +1013,6 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                                   return n;
                                 })
                               }
-                              className="mt-1 h-4 w-4 flex-shrink-0 rounded border-gray-300"
-                              aria-label="Marcar pedido"
                             />
                           )}
                           <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">

@@ -10,7 +10,9 @@ import { ClientGroup } from "../types";
  * ja ter pago tudo) e a Ficha abre quando chega. `ficha` e o modal pronto
  * para renderizar.
  */
-export const useFichaCliente = (opcoes: { incluirQuitados?: boolean } = {}) => {
+export const useFichaCliente = (
+  opcoes: { incluirQuitados?: boolean; onFechar?: () => void } = {},
+) => {
   const { requestCollections, ensureSettledCollections, getClientGroups } =
     useCollection();
   const { user } = useAuth();
@@ -41,7 +43,10 @@ export const useFichaCliente = (opcoes: { incluirQuitados?: boolean } = {}) => {
     <ClientDetailModal
       clientGroup={grupo}
       userType={user?.type || "manager"}
-      onClose={() => setGrupo(null)}
+      onClose={() => {
+        setGrupo(null);
+        opcoes.onFechar?.();
+      }}
     />
   ) : null;
 

@@ -3,29 +3,29 @@ import { Scale } from "lucide-react";
 import PedidosCobradores, { TipoPedido } from "./PedidosCobradores";
 import CasosGestor from "./CasosGestor";
 import PainelCheques from "./PainelCheques";
-import PainelDivergencias from "./PainelDivergencias";
-import PainelAcordosNovos from "./PainelAcordosNovos";
+import PainelAppSistemaLoja from "./PainelAppSistemaLoja";
 
 // Aba "Correções" do gestor: pedidos dos cobradores (crédito de pago na loja,
 // estorno e desconto -- uma caixa de entrada desde 02/12, antes tres
-// subabas), clientes reincidentes (item 83), clientes em condição de cheque
-// (item 87), divergências app × ERP (item 89) e acordos novos.
+// subabas), clientes reincidentes (item 83), App × Sistema da loja
+// (divergências do item 89 + acordos novos, juntas em 02/12) e clientes em
+// condição de cheque (item 87).
 // Cada um carrega só quando aparece.
 
-type Visao =
-  | "pedidos"
-  | "reincidentes"
-  | "cheques"
-  | "divergencias"
-  | "acordos";
+type Visao = "pedidos" | "reincidentes" | "sistema" | "cheques";
 
 const VISOES: { key: Visao; label: string }[] = [
   { key: "pedidos", label: "Pedidos dos cobradores" },
   { key: "reincidentes", label: "Reincidentes" },
+  { key: "sistema", label: "App × Sistema da loja" },
   { key: "cheques", label: "Cheques" },
-  { key: "divergencias", label: "Divergências" },
-  { key: "acordos", label: "Acordos novos" },
 ];
+
+/** Divergências e Acordos novos (nomes antigos) -> App × Sistema da loja. */
+const SISTEMA_ANTIGO: Record<string, "cancelamento" | "acordo"> = {
+  divergencias: "cancelamento",
+  acordos: "acordo",
+};
 
 /** Nomes antigos das subabas (links e avisos ainda mandam) -> tipo do pedido. */
 const TIPO_ANTIGO: Record<string, TipoPedido> = {
@@ -47,12 +47,11 @@ const AbaPedidosGestor: React.FC = () => {
     }
   });
   const [visao, setVisao] = useState<Visao>(() =>
-    pedida === "reincidentes" ||
-    pedida === "cheques" ||
-    pedida === "divergencias" ||
-    pedida === "acordos"
+    pedida === "reincidentes" || pedida === "cheques" || pedida === "sistema"
       ? pedida
-      : "pedidos",
+      : pedida && pedida in SISTEMA_ANTIGO
+        ? "sistema"
+        : "pedidos",
   );
   // Subabas ja abertas ficam montadas e so escondidas (26/11): trocar de
   // subaba nao refaz a busca nem mostra "carregando" de novo. Cada uma ainda
@@ -70,7 +69,9 @@ const AbaPedidosGestor: React.FC = () => {
       const v = (e as CustomEvent<{ destino?: { correcoes?: string } }>).detail
         ?.destino?.correcoes;
       if (!v) return;
-      abrir(v in TIPO_ANTIGO ? "pedidos" : (v as Visao));
+      abrir(
+        v in TIPO_ANTIGO ? "pedidos" : v in SISTEMA_ANTIGO ? "sistema" : (v as Visao),
+      );
     };
     window.addEventListener("notificationClick", ouvir);
     return () => window.removeEventListener("notificationClick", ouvir);
@@ -79,8 +80,9 @@ const AbaPedidosGestor: React.FC = () => {
     pedidos: <PedidosCobradores tipoInicial={pedida ? TIPO_ANTIGO[pedida] : undefined} />,
     reincidentes: <CasosGestor />,
     cheques: <PainelCheques />,
-    divergencias: <PainelDivergencias />,
-    acordos: <PainelAcordosNovos />,
+    sistema: (
+      <PainelAppSistemaLoja tipoInicial={pedida ? SISTEMA_ANTIGO[pedida] : undefined} />
+    ),
   };
   return (
     <div className="space-y-3">

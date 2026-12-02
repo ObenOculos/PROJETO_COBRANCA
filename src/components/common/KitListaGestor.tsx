@@ -1,5 +1,5 @@
 import React from "react";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Minus, Search } from "lucide-react";
 import { MESES, mesAtualStr, pilulaFiltro } from "../../utils/listaGestor";
 
 // Kit das listas de decisao do gestor (Correções, 02/12): mesmo visual e
@@ -81,3 +81,50 @@ export const FiltroCobradores: React.FC<{
     ))}
   </>
 );
+
+/** Circulo de selecao (02/12): substitui o checkbox quadrado do navegador.
+ * Vazio e discreto; marcado, verde com o check. `parcial` mostra "-" (parte
+ * da pagina marcada). Com `rotulo`, vira o "Marcar a página". */
+export const MarcaSelecao: React.FC<{
+  marcado: boolean;
+  parcial?: boolean;
+  onChange: () => void;
+  rotulo?: string;
+  titulo?: string;
+  className?: string;
+}> = ({ marcado, parcial = false, onChange, rotulo, titulo, className = "" }) => {
+  const cheio = marcado || parcial;
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={parcial && !marcado ? "mixed" : marcado}
+      aria-label={rotulo ? undefined : "Marcar"}
+      title={titulo}
+      onClick={(e) => {
+        e.stopPropagation();
+        onChange();
+      }}
+      className={`group inline-flex flex-shrink-0 items-center gap-2 ${className}`}
+    >
+      <span
+        className={`flex h-5 w-5 items-center justify-center rounded-full border-2 transition-all ${
+          cheio
+            ? "scale-105 border-teal-600 bg-teal-600 text-white shadow-sm"
+            : "border-gray-300 bg-white text-transparent group-hover:border-teal-500 group-hover:text-teal-400 dark:border-dark-border dark:bg-dark-bg"
+        }`}
+      >
+        {parcial && !marcado ? (
+          <Minus className="h-3 w-3" strokeWidth={3} />
+        ) : (
+          <Check className="h-3 w-3" strokeWidth={3} />
+        )}
+      </span>
+      {rotulo && (
+        <span className="text-xs font-medium text-gray-600 dark:text-dark-text-secondary">
+          {rotulo}
+        </span>
+      )}
+    </button>
+  );
+};

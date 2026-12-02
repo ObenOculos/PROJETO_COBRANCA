@@ -2,16 +2,22 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
-  ExternalLink,
   Lightbulb,
+  Loader2,
   Tag,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
+import Pagination from "../common/Pagination";
+import { CampoBusca } from "../common/KitListaGestor";
+import { documentoCombina } from "../../filters/documento";
+import {
+  pilulaFiltro,
+  POR_PAGINA_CORRECOES as POR_PAGINA,
+} from "../../utils/listaGestor";
+import { useFichaCliente } from "../../hooks/useFichaCliente";
 import { gravarCacheTela, lerCacheTela } from "../../utils/cacheTela";
 import { SaldoAberto } from "../common/SaldoAberto";
 import { useCollection } from "../../contexts/CollectionContext";
-import { useAuth } from "../../contexts/AuthContext";
-import { ClientGroup } from "../../types";
 import { formatCurrency } from "../../utils/formatters";
 import {
   DIAS_CONFERIR_CHEQUE,
@@ -25,12 +31,14 @@ import {
   mensagemErroCheque,
 } from "../../utils/cheques";
 import MarcarChequeInline from "./MarcarChequeInline";
-import ClientDetailModal from "./ClientDetailModal";
 
 // Item 87 (2026-11-23): painel do gestor para clientes em CONDICAO DE
 // CHEQUE. Nenhum deles fica com cobrador -- a trava e no banco
 // (clientes_condicao_cheque). Aqui o gestor acompanha os cheques em carteira
 // do Ciclone, marca/desmarca "Paga em cheque" e ve as sugestoes.
+// 02/12 (kit de Correções): busca, filtro por loja, maior valor primeiro,
+// 20 por pagina; o nome abre a Ficha (antes o botao sumia quando a carteira
+// ainda nao tinha carregado).
 
 const dataBR = (iso: string | null) =>
   iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
@@ -45,8 +53,7 @@ const ORDEM: GrupoCheque[] = [
 const CHAVE_CACHE_CHEQUES = "correcoes|cheques";
 
 const PainelCheques: React.FC = () => {
-  const { users, getClientGroups, refreshCollections } = useCollection();
-  const { user } = useAuth();
+  const { users, refreshCollections } = useCollection();
   // Cache de tela (26/11): voltar a aba mostra o ultimo carregado na hora.
   const [linhas, setLinhas] = useState<LinhaPainelCheque[] | null>(
     () => lerCacheTela<LinhaPainelCheque[]>(CHAVE_CACHE_CHEQUES)?.valor ?? null,
@@ -55,7 +62,9 @@ const PainelCheques: React.FC = () => {
   const [aviso, setAviso] = useState<string | null>(null);
   const [grupo, setGrupo] = useState<GrupoCheque>("cheque_conferir");
   const [aberto, setAberto] = useState<string | null>(null);
-  const [ficha, setFicha] = useState<ClientGroup | null>(null);
+  const [busca, setBusca] = useState("");
+  const [loja, setLoja] = useState("");
+  const [pagina, setPagina] = useState(1);
 
   const nomePorId = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
@@ -99,15 +108,51 @@ const PainelCheques: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linhas]);
 
-  const lista = porGrupo.get(grupo) ?? [];
+  const doGrupo = useMemo(() => porGrupo.get(grupo) ?? [], [porGrupo, grupo]);
+  const casaBusca = useCallback(
+    (l: LinhaPainelCheque) => {
+      const t = busca.trim().toLowerCase();
+      return (
+        !t ||
+        (l.cliente ?? "").toLowerCase().includes(t) ||
+        documentoCombina(l.documento, busca) ||
+        String(l.codigo_cliente_erp ?? "") === t
+      );
+    },
+    [busca],
+  );
+  const porLoja = useMemo(() => {
+    const m = new Map<string, number>();
+    doGrupo.filter(casaBusca).forEach((l) => {
+      const k = l.loja || "Sem loja";
+      m.set(k, (m.get(k) ?? 0) + 1);
+    });
+    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+  }, [doGrupo, casaBusca]);
+  // Maior valor primeiro: cheque em carteira + o que esta vencido.
+  const lista = useMemo(
+    () =>
+      doGrupo
+        .filter((l) => casaBusca(l) && (!loja || (l.loja || "Sem loja") === loja))
+        .sort(
+          (a, b) =>
+            (Number(b.cheques_valor) || 0) + (Number(b.vencido) || 0) -
+              ((Number(a.cheques_valor) || 0) + (Number(a.vencido) || 0)) ||
+            a.documento.localeCompare(b.documento),
+        ),
+    [doGrupo, casaBusca, loja],
+  );
+  useEffect(() => setPagina(1), [busca, loja, grupo]);
+  const paginaItens = lista.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
   const soma = (g: GrupoCheque, f: (l: LinhaPainelCheque) => number) =>
     (porGrupo.get(g) ?? []).reduce((s, l) => s + (Number(f(l)) || 0), 0);
   const qtd = (g: GrupoCheque) => (porGrupo.get(g) ?? []).length;
 
-  const fichaDe = (documento: string): (() => void) | null => {
-    const g = getClientGroups().find((c) => c.document === documento);
-    return g ? () => setFicha(g) : null;
-  };
+  // Marcar/desmarcar tambem existe na Ficha: ao fechar, recarrega.
+  const ficha = useFichaCliente({
+    incluirQuitados: true,
+    onFechar: () => void carregar(),
+  });
 
   const depoisDeMarcar = async (
     l: LinhaPainelCheque,
@@ -251,6 +296,37 @@ const PainelCheques: React.FC = () => {
             <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
               {GRUPO_CHEQUE_LABEL[grupo]} ({lista.length})
             </h3>
+            {doGrupo.length > 0 && (
+              <div className="space-y-2">
+                <CampoBusca
+                  valor={busca}
+                  onChange={setBusca}
+                  placeholder="Buscar por nome, CPF ou código"
+                />
+                {porLoja.length > 1 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button className={pilulaFiltro(!loja)} onClick={() => setLoja("")}>
+                      Todas as lojas
+                    </button>
+                    {porLoja.map(([nome, n]) => (
+                      <button
+                        key={nome}
+                        className={pilulaFiltro(loja === nome)}
+                        onClick={() => setLoja(loja === nome ? "" : nome)}
+                      >
+                        {nome}
+                        <span className="opacity-70">{n}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+            {ficha.falhou && (
+              <div className="text-xs text-amber-700 dark:text-amber-400">
+                Não foi possível abrir a ficha deste cliente.
+              </div>
+            )}
             {grupo === "sugestao" && lista.length > 0 && (
               <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
                 Pagaram alguma vez em cheque, mas o Ciclone não diz se a dívida
@@ -260,20 +336,30 @@ const PainelCheques: React.FC = () => {
             )}
             {lista.length === 0 ? (
               <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
-                Nenhum cliente nesta lista.
+                {doGrupo.length === 0
+                  ? "Nenhum cliente nesta lista."
+                  : "Nenhum cliente com estes filtros."}
               </div>
             ) : (
               <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
-                {lista.map((l) => {
-                  const abrirFicha = fichaDe(l.documento);
+                {paginaItens.map((l) => {
                   const podeDesmarcar = l.paga_em_cheque;
                   const podeMarcar = !l.paga_em_cheque;
                   return (
                     <div key={l.documento} className="px-3 py-3 space-y-2">
                       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                         <div className="min-w-0 space-y-1">
-                          <div className="text-sm font-semibold text-gray-900 dark:text-dark-text">
-                            {l.cliente}{" "}
+                          <div className="text-sm">
+                            <button
+                              onClick={() => ficha.abrir(l.documento)}
+                              title="Abrir a ficha do cliente"
+                              className="text-left font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                            >
+                              {l.cliente}
+                            </button>
+                            {ficha.pendente === l.documento && (
+                              <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" />
+                            )}{" "}
                             <span className="text-xs font-normal text-gray-400">
                               {l.codigo_cliente_erp
                                 ? `cód. ${l.codigo_cliente_erp}`
@@ -347,15 +433,6 @@ const PainelCheques: React.FC = () => {
 
                         {aberto !== l.documento && (
                           <div className="flex flex-wrap gap-2 flex-shrink-0">
-                            {abrirFicha && (
-                              <button
-                                onClick={abrirFicha}
-                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-900/20"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                                Abrir ficha
-                              </button>
-                            )}
                             {podeMarcar && (
                               <button
                                 onClick={() => setAberto(l.documento)}
@@ -391,20 +468,12 @@ const PainelCheques: React.FC = () => {
                 })}
               </div>
             )}
+            <Pagination page={pagina} total={lista.length} perPage={POR_PAGINA} onChange={setPagina} />
           </section>
         </>
       )}
 
-      {ficha && (
-        <ClientDetailModal
-          clientGroup={ficha}
-          userType={user?.type || "manager"}
-          onClose={() => {
-            setFicha(null);
-            void carregar();
-          }}
-        />
-      )}
+      {ficha.ficha}
     </div>
   );
 };

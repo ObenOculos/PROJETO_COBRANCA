@@ -15,6 +15,7 @@ import { SaldoAberto } from "../common/SaldoAberto";
 import {
   CampoBusca,
   FiltroCobradores,
+  MarcaSelecao,
   SeletorMes,
 } from "../common/KitListaGestor";
 import {
@@ -567,23 +568,20 @@ const CasosGestor: React.FC = () => {
               {/* Barra do lote */}
               {filtrados.length > 0 && (
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <label className="inline-flex items-center gap-2 text-gray-600 dark:text-dark-text-secondary">
-                    <input
-                      type="checkbox"
-                      checked={todosDaPagina}
-                      onChange={() =>
-                        setSelecionados((s) => {
-                          const n = new Set(s);
-                          paginaItens.forEach((c) =>
-                            todosDaPagina ? n.delete(c.id) : n.add(c.id),
-                          );
-                          return n;
-                        })
-                      }
-                      className="h-4 w-4 rounded border-gray-300"
-                    />
-                    Marcar a página
-                  </label>
+                  <MarcaSelecao
+                    marcado={todosDaPagina}
+                    parcial={paginaItens.some((c) => selecionados.has(c.id))}
+                    rotulo="Marcar a página"
+                    onChange={() =>
+                      setSelecionados((s) => {
+                        const n = new Set(s);
+                        paginaItens.forEach((c) =>
+                          todosDaPagina ? n.delete(c.id) : n.add(c.id),
+                        );
+                        return n;
+                      })
+                    }
+                  />
                   {selecionados.size > 0 && aberto !== "lote" && (
                     <div className="flex items-center gap-2">
                       <span className="font-semibold text-gray-800 dark:text-dark-text">
@@ -626,11 +624,16 @@ const CasosGestor: React.FC = () => {
                     const espera = diasDesde(c.criado_em);
                     const remarcacao = c.motivo === "limite_remarcacao";
                     return (
-                      <div key={c.id} className="px-3 py-3 space-y-2">
+                      <div
+                        key={c.id}
+                        className={`px-3 py-3 space-y-2 transition-colors ${
+                          selecionados.has(c.id) ? "bg-teal-50/70 dark:bg-teal-900/10 shadow-[inset_3px_0_0_0_rgb(13,148,136)]" : ""
+                        }`}
+                      >
                         <div className="flex gap-3">
-                          <input
-                            type="checkbox"
-                            checked={selecionados.has(c.id)}
+                          <MarcaSelecao
+                            className="mt-0.5"
+                            marcado={selecionados.has(c.id)}
                             onChange={() =>
                               setSelecionados((s) => {
                                 const n = new Set(s);
@@ -639,8 +642,6 @@ const CasosGestor: React.FC = () => {
                                 return n;
                               })
                             }
-                            className="mt-1 h-4 w-4 flex-shrink-0 rounded border-gray-300"
-                            aria-label="Marcar caso"
                           />
                           <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
                             <div className="min-w-0 flex-1 space-y-1">
