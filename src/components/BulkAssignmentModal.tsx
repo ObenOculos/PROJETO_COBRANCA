@@ -1,18 +1,17 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { CobradorOptions } from "./common/CobradorOptions";
 import {
   Users,
   UserPlus,
   UserMinus,
-  CheckCircle,
+  CheckCircle2,
   Loader2,
-  ChevronRight,
-  ChevronLeft,
-  Zap,
   CalendarClock,
+  AlertTriangle,
+  X,
+  Tag,
 } from "lucide-react";
-import { Modal } from "./Modal";
 import { useCollection } from "../contexts/CollectionContext";
 import { supabase } from "../lib/supabase";
 import {
@@ -51,11 +50,40 @@ type CollectorAction = "assign" | "remove" | "skip";
 // deixar escolher, por exemplo, "Cobrança Interna" numa atribuicao pro
 // Terceirizado.
 const buildStatusOptions = (situacoes: readonly string[]) => [
-  { value: "skip", label: "Não alterar status" },
+  { value: "skip", label: "Não alterar" },
   ...situacoes.map((s) => ({ value: s, label: s })),
   { value: "empty", label: "Vazio (limpar)" },
 ];
 
+const ACOES: {
+  value: CollectorAction;
+  label: string;
+  icon: typeof Users;
+}[] = [
+  { value: "assign", label: "Atribuir", icon: UserPlus },
+  { value: "remove", label: "Remover", icon: UserMinus },
+  { value: "skip", label: "Não alterar", icon: Users },
+];
+
+/** O que aconteceu, para a tela final (no lugar do antigo log em "terminal"). */
+interface Resumo {
+  movidos: number;
+  transferidos: number;
+  cancelados: number;
+  barrados: string[];
+  parcelasSituacao: number | null;
+  erro: string | null;
+}
+
+const plural = (n: number, um: string, varios: string) =>
+  `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
+
+/**
+ * Atribuicao em massa (aba Atribuicao › Manual). Uma tela so, no padrao dos
+ * modais do projeto (cabecalho com titulo/subtitulo, corpo, rodape com acoes);
+ * a escolha do que fazer com agendamento em aberto fica no proprio formulario,
+ * sem janela por cima (02/12).
+ */
 const BulkAssignmentModal: React.FC<Props> = ({
   isOpen,
   onClose,
@@ -74,38 +102,30 @@ const BulkAssignmentModal: React.FC<Props> = ({
     users,
   } = useCollection();
 
-  const [step, setStep] = useState<1 | 2 | 3>(1);
-  const [showVisitPrompt, setShowVisitPrompt] = useState(false);
+  const [fase, setFase] = useState<"form" | "rodando" | "fim">("form");
   const [collectorAction, setCollectorAction] =
     useState<CollectorAction>("assign");
   const [selectedCollector, setSelectedCollector] = useState("");
   const [statusAction, setStatusAction] = useState("skip");
+  const [agendamentos, setAgendamentos] = useState<"transferir" | "cancelar">(
+    "transferir",
+  );
   const [progressCompleted, setProgressCompleted] = useState(0);
   const [progressTotal, setProgressTotal] = useState(0);
-  const [progressLog, setProgressLog] = useState<
-    { text: string; type: "ok" | "info" | "warn" }[]
-  >([]);
-  const [done, setDone] = useState(false);
-  const [foraCount, setForaCount] = useState(0);
-  const logEndRef = useRef<HTMLDivElement>(null);
+  const [resumo, setResumo] = useState<Resumo | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setStep(1);
+      setFase("form");
       setCollectorAction("assign");
       setSelectedCollector("");
       setStatusAction("skip");
+      setAgendamentos("transferir");
       setProgressCompleted(0);
       setProgressTotal(0);
-      setProgressLog([]);
-      setDone(false);
-      setForaCount(0);
+      setResumo(null);
     }
   }, [isOpen]);
-
-  useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [progressLog]);
 
   const targetCollectorType =
     collectorAction === "assign" && selectedCollector
@@ -137,9 +157,15 @@ const BulkAssignmentModal: React.FC<Props> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [targetSituacoes]);
 
+  if (!isOpen) return null;
+
   const clientsList = Array.from(selectedClients)
     .map((key) => clientsData.find((c) => c.uniqueKey === key))
     .filter(Boolean) as ClientWithCollections[];
+  const totalParcelas = clientsList.reduce(
+    (s, c) => s + c.collections.length,
+    0,
+  );
 
   // Agendamentos em aberto (status agendada) dos clientes selecionados. Na
   // troca de cobrador o servidor leva junto so o canal que o perfil novo usa
@@ -163,65 +189,48 @@ const BulkAssignmentModal: React.FC<Props> = ({
     collectors.find((c) => c.id === selectedCollector)?.name ??
     selectedCollector;
 
+  const mexeNoCobrador =
+    (collectorAction === "assign" && !!selectedCollector) ||
+    collectorAction === "remove";
+  const mostrarAgendamentos = mexeNoCobrador && pendingVisitsCount > 0;
+
+  const podeConfirmar =
+    (collectorAction === "assign" && selectedCollector !== "") ||
+    collectorAction === "remove" ||
+    (collectorAction === "skip" && statusAction !== "skip");
+
   const totalBatches =
-    (collectorAction !== "skip" ? Math.ceil(clientsList.length / 200) : 0) +
+    // Lotes iguais aos do contexto: 500 na atribuicao, 200 na remocao.
+    (collectorAction === "assign"
+      ? Math.ceil(clientsList.length / 500)
+      : collectorAction === "remove"
+        ? Math.ceil(clientsList.length / 200)
+        : 0) +
     (statusAction !== "skip" ? 1 : 0);
 
-  const canProceedStep1 =
-    collectorAction === "skip" ||
-    collectorAction === "remove" ||
-    (collectorAction === "assign" && selectedCollector !== "");
+  const fechar = fase === "rodando" ? () => {} : onClose;
 
-  const addLog = (text: string, type: "ok" | "info" | "warn" = "ok") => {
-    setProgressLog((prev) => [...prev, { text, type }]);
-  };
-
-  // Ao confirmar: se houver agendamentos em aberto, pergunta antes o que
-  // fazer com eles (atribuir: transferir ou cancelar; remover: cancelar).
-  const handleConfirmClick = () => {
-    if (
-      pendingVisitsCount > 0 &&
-      ((collectorAction === "assign" && selectedCollector) ||
-        collectorAction === "remove")
-    ) {
-      setShowVisitPrompt(true);
-    } else {
-      execute("travar");
-    }
-  };
-
-  // Registra no log o que o servidor fez com os agendamentos e quem ficou de
-  // fora; devolve os documentos barrados (continuam com o cobrador atual).
-  const relatar = (resultado: AtribuicaoResultado) => {
-    if (resultado.transferidos.length > 0) {
-      addLog(
-        `Agendamento transferido junto: ${resultado.transferidos.length} cliente(s)`,
-      );
-    }
-    if (resultado.cancelados.length > 0) {
-      addLog(
-        `Agendamento cancelado (troca de cobrador): ${resultado.cancelados.length} cliente(s)`,
-      );
-    }
-    if (resultado.bloqueados.length > 0) {
-      const nomes = resultado.bloqueados.map(
-        (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
-      );
-      addLog(
-        `${resultado.bloqueados.length} cliente(s) NÃO mudaram de cobrador (acordo ativo ou cancelamento de visita aguardando aprovação): ${nomes.join(", ")}`,
-        "warn",
-      );
-    }
-    return new Set(resultado.bloqueados);
-  };
-
-  const execute = async (agendamentos: AgendamentosNaAtribuicao) => {
-    setShowVisitPrompt(false);
-    setStep(3);
-    const total = totalBatches;
-    setProgressTotal(total);
+  const execute = async () => {
+    const modo: AgendamentosNaAtribuicao = mostrarAgendamentos
+      ? collectorAction === "remove"
+        ? "cancelar"
+        : agendamentos
+      : "travar";
+    setFase("rodando");
+    setProgressTotal(Math.max(totalBatches, 1));
     let completed = 0;
-    let barrados = 0;
+    const avancar = () => {
+      completed++;
+      setProgressCompleted(completed);
+    };
+    const r: Resumo = {
+      movidos: 0,
+      transferidos: 0,
+      cancelados: 0,
+      barrados: [],
+      parcelasSituacao: null,
+      erro: null,
+    };
     let barradosDocs = new Set<string>();
 
     const identifiers = clientsList.map((c) => ({
@@ -229,64 +238,41 @@ const BulkAssignmentModal: React.FC<Props> = ({
       clientName: !c.documento ? c.cliente : undefined,
     }));
 
+    const registrar = (resultado: AtribuicaoResultado) => {
+      barradosDocs = new Set(resultado.bloqueados);
+      r.transferidos = resultado.transferidos.length;
+      r.cancelados = resultado.cancelados.length;
+      r.barrados = resultado.bloqueados.map(
+        (doc) => clientsList.find((c) => c.documento === doc)?.cliente ?? doc,
+      );
+      r.movidos = clientsList.length - resultado.bloqueados.length;
+    };
+
     try {
       if (collectorAction === "assign" && selectedCollector) {
-        const collectorName =
-          collectors.find((c) => c.id === selectedCollector)?.name ??
-          selectedCollector;
-        addLog(
-          `Atribuindo ${clientsList.length} clientes a ${collectorName}...`,
-          "info",
-        );
         const resultado = await assignCollectorToClients(
           selectedCollector,
           identifiers,
           true,
-          (batchDone: number, batchTotal: number) => {
-            completed++;
-            setProgressCompleted(completed);
-            const start = (batchDone - 1) * 200 + 1;
-            const end = Math.min(batchDone * 200, clientsList.length);
-            addLog(
-              `Lote ${batchDone}/${batchTotal} — clientes ${start}–${end}`,
-            );
-          },
-          agendamentos,
+          avancar,
+          modo,
         );
         // Atualizacao otimista: reflete no estado local (sem refetch) so o
         // que o servidor confirmou -- cliente barrado fica como estava.
         applyLocalAssignment(selectedCollector, identifiers, resultado);
-        barradosDocs = relatar(resultado);
-        barrados = barradosDocs.size;
-        setForaCount(barrados);
+        registrar(resultado);
       } else if (collectorAction === "remove") {
-        addLog(
-          `Removendo cobrador de ${clientsList.length} clientes...`,
-          "info",
-        );
         const resultado = await removeCollectorFromClients(
           identifiers,
           true,
-          (batchDone: number, batchTotal: number) => {
-            completed++;
-            setProgressCompleted(completed);
-            const start = (batchDone - 1) * 200 + 1;
-            const end = Math.min(batchDone * 200, clientsList.length);
-            addLog(
-              `Lote ${batchDone}/${batchTotal} — clientes ${start}–${end}`,
-            );
-          },
-          agendamentos === "cancelar" ? "cancelar" : "travar",
+          avancar,
+          modo === "cancelar" ? "cancelar" : "travar",
         );
-        // Atualizacao otimista: limpa o cobrador no estado local (sem refetch).
         applyLocalRemoval(identifiers, resultado);
-        barradosDocs = relatar(resultado);
-        barrados = barradosDocs.size;
-        setForaCount(barrados);
+        registrar(resultado);
       }
 
       if (statusAction !== "skip") {
-        addLog("Atualizando status das parcelas...", "info");
         const statusValue = statusAction === "empty" ? null : statusAction;
         // Cliente que ficou com o cobrador atual (barrado) mantem a situacao:
         // senao ficaria, por exemplo, "Cobrança Interna" com o Externo.
@@ -302,37 +288,21 @@ const BulkAssignmentModal: React.FC<Props> = ({
             .in("id_parcela", chunk);
           if (error) throw new Error(error.message);
         }
-        // Atualizacao otimista: reflete o novo status no estado local.
         applyLocalStatus(allIds, statusValue);
-        completed++;
-        setProgressCompleted(completed);
-        addLog(`Status atualizado em ${allIds.length} parcelas`);
+        r.parcelasSituacao = allIds.length;
+        avancar();
       }
-
-      // Sem refetch: o estado local ja foi atualizado de forma otimista, entao a
-      // tela reflete tudo preservando filtros, busca, paginacao e scroll.
-      addLog("Tela atualizada sem recarregar.", "info");
-      if (barrados > 0) {
-        addLog(`Concluído, mas ${barrados} cliente(s) ficaram de fora (ver acima).`, "warn");
-      } else {
-        addLog("Concluído com sucesso!");
-      }
-      setDone(true);
       onComplete?.();
     } catch (err) {
-      addLog(
-        // Erro do Supabase (PostgrestError) e objeto comum, nao Error: sem
-        // ler `message` a causa real (ex.: tempo limite, regra do banco)
-        // virava "Erro desconhecido" e so ficava no console.
-        `Erro: ${
-          err instanceof Error
-            ? err.message
-            : ((err as { message?: string })?.message ?? "Erro desconhecido")
-        }`,
-        "info",
-      );
-      setDone(true);
+      // Erro do Supabase (PostgrestError) e objeto comum, nao Error: sem ler
+      // `message` a causa real (tempo limite, regra do banco) se perdia.
+      r.erro =
+        err instanceof Error
+          ? err.message
+          : ((err as { message?: string })?.message ?? "Erro desconhecido");
     }
+    setResumo(r);
+    setFase("fim");
   };
 
   const pct =
@@ -340,438 +310,307 @@ const BulkAssignmentModal: React.FC<Props> = ({
       ? Math.round((progressCompleted / progressTotal) * 100)
       : 0;
 
-  const StepIndicator = () => (
-    <div className="flex items-center gap-2 px-1">
-      {[1, 2, 3].map((s) => (
-        <React.Fragment key={s}>
-          <div
-            className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-[10px] sm:text-xs font-black transition-all ${
-              step > s
-                ? "bg-green-600 text-white shadow-lg shadow-green-900/20"
-                : step === s
-                  ? "bg-blue-600 text-white ring-4 ring-blue-100 dark:ring-blue-900/30 shadow-lg shadow-blue-900/20"
-                  : "bg-gray-100 dark:bg-dark-bg text-gray-400"
-            }`}
-          >
-            {step > s ? <CheckCircle className="w-4 h-4" /> : s}
-          </div>
-          {s < 3 && (
-            <div
-              className={`flex-1 h-1 rounded-full transition-all ${step > s ? "bg-green-600" : step === s ? "bg-blue-100 dark:bg-dark-bg" : "bg-gray-100 dark:bg-dark-bg"}`}
-            />
-          )}
-        </React.Fragment>
-      ))}
-    </div>
+  const labelCls =
+    "block text-xs font-semibold text-gray-700 dark:text-dark-text mb-1.5";
+  const selectCls =
+    "w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-3 py-2 text-sm text-gray-900 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500";
+
+  const LinhaResumo = ({
+    ok = true,
+    children,
+  }: {
+    ok?: boolean;
+    children: React.ReactNode;
+  }) => (
+    <li className="flex items-start gap-2 text-sm text-gray-700 dark:text-dark-text">
+      {ok ? (
+        <CheckCircle2 className="h-4 w-4 mt-0.5 shrink-0 text-green-600" />
+      ) : (
+        <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0 text-amber-600" />
+      )}
+      <span>{children}</span>
+    </li>
   );
 
-  return (
-    <Modal
-      isOpen={isOpen}
-      onClose={step === 3 && !done ? () => {} : onClose}
-      title=""
-      size="lg"
-    >
-      <div className="space-y-6 sm:space-y-8 -mt-2">
-        {/* Header */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="p-2 bg-blue-50 dark:bg-blue-900/20 rounded-xl">
-                <Zap className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              </div>
-              <div>
-                <h2 className="text-sm font-black text-gray-800 dark:text-dark-text tracking-wide leading-none">
-                  Atribuição em Massa
-                </h2>
-                <p className="text-[9px] font-bold text-gray-400 dark:text-dark-text-secondary mt-1 tracking-wide">
-                  {step === 3 && done
-                    ? "Processo Finalizado"
-                    : `Etapa ${step} de 3`}
-                </p>
-              </div>
-            </div>
+  return createPortal(
+    <div className="fixed inset-0 z-[120] flex items-center justify-center p-4">
+      <div className="absolute inset-0 bg-black/50" onClick={fechar} />
+      <div className="relative bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] flex flex-col">
+        {/* Cabeçalho */}
+        <div className="flex items-start justify-between gap-3 px-5 py-4 border-b border-gray-100 dark:border-dark-border">
+          <div>
+            <h2 className="text-lg font-bold text-gray-900 dark:text-dark-text flex items-center gap-2">
+              <UserPlus className="h-5 w-5 text-blue-600" />
+              Atribuir cobrador
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-dark-text-secondary mt-0.5">
+              {plural(clientsList.length, "cliente selecionado", "clientes selecionados")}{" "}
+              · {plural(totalParcelas, "parcela", "parcelas")}
+            </p>
           </div>
-          <StepIndicator />
-        </div>
-
-        {/* Etapa 1 — Cobrador */}
-        {step === 1 && (
-          <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300">
-            <div>
-              <p className="text-[10px] font-black text-gray-400 dark:text-dark-text-secondary tracking-[0.2em] mb-3">
-                O que fazer com o cobrador?
-              </p>
-              <div className="grid grid-cols-1 gap-2.5">
-                {(["assign", "remove", "skip"] as CollectorAction[]).map(
-                  (action) => (
-                    <label
-                      key={action}
-                      className={`flex items-center gap-3 p-3.5 rounded-2xl border cursor-pointer transition-all ${
-                        collectorAction === action
-                          ? "border-blue-500 bg-blue-50/50 dark:bg-blue-900/20 ring-2 ring-blue-500/20"
-                          : "border-gray-100 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-bg/30"
-                      }`}
-                    >
-                      <div className="relative flex items-center justify-center">
-                        <input
-                          type="radio"
-                          name="collectorAction"
-                          value={action}
-                          checked={collectorAction === action}
-                          onChange={() => setCollectorAction(action)}
-                          className="h-4 w-4 accent-blue-600"
-                        />
-                      </div>
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          className={`p-1.5 rounded-lg ${
-                            action === "assign"
-                              ? "bg-blue-100 dark:bg-blue-900/30 text-blue-600"
-                              : action === "remove"
-                                ? "bg-red-100 dark:bg-red-900/30 text-red-600"
-                                : "bg-gray-100 dark:bg-gray-800 text-gray-500"
-                          }`}
-                        >
-                          {action === "assign" && (
-                            <UserPlus className="w-3.5 h-3.5" />
-                          )}
-                          {action === "remove" && (
-                            <UserMinus className="w-3.5 h-3.5" />
-                          )}
-                          {action === "skip" && (
-                            <Users className="w-3.5 h-3.5" />
-                          )}
-                        </div>
-                        <span className="text-xs font-black text-gray-700 dark:text-dark-text tracking-tight">
-                          {action === "assign"
-                            ? "Atribuir a um cobrador"
-                            : action === "remove"
-                              ? "Remover cobrador atual"
-                              : "Não alterar atribuição"}
-                        </span>
-                      </div>
-                    </label>
-                  ),
-                )}
-              </div>
-            </div>
-
-            {collectorAction === "assign" && (
-              <div className="animate-in fade-in zoom-in-95 duration-200">
-                <label className="block text-[10px] font-black text-gray-400 dark:text-dark-text-secondary tracking-[0.2em] mb-2">
-                  Selecionar Cobrador
-                </label>
-                <select
-                  id="bulk-collector"
-                  name="bulkCollector"
-                  value={selectedCollector}
-                  onChange={(e) => setSelectedCollector(e.target.value)}
-                  className="w-full px-4 py-3 text-xs font-black border border-gray-200 dark:border-dark-border rounded-2xl bg-gray-50 dark:bg-dark-bg focus:outline-none focus:ring-2 focus:ring-blue-500 tracking-wide"
-                >
-                  <option value="">SELECIONE UM COBRADOR...</option>
-                  <CobradorOptions
-                    cobradores={collectors}
-                    rotulo={(c) => c.name.toUpperCase()}
-                  />
-                </select>
-              </div>
-            )}
-
-            <button
-              type="button"
-              onClick={() => setStep(2)}
-              disabled={!canProceedStep1}
-              className="w-full flex items-center justify-center gap-2 py-3.5 bg-gray-900 dark:bg-blue-600 hover:bg-gray-800 dark:hover:bg-blue-700 disabled:opacity-30 disabled:cursor-not-allowed text-white text-[11px] font-black tracking-[0.2em] rounded-2xl shadow-xl transition-all active:scale-[0.98]"
-            >
-              Continuar <ChevronRight className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* Etapa 2 — Status */}
-        {step === 2 && (
-          <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-300">
-            <div>
-              <label className="block text-[10px] font-black text-gray-400 dark:text-dark-text-secondary tracking-[0.2em] mb-2">
-                Status das Parcelas
-              </label>
-              <select
-                id="bulk-status"
-                name="bulkStatus"
-                value={statusAction}
-                onChange={(e) => setStatusAction(e.target.value)}
-                className="w-full px-4 py-3 text-xs font-black border border-gray-200 dark:border-dark-border rounded-2xl bg-gray-50 dark:bg-dark-bg focus:outline-none focus:ring-2 focus:ring-blue-500 tracking-wide"
-              >
-                {statusOptions.map((o) => (
-                  <option key={o.value} value={o.value}>
-                    {o.label.toUpperCase()}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Resumo — Estilo Card Executivo */}
-            <div className="p-4 bg-gray-50 dark:bg-dark-bg rounded-2xl border border-gray-100 dark:border-dark-border shadow-inner">
-              <p className="text-[10px] font-black text-gray-400 tracking-[0.2em] mb-3 border-b border-gray-100 dark:border-dark-border pb-2">
-                Resumo da Operação
-              </p>
-              <div className="space-y-2">
-                <div className="flex justify-between items-center text-[10px] font-bold tracking-tight">
-                  <span className="text-gray-500">Clientes Afetados</span>
-                  <span className="font-black text-gray-900 dark:text-dark-text bg-white dark:bg-dark-bg-secondary px-2 py-0.5 rounded-lg border border-gray-100 dark:border-dark-border shadow-sm">
-                    {clientsList.length}
-                  </span>
-                </div>
-                {collectorAction !== "skip" && (
-                  <div className="flex justify-between items-center text-[10px] font-bold tracking-tight">
-                    <span className="text-gray-500">
-                      Lotes de Sincronização
-                    </span>
-                    <span className="font-black text-blue-600 bg-blue-50 dark:bg-blue-900/30 px-2 py-0.5 rounded-lg border border-blue-100 dark:border-blue-900/30">
-                      {Math.ceil(clientsList.length / 200)}
-                    </span>
-                  </div>
-                )}
-                {statusAction !== "skip" && (
-                  <div className="flex justify-between items-center text-[10px] font-bold tracking-tight">
-                    <span className="text-gray-500">
-                      Parcelas para Atualizar
-                    </span>
-                    <span className="font-black text-purple-600 bg-purple-50 dark:bg-purple-900/30 px-2 py-0.5 rounded-lg border border-purple-100 dark:border-purple-900/30">
-                      {clientsList.flatMap((c) => c.collections).length}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            <div className="flex gap-3">
-              <button
-                type="button"
-                onClick={() => setStep(1)}
-                className="flex items-center justify-center gap-1.5 px-4 py-3.5 border border-gray-200 dark:border-dark-border text-gray-500 hover:bg-gray-50 dark:hover:bg-dark-bg text-[10px] font-black tracking-wide rounded-2xl transition-all"
-              >
-                <ChevronLeft className="w-4 h-4" /> Voltar
-              </button>
-              <button
-                type="button"
-                onClick={handleConfirmClick}
-                className="flex-1 flex items-center justify-center gap-2 py-3.5 bg-green-600 hover:bg-green-700 text-white text-[11px] font-black tracking-[0.2em] rounded-2xl shadow-xl shadow-green-900/10 transition-all active:scale-[0.98]"
-              >
-                <Zap className="w-4 h-4 text-yellow-400" /> Confirmar Execução
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Etapa 3 — Progresso */}
-        {step === 3 && (
-          <div className="space-y-6 animate-in fade-in zoom-in-95 duration-300">
-            {/* Barra de progresso — Estilo Dashboard */}
-            <div className="space-y-3">
-              <div className="flex justify-between items-end">
-                <div>
-                  <span className="text-[10px] font-black text-gray-400 dark:text-dark-text-secondary tracking-[0.2em]">
-                    Status do Processamento
-                  </span>
-                  <p className="text-lg font-black text-gray-900 dark:text-dark-text leading-none mt-1">
-                    {done ? "100% Concluído" : "Sincronizando..."}
-                  </p>
-                </div>
-                <div className="text-right">
-                  <span
-                    className={`text-xs font-black px-2 py-1 rounded-lg tracking-tight ${done ? "bg-green-100 text-green-700" : "bg-blue-100 text-blue-700 animate-pulse"}`}
-                  >
-                    {done ? "OK" : `${pct}%`}
-                  </span>
-                </div>
-              </div>
-              <div className="w-full bg-gray-100 dark:bg-dark-bg rounded-full h-3 overflow-hidden p-0.5 border border-gray-200 dark:border-dark-border shadow-inner">
-                <div
-                  className={`h-full rounded-full transition-all duration-700 ease-out shadow-sm ${done ? "bg-green-500" : "bg-gradient-to-r from-blue-500 to-indigo-600 animate-pulse"}`}
-                  style={{ width: `${done ? 100 : pct}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Log — Estilo Terminal Minimalista */}
-            <div className="bg-gray-900 dark:bg-black rounded-2xl p-4 h-48 overflow-y-auto custom-scrollbar border border-gray-800 shadow-xl">
-              <div className="flex items-center gap-2 mb-3 border-b border-gray-800 pb-2">
-                <div className="flex gap-1.5">
-                  <div className="w-2 h-2 rounded-full bg-red-500/50" />
-                  <div className="w-2 h-2 rounded-full bg-amber-500/50" />
-                  <div className="w-2 h-2 rounded-full bg-green-500/50" />
-                </div>
-                <span className="text-[9px] font-black text-gray-600 tracking-wide ml-2">
-                  Operação em Lote
-                </span>
-              </div>
-              <div className="space-y-2">
-                {progressLog.map((entry, i) => (
-                  <div
-                    key={i}
-                    className="flex items-start gap-2 animate-in fade-in slide-in-from-left-2 duration-200"
-                  >
-                    <span className="text-[10px] font-bold text-gray-700 mt-0.5 font-mono">
-                      [
-                      {new Date().toLocaleTimeString([], {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                        second: "2-digit",
-                      })}
-                      ]
-                    </span>
-                    {entry.type === "ok" ? (
-                      <span className="text-green-400 mt-0.5 font-bold">✓</span>
-                    ) : entry.type === "warn" ? (
-                      <span className="text-amber-400 mt-0.5 font-bold">!</span>
-                    ) : (
-                      <span className="text-blue-400 mt-0.5 animate-pulse">
-                        »
-                      </span>
-                    )}
-                    <span className="text-[11px] text-gray-300 font-medium leading-relaxed">
-                      {entry.text}
-                    </span>
-                  </div>
-                ))}
-                {!done && (
-                  <div className="flex items-center gap-2">
-                    <Loader2 className="w-3 h-3 text-blue-500 animate-spin shrink-0" />
-                    <span className="text-[11px] text-gray-500 font-mono italic">
-                      Aguardando resposta do servidor...
-                    </span>
-                  </div>
-                )}
-                <div ref={logEndRef} />
-              </div>
-            </div>
-
-            {/* Done state */}
-            {done && (
-              <div className="flex items-center gap-3 p-4 bg-green-50 dark:bg-green-900/10 border border-green-100 dark:border-green-900/30 rounded-2xl animate-in fade-in zoom-in-95 duration-500">
-                <div className="p-2 bg-green-100 dark:bg-green-900/40 rounded-xl">
-                  <CheckCircle className="w-5 h-5 text-green-600 shrink-0" />
-                </div>
-                <div>
-                  <p className="text-xs font-black text-green-800 dark:text-green-400 tracking-tight">
-                    Sincronização Concluída
-                  </p>
-                  <p className="text-[10px] font-bold text-green-600/70 dark:text-green-400/70">
-                    {clientsList.length - foraCount} clientes atualizados na base de dados
-                    {foraCount > 0 && ` · ${foraCount} ficaram de fora`}
-                  </p>
-                </div>
-              </div>
-            )}
-
+          {fase !== "rodando" && (
             <button
               type="button"
               onClick={onClose}
-              disabled={!done}
-              className="w-full py-4 bg-gray-900 hover:bg-black disabled:opacity-30 disabled:cursor-not-allowed text-white text-[11px] font-black tracking-[0.2em] rounded-2xl transition-all shadow-xl active:scale-[0.98]"
+              className="p-1 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 dark:hover:bg-dark-bg"
+              aria-label="Fechar"
             >
-              Fechar Janela
+              <X className="h-5 w-5" />
             </button>
-          </div>
-        )}
-      </div>
+          )}
+        </div>
 
-      {/* Confirmação do que fazer com os agendamentos em aberto. Vai por
-          portal para o body: dentro do painel do Modal (que tem transform) o
-          "fixed inset-0" ficava preso ao painel, sem cobrir a tela inteira. */}
-      {showVisitPrompt &&
-        createPortal(
-          <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[60]">
-            <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl max-w-sm w-full p-6 shadow-2xl">
-              <div className="flex items-start gap-3 mb-5">
-                <div className="p-2.5 bg-amber-50 dark:bg-amber-900/20 rounded-xl shrink-0">
-                  <CalendarClock className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+        {/* Formulário */}
+        {fase === "form" && (
+          <>
+            <div className="flex-1 overflow-y-auto p-5 space-y-5">
+              <div>
+                <span className={labelCls}>Cobrador</span>
+                <div className="grid grid-cols-3 gap-2">
+                  {ACOES.map(({ value, label, icon: Icon }) => {
+                    const ativo = collectorAction === value;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        onClick={() => setCollectorAction(value)}
+                        aria-pressed={ativo}
+                        className={`flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-semibold transition-colors ${
+                          ativo
+                            ? value === "remove"
+                              ? "border-red-400 bg-red-50 text-red-700 dark:border-red-700 dark:bg-red-900/20 dark:text-red-300"
+                              : "border-blue-500 bg-blue-50 text-blue-700 dark:border-blue-600 dark:bg-blue-900/20 dark:text-blue-300"
+                            : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+                        }`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <div>
-                  <h3 className="text-base font-bold text-gray-900 dark:text-dark-text">
-                    Agendamentos em aberto
-                  </h3>
-                  <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1 leading-relaxed">
-                    Os clientes selecionados têm{" "}
-                    <span className="font-bold text-gray-700 dark:text-dark-text">
-                      {pendingVisitsCount}
-                    </span>{" "}
-                    agendamento{pendingVisitsCount === 1 ? "" : "s"} em aberto.{" "}
-                    {collectorAction === "remove" ? (
-                      <>
-                        Para remover o cobrador, {pendingVisitsCount === 1 ? "ele será cancelado" : "eles serão cancelados"}{" "}
-                        (motivo &ldquo;Troca de cobrador&rdquo;, fica no histórico).
-                      </>
-                    ) : (
-                      <>
-                        Deseja transferi-{pendingVisitsCount === 1 ? "lo" : "los"} junto para{" "}
-                        <span className="font-bold text-gray-700 dark:text-dark-text">
-                          {selectedCollectorName}
-                        </span>
-                        ?
-                      </>
-                    )}
+
+                {collectorAction === "assign" && (
+                  <select
+                    id="bulk-collector"
+                    name="bulkCollector"
+                    value={selectedCollector}
+                    onChange={(e) => setSelectedCollector(e.target.value)}
+                    className={`${selectCls} mt-2`}
+                  >
+                    <option value="">Escolha o cobrador…</option>
+                    <CobradorOptions cobradores={collectors} />
+                  </select>
+                )}
+                {collectorAction === "remove" && (
+                  <p className="mt-2 text-xs text-gray-500 dark:text-dark-text-secondary">
+                    Os clientes ficam sem cobrador.
                   </p>
-                  {collectorAction === "assign" && incompatibleVisitsCount > 0 && (
-                    <p className="text-xs text-amber-700 dark:text-amber-400 mt-2 leading-relaxed">
-                      {incompatibleVisitsCount === pendingVisitsCount
-                        ? "O canal desses agendamentos não serve para o novo cobrador: eles serão cancelados de qualquer forma."
-                        : `${incompatibleVisitsCount} deles têm canal que não serve para o novo cobrador e serão cancelados de qualquer forma.`}
-                    </p>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-col gap-2">
-                {collectorAction === "remove" ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => execute("cancelar")}
-                      className="w-full px-4 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-xl transition-all"
-                    >
-                      Remover e cancelar agendamentos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowVisitPrompt(false)}
-                      className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
-                    >
-                      Voltar
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => execute("transferir")}
-                      className="w-full px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-all"
-                    >
-                      Sim, transferir agendamentos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => execute("cancelar")}
-                      className="w-full px-4 py-2.5 bg-gray-100 dark:bg-dark-bg text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary transition-all"
-                    >
-                      Não, cancelar os agendamentos
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowVisitPrompt(false)}
-                      className="w-full px-4 py-2 text-gray-400 hover:text-gray-600 dark:hover:text-dark-text text-xs font-semibold transition-all"
-                    >
-                      Voltar
-                    </button>
-                  </>
                 )}
               </div>
+
+              {mostrarAgendamentos && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 dark:border-amber-700 dark:bg-amber-900/20 p-3 space-y-2.5">
+                  <div className="flex items-start gap-2 text-sm text-amber-900 dark:text-amber-200">
+                    <CalendarClock className="h-4 w-4 mt-0.5 shrink-0" />
+                    <span>
+                      <strong>
+                        {plural(pendingVisitsCount, "agendamento", "agendamentos")}
+                      </strong>{" "}
+                      em aberto com o cobrador atual.
+                    </span>
+                  </div>
+                  {collectorAction === "remove" ? (
+                    <p className="text-xs text-amber-800 dark:text-amber-300 pl-6">
+                      {pendingVisitsCount === 1 ? "Será cancelado" : "Serão cancelados"}{" "}
+                      (motivo &ldquo;Troca de cobrador&rdquo;, fica no histórico).
+                    </p>
+                  ) : (
+                    <div className="pl-6 space-y-1.5">
+                      {(
+                        [
+                          {
+                            v: "transferir",
+                            t: `Transferir para ${selectedCollectorName}`,
+                          },
+                          {
+                            v: "cancelar",
+                            t: "Cancelar (motivo “Troca de cobrador”)",
+                          },
+                        ] as const
+                      ).map((o) => (
+                        <label
+                          key={o.v}
+                          className="flex items-center gap-2 text-sm text-gray-800 dark:text-dark-text cursor-pointer"
+                        >
+                          <input
+                            type="radio"
+                            name="bulkAgendamentos"
+                            checked={agendamentos === o.v}
+                            onChange={() => setAgendamentos(o.v)}
+                            className="h-4 w-4 accent-blue-600"
+                          />
+                          {o.t}
+                        </label>
+                      ))}
+                      {agendamentos === "transferir" &&
+                        incompatibleVisitsCount > 0 && (
+                          <p className="text-xs text-amber-800 dark:text-amber-300">
+                            {incompatibleVisitsCount === pendingVisitsCount
+                              ? "O canal não serve para esse cobrador: será cancelado de qualquer forma."
+                              : `${incompatibleVisitsCount} com canal que não serve para esse cobrador ${incompatibleVisitsCount === 1 ? "será cancelado" : "serão cancelados"}.`}
+                          </p>
+                        )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label htmlFor="bulk-status" className={labelCls}>
+                  <Tag className="inline h-3.5 w-3.5 mr-1 -mt-0.5 text-gray-400" />
+                  Situação das parcelas
+                </label>
+                <select
+                  id="bulk-status"
+                  name="bulkStatus"
+                  value={statusAction}
+                  onChange={(e) => setStatusAction(e.target.value)}
+                  className={selectCls}
+                >
+                  {statusOptions.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
             </div>
-          </div>,
-          document.body,
+
+            <div className="flex justify-end gap-2 px-5 py-3 border-t border-gray-100 dark:border-dark-border">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-gray-200 dark:border-dark-border px-4 py-2 text-sm font-medium text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={execute}
+                disabled={!podeConfirmar}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-sm font-semibold text-white disabled:opacity-40 disabled:cursor-not-allowed ${
+                  collectorAction === "remove"
+                    ? "bg-red-600 hover:bg-red-700"
+                    : "bg-blue-600 hover:bg-blue-700"
+                }`}
+              >
+                {collectorAction === "remove" ? (
+                  <UserMinus className="h-4 w-4" />
+                ) : (
+                  <UserPlus className="h-4 w-4" />
+                )}
+                {collectorAction === "remove"
+                  ? "Remover cobrador"
+                  : collectorAction === "assign"
+                    ? "Atribuir"
+                    : "Alterar situação"}
+              </button>
+            </div>
+          </>
         )}
-    </Modal>
+
+        {/* Processando */}
+        {fase === "rodando" && (
+          <div className="p-6 space-y-3">
+            <div className="flex items-center gap-2 text-sm text-gray-700 dark:text-dark-text">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+              Salvando…
+            </div>
+            <div className="h-2 w-full rounded-full bg-gray-100 dark:bg-dark-bg overflow-hidden">
+              <div
+                className="h-full rounded-full bg-blue-600 transition-all duration-500"
+                style={{ width: `${Math.max(pct, 5)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Resultado */}
+        {fase === "fim" && resumo && (
+          <>
+            <div className="flex-1 overflow-y-auto p-5 space-y-3">
+              {resumo.erro ? (
+                <div className="flex items-start gap-2 rounded-lg bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+                  <AlertTriangle className="h-4 w-4 mt-0.5 shrink-0" />
+                  <span>Não foi possível concluir: {resumo.erro}</span>
+                </div>
+              ) : (
+                <ul className="space-y-2">
+                  {collectorAction !== "skip" && resumo.movidos > 0 && (
+                    <LinhaResumo>
+                      {collectorAction === "assign" ? (
+                        <>
+                          {plural(resumo.movidos, "cliente passou", "clientes passaram")}{" "}
+                          para <strong>{selectedCollectorName}</strong>
+                        </>
+                      ) : (
+                        <>
+                          {plural(resumo.movidos, "cliente ficou", "clientes ficaram")}{" "}
+                          sem cobrador
+                        </>
+                      )}
+                    </LinhaResumo>
+                  )}
+                  {resumo.transferidos > 0 && (
+                    <LinhaResumo>
+                      Agendamento transferido junto em{" "}
+                      {plural(resumo.transferidos, "cliente", "clientes")}
+                    </LinhaResumo>
+                  )}
+                  {resumo.cancelados > 0 && (
+                    <LinhaResumo>
+                      Agendamento cancelado em{" "}
+                      {plural(resumo.cancelados, "cliente", "clientes")}
+                    </LinhaResumo>
+                  )}
+                  {resumo.parcelasSituacao !== null && (
+                    <LinhaResumo>
+                      Situação alterada em{" "}
+                      {plural(resumo.parcelasSituacao, "parcela", "parcelas")}
+                    </LinhaResumo>
+                  )}
+                  {resumo.barrados.length > 0 && (
+                    <LinhaResumo ok={false}>
+                      {plural(
+                        resumo.barrados.length,
+                        "cliente não mudou",
+                        "clientes não mudaram",
+                      )}{" "}
+                      de cobrador (acordo ativo ou cancelamento de visita
+                      aguardando aprovação):
+                      <span className="block mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                        {resumo.barrados.join(", ")}
+                      </span>
+                    </LinhaResumo>
+                  )}
+                </ul>
+              )}
+            </div>
+            <div className="flex justify-end px-5 py-3 border-t border-gray-100 dark:border-dark-border">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg bg-gray-900 dark:bg-white px-4 py-2 text-sm font-semibold text-white dark:text-gray-900"
+              >
+                Fechar
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
   );
 };
 

@@ -14,6 +14,7 @@ import {
   CircleSlash,
   Scale,
   Building2,
+  UserPlus,
   Zap,
   Globe,
   FileText,
@@ -2394,33 +2395,31 @@ export const ClientAssignment = React.memo(
               : "translate-y-12 scale-95 opacity-0 pointer-events-none"
           }`}
         >
-          <div className="bg-slate-900/95 dark:bg-slate-950/95 backdrop-blur-md text-white p-2.5 sm:px-5 sm:py-3.5 rounded-2xl shadow-2xl flex items-center justify-between sm:justify-start gap-3 sm:gap-6 border border-white/10 dark:border-white/5 overflow-hidden">
-            <div className="flex items-center gap-2 sm:gap-3 pr-3 sm:pr-6 border-r border-white/10 dark:border-white/5">
-              <div className="bg-blue-600 text-white w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center font-bold text-xs sm:text-sm shadow-md shadow-blue-500/25">
+          <div className="bg-white dark:bg-dark-bg-secondary border border-gray-200 dark:border-dark-border rounded-2xl shadow-xl p-2 sm:pl-4 sm:pr-2 flex items-center justify-between sm:justify-start gap-3 sm:gap-5">
+            <div className="flex items-center gap-2">
+              <span className="min-w-[1.75rem] h-7 px-2 rounded-full bg-blue-600 text-white text-xs font-bold flex items-center justify-center">
                 {selectedClients.size}
-              </div>
-              <span className="text-[11px] sm:text-sm font-semibold text-white tracking-wide whitespace-nowrap hidden min-[400px]:inline">
+              </span>
+              <span className="text-sm font-medium text-gray-700 dark:text-dark-text whitespace-nowrap hidden min-[400px]:inline">
                 {selectedClients.size === 1
                   ? "cliente selecionado"
                   : "clientes selecionados"}
               </span>
             </div>
 
-            <div className="flex items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 onClick={() => setSelectedClients(new Set())}
-                className="px-3 py-2 text-[11px] sm:text-sm font-semibold text-slate-300 hover:text-white transition-colors tracking-wide underline underline-offset-4 decoration-white/10 hover:decoration-white/30"
+                className="rounded-lg px-3 py-2 text-sm font-medium text-gray-600 dark:text-dark-text-secondary hover:bg-gray-100 dark:hover:bg-dark-bg transition-colors"
               >
                 Limpar
               </button>
               <button
                 onClick={() => setShowBulkModal(true)}
-                className="flex items-center gap-1.5 sm:gap-2 px-4 sm:px-6 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-xl transition-all shadow-lg active:scale-95"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 px-4 py-2 text-sm font-semibold text-white transition-colors"
               >
-                <Zap className="w-3.5 h-3.5 text-yellow-400 shrink-0 fill-yellow-400" />
-                <span className="text-[11px] sm:text-sm font-semibold tracking-wide whitespace-nowrap">
-                  Atribuir Cobrador
-                </span>
+                <UserPlus className="h-4 w-4 shrink-0" />
+                <span className="whitespace-nowrap">Atribuir cobrador</span>
               </button>
             </div>
           </div>
