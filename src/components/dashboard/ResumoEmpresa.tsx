@@ -542,7 +542,7 @@ export const CardClientes: React.FC<{
         {
           qtd: c.comAgendamentoAtrasado,
           valor: fmtNum(c.comAgendamentoAtrasado),
-          rotulo: "agendamento esquecido",
+          rotulo: "agendamento atrasado",
           tom: "orange",
           hint: "Têm parcela vencida e o agendamento já passou da data sem registro: registre ou remarque",
         },
@@ -875,9 +875,9 @@ export const CardAgenda: React.FC<{
               {
                 qtd: a.atrasados,
                 valor: fmtNum(a.atrasados),
-                rotulo: "data já passou",
+                rotulo: "atrasados",
                 tom: "orange",
-                hint: "Ninguém registrou: registre ou remarque",
+                hint: "A data já passou e ninguém registrou: registre ou remarque",
               },
               {
                 qtd: a.faltamHoje,
