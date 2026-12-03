@@ -3,7 +3,8 @@ import { ChevronDown } from "lucide-react";
 
 /**
  * <ul> com altura fixa e rolagem interna que avisa quando ha mais itens
- * embaixo: esmaecido no fim da lista + seta (clicavel, desce um pouco).
+ * embaixo: esmaecido leve no fim da lista + seta que pulsa devagar
+ * (clicavel, desce um pouco).
  * O aviso some quando a lista chega ao fim ou nao precisa rolar.
  */
 export default function ListaRolavel({
@@ -48,16 +49,16 @@ export default function ListaRolavel({
         {children}
       </ul>
       {temMais && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-12 items-end justify-center bg-gradient-to-t from-white via-white/80 to-transparent pb-1 dark:from-dark-bg-secondary dark:via-dark-bg-secondary/80">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-8 items-end justify-center bg-gradient-to-t from-white/90 to-transparent dark:from-dark-bg-secondary/90">
           <button
             type="button"
             aria-label="Ver mais abaixo"
             onClick={() =>
               ref.current?.scrollBy({ top: 120, behavior: "smooth" })
             }
-            className="pointer-events-auto flex h-6 w-6 items-center justify-center rounded-full border border-gray-200 bg-white text-gray-500 shadow-sm hover:text-indigo-700 dark:border-dark-border dark:bg-dark-bg-tertiary"
+            className="pointer-events-auto flex h-5 w-8 items-center justify-center text-gray-400 hover:text-indigo-600 dark:text-dark-text-secondary"
           >
-            <ChevronDown className="h-4 w-4 animate-bounce" />
+            <ChevronDown className="h-4 w-4 animate-[pulse_2.4s_ease-in-out_infinite]" />
           </button>
         </div>
       )}
