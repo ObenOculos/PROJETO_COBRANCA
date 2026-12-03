@@ -1905,65 +1905,94 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           </Aviso>
                         </div>
                       )}
-                      {qtdMarcadas > 0 &&
-                        modoParcelas &&
-                        encargoMarcadas > 0.009 &&
-                        jurosInformado <= 0 && (
-                          <div className="mt-2 space-y-2 text-sm">
-                            <div className="text-gray-600 dark:text-dark-text-secondary">
-                              {dataPagamento === hoje
-                                ? "A cobrar hoje"
-                                : `A cobrar em ${dataPagamento.split("-").reverse().join("/")}`}{" "}
-                              <strong className="text-gray-900 dark:text-dark-text tabular-nums">
-                                {formatCurrency(
-                                  round2(
-                                    alocacao.somaParcelas + encargoMarcadas,
-                                  ),
-                                )}
-                              </strong>
-                              <span
-                                className="ml-1 text-xs text-amber-700 dark:text-amber-400 whitespace-nowrap"
-                                title={`Multa e juros de atraso calculados pela regra do sistema da loja, ${ateDataPagamento}`}
-                              >
-                                · {formatCurrency(alocacao.somaParcelas)} +{" "}
-                                {formatCurrency(encargoMarcadas)} multa/juros
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                onClick={receberComEncargo}
-                                className="px-3 py-1.5 text-xs font-medium rounded-full border border-indigo-300 bg-indigo-600 text-white hover:bg-indigo-700"
-                              >
-                                Recebi{" "}
-                                {formatCurrency(
-                                  round2(
-                                    alocacao.somaParcelas + encargoMarcadas,
-                                  ),
-                                )}{" "}
-                                com multa e juros
-                              </button>
-                              {/* So quando o valor ainda nao e o das parcelas. */}
-                              {Math.abs(
-                                amountToDistribute - alocacao.somaParcelas,
-                              ) > 0.009 && (
-                              <button
-                                type="button"
-                                onClick={receberSemEncargo}
-                                className="px-3 py-1.5 text-xs font-medium rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                              >
-                                Recebi só {formatCurrency(alocacao.somaParcelas)}
-                              </button>
-                              )}
-                            </div>
-                          </div>
-                        )}
-                      {qtdMarcadas > 0 &&
-                        !(
+                      {(() => {
+                        if (qtdMarcadas === 0) return null;
+                        // Com multa/juros da regra da loja: dois cartoes para
+                        // escolher (com x so as parcelas), que preenchem o valor.
+                        // Juros acordados diferentes caem no bloco simples.
+                        const cartoes =
                           modoParcelas &&
                           encargoMarcadas > 0.009 &&
-                          jurosInformado <= 0
-                        ) && (
+                          (jurosInformado <= 0 ||
+                            Math.abs(jurosInformado - encargoMarcadas) <= 0.009);
+                        if (cartoes) {
+                          const totalCom = round2(
+                            alocacao.somaParcelas + encargoMarcadas,
+                          );
+                          const igual = (v: number) =>
+                            Math.abs(amountToDistribute - v) <= 0.009;
+                          const opcoes = [
+                            {
+                              chave: "com",
+                              rotulo: "Com multa e juros",
+                              valor: totalCom,
+                              detalhe: `+ ${formatCurrency(encargoMarcadas)}`,
+                              dica: `${formatCurrency(alocacao.somaParcelas)} das parcelas + ${formatCurrency(encargoMarcadas)} de multa e juros pela regra do sistema da loja, ${ateDataPagamento}`,
+                              marcado: jurosInformado > 0 && igual(totalCom),
+                              escolher: receberComEncargo,
+                            },
+                            {
+                              chave: "sem",
+                              rotulo: "Só as parcelas",
+                              valor: alocacao.somaParcelas,
+                              detalhe: "sem multa e juros",
+                              dica: "Multa e juros sem cobrar só com autorização do gestor",
+                              marcado:
+                                jurosInformado <= 0 &&
+                                igual(alocacao.somaParcelas),
+                              escolher: receberSemEncargo,
+                            },
+                          ];
+                          return (
+                            <div
+                              role="radiogroup"
+                              aria-label="O que o cliente pagou"
+                              className="mt-2 grid grid-cols-2 gap-2"
+                            >
+                              {opcoes.map((o) => (
+                                <button
+                                  key={o.chave}
+                                  type="button"
+                                  role="radio"
+                                  aria-checked={o.marcado}
+                                  title={o.dica}
+                                  onClick={o.escolher}
+                                  className={`flex items-start gap-2 rounded-xl border p-2.5 text-left transition-colors ${
+                                    o.marcado
+                                      ? "border-indigo-500 bg-indigo-50 ring-1 ring-indigo-500 dark:bg-indigo-900/20"
+                                      : "border-gray-200 hover:border-indigo-300 dark:border-dark-border"
+                                  }`}
+                                >
+                                  <span
+                                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${
+                                      o.marcado
+                                        ? "border-indigo-600"
+                                        : "border-gray-300"
+                                    }`}
+                                  >
+                                    {o.marcado && (
+                                      <span className="h-2 w-2 rounded-full bg-indigo-600" />
+                                    )}
+                                  </span>
+                                  <span className="min-w-0">
+                                    <span className="block text-xs text-gray-600 dark:text-dark-text-secondary">
+                                      {o.rotulo}
+                                    </span>
+                                    <span className="block text-base font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                                      {formatCurrency(o.valor)}
+                                    </span>
+                                    <span
+                                      className={`block text-xs ${o.chave === "com" ? "text-amber-700 dark:text-amber-400" : "text-gray-400"}`}
+                                    >
+                                      {o.detalhe}
+                                    </span>
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          );
+                        }
+                        return (
                         <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
                           <span className="text-gray-600 dark:text-dark-text-secondary">
                             A cobrar{" "}
@@ -1994,7 +2023,8 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             </button>
                           )}
                         </div>
-                      )}
+                        );
+                      })()}
                     </div>
                   )}
 
