@@ -25,6 +25,11 @@ import { useAuth } from "../../contexts/AuthContext";
 import { isCollectorType, UserType } from "../../types";
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
 import { useClientesAcionados } from "../../hooks/useClientesAcionados";
+import {
+  AGENDA_VAZIA,
+  somarAgendas,
+  useAgendaPeriodo,
+} from "../../hooks/useAgendaPeriodo";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import SortTh from "../common/SortTh";
 import ModoVisualizacao, { Modo } from "../common/ModoVisualizacao";
@@ -438,6 +443,9 @@ const CollectorsSummary: React.FC<{
   // trabalho do cobrador de carteira -- e ela so conta contato que estava
   // agendado, o que quase nunca acontece na Fila de Cobranca.
   const { acionados } = useClientesAcionados(dateFrom, dateTo);
+  // Agendados (03/12): total em aberto (agora) + o periodo do filtro, no
+  // card Clientes.
+  const { agenda } = useAgendaPeriodo(dateFrom, dateTo);
   const { atendimentos, erro: atendimentosErro } = useAtendimentosPeriodo(
     dateFrom,
     dateTo,
@@ -1448,7 +1456,29 @@ const CollectorsSummary: React.FC<{
                 )}
               />
               <div className="col-span-full">
-                <CardClientes r={resumoCobradores} cobrador faixa />
+                <CardClientes
+                  r={resumoCobradores}
+                  cobrador
+                  faixa
+                  agenda={{
+                    a: agenda
+                      ? somarAgendas(
+                          rows.map((r) => agenda.get(r.id) ?? AGENDA_VAZIA),
+                        )
+                      : null,
+                    de: dateFrom,
+                    ate: dateTo,
+                  }}
+                  agendaPorCobrador={
+                    agenda
+                      ? rows.map((r) => ({
+                          id: r.id,
+                          nome: r.name,
+                          a: agenda.get(r.id) ?? AGENDA_VAZIA,
+                        }))
+                      : undefined
+                  }
+                />
               </div>
             </div>
           )}
@@ -1581,7 +1611,19 @@ const CollectorsSummary: React.FC<{
                       )}
                     />
                     <div className="sm:col-span-2">
-                      <CardClientes r={row.resumo} cobrador faixa faixaEmpilhada />
+                      <CardClientes
+                        r={row.resumo}
+                        cobrador
+                        faixa
+                        faixaEmpilhada
+                        agenda={{
+                          a: agenda
+                            ? (agenda.get(row.id) ?? AGENDA_VAZIA)
+                            : null,
+                          de: dateFrom,
+                          ate: dateTo,
+                        }}
+                      />
                     </div>
                     {carteiraAuto.regrasPor.has(row.id) &&
                       (() => {

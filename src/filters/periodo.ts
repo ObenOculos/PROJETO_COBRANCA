@@ -14,6 +14,7 @@
 export type PeriodoPreset =
   | "month-atual"
   | "today"
+  | "ontem"
   | "7d"
   | "15d"
   | "mes-passado"
@@ -24,6 +25,8 @@ export type PeriodoPreset =
 export const PERIODO_PRESETS: { key: PeriodoPreset; label: string }[] = [
   { key: "month-atual", label: "Mês atual" },
   { key: "today", label: "Hoje" },
+  // 03/12: Agendados/acionados de ontem pelo mesmo filtro (pedido do gestor).
+  { key: "ontem", label: "Ontem" },
   { key: "7d", label: "7 dias" },
   { key: "15d", label: "15 dias" },
   { key: "mes-passado", label: "Mês passado" },
@@ -69,6 +72,10 @@ export const periodoDoPreset = (
       return { de: inicioDoMes(hoje), ate: fimDoMes(hoje) };
     case "today":
       return { de: hoje, ate: hoje };
+    case "ontem": {
+      const ontem = addDiasStr(hoje, -1);
+      return { de: ontem, ate: ontem };
+    }
     case "7d":
       return { de: addDiasStr(hoje, -6), ate: hoje };
     case "15d":

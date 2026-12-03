@@ -110,6 +110,7 @@ import { AdiamentoDoDia, useFilaAdiamentos } from "../../hooks/useFilaAdiamentos
 import { EsperaFila, useFilaEspera } from "../../hooks/useFilaEspera";
 import { textoEsperaFila } from "../../config/reincidencia";
 import { useFilaLote } from "../../hooks/useFilaLote";
+import { useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { comRetentativa } from "../../utils/supabaseRetry";
 
 import LogContactModal from "./LogContactModal";
@@ -3575,52 +3576,77 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
     </div>
   );
 
-  const VisitsCardContent = () => (
-    <div className="space-y-2">
-      <div className="flex items-center justify-between text-sm">
-        <div className="flex items-center gap-1">
-          <Sun className="w-3 h-3 text-yellow-500" />
-          <span className="text-gray-600 dark:text-dark-text-secondary transition-colors duration-300">
-            Hoje
-          </span>
-        </div>
-        <span className="font-medium text-yellow-600 dark:text-yellow-400 transition-colors duration-300">
-          {stats.visitStats.today}
-        </span>
-      </div>
+  // 03/12: "Hoje / Realizadas / Agendadas" sem dizer de quando confundia
+  // (queixa do gestor e dos cobradores). Agora: agendadas para hoje e
+  // feitas, e o total em aberto com os atrasados (RPC agenda_periodo).
+  const VisitsCardContent = () => {
+    const a = minhaAgendaHoje;
+    const n = (v: number | undefined) =>
+      agendaHoje === null ? "…" : (v ?? 0).toLocaleString("pt-BR");
+    const linhas: {
+      icone: React.ElementType;
+      corIcone: string;
+      rotulo: string;
+      valor: string;
+      corValor: string;
+      dica: string;
+    }[] = [
+      {
+        icone: Sun,
+        corIcone: "text-yellow-500",
+        rotulo: "Agendadas para hoje",
+        valor: n(a?.periodoTotal),
+        corValor: "text-gray-900 dark:text-dark-text",
+        dica: "Visitas com data de hoje",
+      },
+      {
+        icone: CheckCircle,
+        corIcone: "text-green-500",
+        rotulo: "Feitas hoje",
+        valor: n(a?.periodoFeitos),
+        corValor: "text-green-600 dark:text-green-400",
+        dica: "Das agendadas para hoje, quantas já foram registradas",
+      },
+      {
+        icone: AlertTriangle,
+        corIcone: "text-red-500",
+        rotulo: "Atrasadas",
+        valor: n(a?.atrasados),
+        corValor:
+          (a?.atrasados ?? 0) > 0
+            ? "text-red-600 dark:text-red-400"
+            : "text-gray-900 dark:text-dark-text",
+        dica: "A data já passou e não foi registrada: registre ou remarque",
+      },
+    ];
+    return (
+      <div className="space-y-2">
+        {linhas.map((l) => (
+          <div
+            key={l.rotulo}
+            title={l.dica}
+            className="flex items-center justify-between text-sm"
+          >
+            <div className="flex items-center gap-1">
+              <l.icone className={`w-3 h-3 ${l.corIcone}`} />
+              <span className="text-gray-600 dark:text-dark-text-secondary">
+                {l.rotulo}
+              </span>
+            </div>
+            <span className={`font-medium tabular-nums ${l.corValor}`}>
+              {l.valor}
+            </span>
+          </div>
+        ))}
 
-      <div className="flex items-center justify-between text-sm">
-        <div className="flex items-center gap-1">
-          <CheckCircle className="w-3 h-3 text-green-500" />
-          <span className="text-gray-600 dark:text-dark-text-secondary transition-colors duration-300">
-            Realizadas
-          </span>
-        </div>
-        <span className="font-medium text-green-600 dark:text-green-400 transition-colors duration-300">
-          {stats.visitStats.completed}
-        </span>
-      </div>
-
-      <div className="flex items-center justify-between text-sm">
-        <div className="flex items-center gap-1">
-          <Calendar className="w-3 h-3 text-blue-500" />
-          <span className="text-gray-600 dark:text-dark-text-secondary transition-colors duration-300">
-            Agendadas
-          </span>
-        </div>
-        <span className="font-medium text-blue-600 dark:text-blue-400 transition-colors duration-300">
-          {stats.visitStats.scheduled}
-        </span>
-      </div>
-
-      <div className="pt-2 border-t border-gray-100 dark:border-dark-border transition-colors duration-300">
-        <div className="text-xs text-gray-500 dark:text-dark-text-secondary transition-colors duration-300">
-          {stats.visitStats.scheduled + stats.visitStats.completed} visitas no
-          total
+        <div className="pt-2 border-t border-gray-100 dark:border-dark-border">
+          <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
+            {n(a?.emAberto)} agendadas em aberto no total
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   const ClientsByCityCardContent = () => {
     const sortedCities = useMemo(() => {
@@ -3758,6 +3784,17 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
     user?.type === "internal_collector" ||
     user?.type === "third_party_collector" ||
     user?.type === "legal_collector";
+
+  // Agendados de hoje do externo (03/12), no card Visitas. O de carteira ve
+  // os dele no Meu desempenho (pela janela Hoje/Ontem/Semana/Mes).
+  const hojeAgenda = todayLocalStr();
+  const { agenda: agendaHoje } = useAgendaPeriodo(
+    hojeAgenda,
+    hojeAgenda,
+    !isWalletCollector && user?.id ? user.id : "",
+    versaoRegistros,
+  );
+  const minhaAgendaHoje = user?.id ? agendaHoje?.get(user.id) : undefined;
 
   // Calcular métricas gamificadas
   const { metrics: periodMetrics, goals } = useMemo(

@@ -1,20 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  CalendarCheck,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
   Gauge,
-  Users,
+  PhoneCall,
+  Target,
   Wallet,
 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { formatCurrency } from "../../utils/formatters";
 import { addDaysLocalStr, todayLocalStr } from "../../config/visitStatus";
-import SummaryCard from "../common/SummaryCard";
+import SummaryCard, { SummaryCardRow } from "../common/SummaryCard";
 import { valorRecebidoTotal } from "../../filters/sales";
 import { inadimplenciaDe, formatarInadimplencia } from "../../filters/inadimplencia";
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
+import { useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
+import { ritmoDaMeta, StatusRitmo } from "../../filters/ritmoMeta";
 import { Collection } from "../../types";
 
 /**
@@ -67,6 +71,26 @@ const nomeMes = (mes: string): string => {
 /** "YYYY-MM-DD" -> "DD/MM" (sem Date -- evita fuso, CLAUDE.md). */
 const fmtDiaBr = (dia: string): string =>
   `${dia.slice(8, 10)}/${dia.slice(5, 7)}`;
+
+/** Ritmo da meta (filters/ritmoMeta): seta + cor, entendido sem ler. */
+const SETA_RITMO: Record<StatusRitmo, string> = {
+  batida: "✓",
+  bom: "▲",
+  regular: "■",
+  ruim: "▼",
+};
+const TOM_RITMO: Record<StatusRitmo, "green" | "amber" | "red"> = {
+  batida: "green",
+  bom: "green",
+  regular: "amber",
+  ruim: "red",
+};
+const ROTULO_RITMO: Record<StatusRitmo, string> = {
+  batida: "Meta batida",
+  bom: "Ritmo bom",
+  regular: "Ritmo regular",
+  ruim: "Ritmo ruim",
+};
 
 interface Props {
   userId: string;
@@ -216,17 +240,22 @@ const MeuDesempenho: React.FC<Props> = ({
       ? ontem
       : hoje;
 
-  // Cada busca guarda o periodo a que pertence: ao trocar Hoje/Ontem/mes, o
-  // total so aparece quando as duas buscas do periodo NOVO chegaram -- antes
-  // somava os pagamentos do app (recalculados na hora) com acordos/atribuidos
-  // do periodo anterior e o valor "passeava" (achado 2026-11-18).
-  const periodo = `${inicioFiltro}|${fimFiltro}`;
+
+  // Faixa buscada: o periodo escolhido E o mes atual (03/12): a meta do mes,
+  // a meta de hoje e o ritmo aparecem em qualquer janela, nao so em "Mes".
+  const buscaDe = inicioFiltro < inicioMes ? inicioFiltro : inicioMes;
+  const buscaAte = fimFiltro > hoje ? fimFiltro : hoje;
+  const faixaBusca = `${buscaDe}|${buscaAte}`;
 
   // Parcelas de acordo pagas (acordo_pagamentos nao passa por
   // sale_payments -- ver "Recuperacao do Mes" no CollectorDashboard).
+  // Cada busca guarda a faixa a que pertence: ao trocar Hoje/Ontem/mes, o
+  // total so aparece quando as duas buscas da faixa NOVA chegaram -- antes
+  // somava os pagamentos do app (recalculados na hora) com acordos/atribuidos
+  // da faixa anterior e o valor "passeava" (achado 2026-11-18).
   const [acordoPagos, setAcordoPagos] = useState<{
-    periodo: string;
-    total: number;
+    faixa: string;
+    linhas: { dia: string; valor: number }[];
   } | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -235,25 +264,28 @@ const MeuDesempenho: React.FC<Props> = ({
         .from("acordo_pagamentos")
         .select("valor_pago, data_pagamento")
         .eq("collector_id", userId)
-        .gte("data_pagamento", inicioFiltro)
-        .lte("data_pagamento", fimFiltro);
+        .gte("data_pagamento", buscaDe)
+        .lte("data_pagamento", buscaAte);
       if (error) {
         console.error("Erro ao buscar pagamentos de acordo:", error);
         // Como antes: conta 0 desta fonte (nao trava o card em "…").
-        if (!cancelled) setAcordoPagos({ periodo: `${inicioFiltro}|${fimFiltro}`, total: 0 });
+        if (!cancelled) setAcordoPagos({ faixa: `${buscaDe}|${buscaAte}`, linhas: [] });
         return;
       }
       if (!cancelled) {
         setAcordoPagos({
-          periodo: `${inicioFiltro}|${fimFiltro}`,
-          total: (data || []).reduce((s, p) => s + Number(p.valor_pago), 0),
+          faixa: `${buscaDe}|${buscaAte}`,
+          linhas: (data || []).map((p) => ({
+            dia: (p.data_pagamento || "").slice(0, 10),
+            valor: Number(p.valor_pago) || 0,
+          })),
         });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [userId, versaoRegistros, inicioFiltro, fimFiltro]);
+  }, [userId, versaoRegistros, buscaDe, buscaAte]);
 
   // Item 66, etapa 3: pagamento que o cliente fez na loja/banco, atribuido ao
   // cobrador (pedido dele ou excecao do gestor) -- nao passa por
@@ -262,8 +294,8 @@ const MeuDesempenho: React.FC<Props> = ({
   // valor_recebido atual); some se o ERP desfizer a baixa -- migration
   // 20261117000007).
   const [atribuicoesPagas, setAtribuicoesPagas] = useState<{
-    periodo: string;
-    total: number;
+    faixa: string;
+    linhas: { dia: string; valor: number }[];
   } | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -272,46 +304,54 @@ const MeuDesempenho: React.FC<Props> = ({
         .from("atribuicoes_pagamento_vigentes")
         .select("valor_vigente, data_pagamento")
         .eq("solicitado_por_id", userId)
-        .gte("data_pagamento", inicioFiltro)
-        .lte("data_pagamento", fimFiltro);
+        .gte("data_pagamento", buscaDe)
+        .lte("data_pagamento", buscaAte);
       if (error) {
         console.error("Erro ao buscar pagamentos atribuídos (pago na loja):", error);
-        if (!cancelled) setAtribuicoesPagas({ periodo: `${inicioFiltro}|${fimFiltro}`, total: 0 });
+        if (!cancelled) setAtribuicoesPagas({ faixa: `${buscaDe}|${buscaAte}`, linhas: [] });
         return;
       }
       if (!cancelled) {
         setAtribuicoesPagas({
-          periodo: `${inicioFiltro}|${fimFiltro}`,
-          total: (data || []).reduce(
-            (s, p) => s + (Number(p.valor_vigente) || 0),
-            0,
-          ),
+          faixa: `${buscaDe}|${buscaAte}`,
+          linhas: (data || []).map((p) => ({
+            dia: (p.data_pagamento || "").slice(0, 10),
+            valor: Number(p.valor_vigente) || 0,
+          })),
         });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [userId, versaoRegistros, inicioFiltro, fimFiltro]);
+  }, [userId, versaoRegistros, buscaDe, buscaAte]);
 
-  // null = ainda buscando o periodo atual (mostra "…" pulsando, nunca uma
-  // soma parcial).
-  const recebidoPeriodo = useMemo((): number | null => {
+  // Recebido de `de` a `ate` (app + acordo + pago na loja atribuido). null =
+  // ainda buscando a faixa atual (mostra "…" pulsando, nunca soma parcial).
+  const recebidoEntre = useMemo(() => {
     if (
-      acordoPagos?.periodo !== periodo ||
-      atribuicoesPagas?.periodo !== periodo
+      acordoPagos?.faixa !== faixaBusca ||
+      atribuicoesPagas?.faixa !== faixaBusca
     ) {
       return null;
     }
-    const doApp = salePayments
-      .filter((p) => {
-        if (p.collectorId !== userId) return false;
-        const data = (p.paymentDate || "").slice(0, 10);
-        return data >= inicioFiltro && data <= fimFiltro;
-      })
-      .reduce((s, p) => s + valorRecebidoTotal(p), 0);
-    return doApp + acordoPagos.total + atribuicoesPagas.total;
-  }, [salePayments, acordoPagos, atribuicoesPagas, periodo, userId, inicioFiltro, fimFiltro]);
+    const meus = salePayments
+      .filter((p) => p.collectorId === userId)
+      .map((p) => ({
+        dia: (p.paymentDate || "").slice(0, 10),
+        valor: valorRecebidoTotal(p),
+      }));
+    const todas = [...meus, ...acordoPagos.linhas, ...atribuicoesPagas.linhas];
+    return (de: string, ate: string): number =>
+      todas
+        .filter((l) => l.dia >= de && l.dia <= ate)
+        .reduce((s, l) => s + l.valor, 0);
+  }, [salePayments, acordoPagos, atribuicoesPagas, faixaBusca, userId]);
+  const recebidoPeriodo = recebidoEntre
+    ? recebidoEntre(inicioFiltro, fimFiltro)
+    : null;
+  const recebidoMes = recebidoEntre ? recebidoEntre(inicioMes, hoje) : null;
+  const recebidoHoje = recebidoEntre ? recebidoEntre(hoje, hoje) : null;
   const recebidoTexto =
     recebidoPeriodo === null ? "…" : formatCurrency(recebidoPeriodo, false);
 
@@ -326,23 +366,34 @@ const MeuDesempenho: React.FC<Props> = ({
     versaoRegistros,
   );
   const meusAtendimentos = atendimentos?.get(userId);
+  // Agendados (03/12): os do periodo da janela (Hoje, Ontem, Semana, Mes)
+  // no card Desempenho, junto dos clientes acionados; o total em aberto
+  // (agora) no card Numero de clientes.
+  const { agenda } = useAgendaPeriodo(
+    inicioFiltro,
+    fimFiltro,
+    userId,
+    versaoRegistros,
+  );
+  const minhaAgenda = agenda ? agenda.get(userId) : undefined;
+  const agendaCarregando = agenda === null;
   // `n` indefinido so enquanto carrega/falha (mostra "…"/"erro" em vez de 0,
   // que pareceria "nao fiz nada").
   const atendimentosValor = (n: number | undefined): string =>
     atendimentosErro ? "erro" : atendimentos === null ? "…" : String(n ?? 0);
-  const atendimentosHint = (): string => {
-    if (atendimentosErro) return "falha ao carregar";
-    if (atendimentos === null) return "carregando";
-    const conversaram = meusAtendimentos?.conversaram ?? 0;
-    return `${conversaram} ${conversaram === 1 ? "conversou" : "conversaram"}`;
-  };
 
-  const temMeta = janela === "mes" && metaMes > 0;
-  const progresso = temMeta
-    ? Math.min(((recebidoPeriodo ?? 0) / metaMes) * 100, 100)
-    : 0;
-  const falta = Math.max(0, metaMes - (recebidoPeriodo ?? 0));
-
+  // Ritmo da meta do mes ATUAL (03/12): aparece em qualquer janela.
+  const ritmo =
+    metaMes > 0 && recebidoMes !== null
+      ? ritmoDaMeta(metaMes, recebidoMes, hoje, recebidoHoje ?? 0)
+      : null;
+  // Barra do card Minha meta: no "Hoje" e a meta do dia; no "Mes", a do mes.
+  const barraMeta =
+    ritmo && janela === "dia" && ritmo.metaHoje > 0
+      ? Math.min((ritmo.recebidoHoje / ritmo.metaHoje) * 100, 100)
+      : ritmo && janela === "mes"
+        ? Math.min((ritmo.recebido / ritmo.meta) * 100, 100)
+        : null;
   const inad = useMemo(() => inadimplenciaDe(myCollections), [myCollections]);
   const valorTotal = carteira.vencido + carteira.aVencer;
 
@@ -369,6 +420,53 @@ const MeuDesempenho: React.FC<Props> = ({
           ? "últimos 7 dias"
           : "no mês";
 
+  // 03/12 (usuario: "informacao segmentada aqui e acola"): cada card
+  // responde a UMA pergunta. Minha meta e O que eu fiz seguem o periodo
+  // escolhido no topo; Minha carteira e Minha agenda sao sempre "agora".
+  const ag = minhaAgenda;
+  const agN = (n: number | undefined): string =>
+    agendaCarregando ? "…" : fmtNum(n ?? 0);
+  const linhasMeta = (): SummaryCardRow[] => {
+    if (metaMes <= 0) return [{ label: "Meta do mês", value: "não definida" }];
+    if (!ritmo) return [{ label: "Meta do mês", value: "…", loading: true }];
+    if (ritmo.status === "batida") {
+      return [
+        { label: "Meta do mês", value: formatCurrency(metaMes, false) },
+        { label: "Meta", value: "atingida", tone: "green" },
+      ];
+    }
+    return [
+      {
+        label: `Falta p/ meta (${formatCurrency(metaMes, false)})`,
+        value: formatCurrency(ritmo.falta, false),
+      },
+      ritmo.metaHoje > 0
+        ? {
+            label: "Meta de hoje",
+            value: `${formatCurrency(ritmo.recebidoHoje, false)} de ${formatCurrency(ritmo.metaHoje, false)}`,
+            tone: ritmo.recebidoHoje >= ritmo.metaHoje ? "green" : undefined,
+            hint: `O que faltava até ontem dividido pelos ${ritmo.uteisRestantes} dias úteis que restam, contando hoje (segunda a sexta)`,
+          }
+        : {
+            label: "Meta de hoje",
+            value: "dia sem meta",
+            hint: "Sábado e domingo não entram na conta",
+          },
+      {
+        label: "Seu ritmo por dia útil",
+        value: `${SETA_RITMO[ritmo.status]} ${formatCurrency(ritmo.porDia, false)}`,
+        tone: TOM_RITMO[ritmo.status],
+        hint: `${ROTULO_RITMO[ritmo.status]}: média de ${ritmo.uteisPassados} dias úteis do mês até hoje`,
+      },
+      {
+        label: "Nesse ritmo, fecha o mês com",
+        value: formatCurrency(ritmo.projecao, false),
+        tone: TOM_RITMO[ritmo.status],
+        hint: `${Math.round((ritmo.projecao / ritmo.meta) * 100)}% da meta (bom a partir de 100%, regular a partir de 85%)`,
+      },
+    ];
+  };
+
   return (
     <div className="bg-white dark:bg-dark-bg rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm px-4 py-3 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -392,6 +490,96 @@ const MeuDesempenho: React.FC<Props> = ({
             {fmtNum(carteira.clientes)} clientes na carteira
           </span>
         )}
+        {aberto && (
+          // Periodo do painel (03/12): vale para Minha meta e O que eu fiz.
+          <div className="ml-auto flex items-center gap-2">
+          <div className="flex items-center gap-1">
+            {(
+              [
+                { key: "dia", label: "Hoje" },
+                { key: "ontem", label: "Ontem" },
+                { key: "semana", label: "Semana" },
+                { key: "mes", label: "Mês" },
+              ] as { key: JanelaDesempenho; label: string }[]
+            ).map((opt) => (
+              <button
+                key={opt.key}
+                type="button"
+                onClick={() => selecionarJanela(opt.key)}
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors touch-manipulation ${
+                  janela === opt.key
+                    ? "bg-green-600 text-white"
+                    : "bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-200 dark:hover:bg-dark-border"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+          <div className="relative" ref={calendarRef}>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => irParaMes(-1)}
+                aria-label="Mês anterior"
+                className="p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-dark-bg dark:hover:text-dark-text"
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalendarioAberto((v) => !v)}
+                title="Ver calendário do mês"
+                className="text-[10px] font-semibold text-gray-500 dark:text-dark-text-secondary hover:text-blue-600 dark:hover:text-blue-400 px-0.5 whitespace-nowrap"
+              >
+                {MESES[Number(mesCalendario.slice(5, 7)) - 1]}
+              </button>
+              <button
+                type="button"
+                onClick={() => irParaMes(1)}
+                disabled={mesCalendario >= hoje.slice(0, 7)}
+                aria-label="Próximo mês"
+                className="p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-dark-bg dark:hover:text-dark-text disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed"
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
+            {calendarioAberto && (
+              <div className="relative sm:absolute sm:right-0 mt-1 z-30 w-52 max-w-full rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
+                <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] text-gray-400 dark:text-dark-text-secondary mb-1">
+                  {DIAS_SEMANA.map((d, i) => (
+                    <span key={i}>{d}</span>
+                  ))}
+                </div>
+                <div className="grid grid-cols-7 gap-0.5">
+                  {diasCalendario.map((dia, i) =>
+                    dia ? (
+                      <button
+                        key={dia}
+                        type="button"
+                        disabled={dia > hoje}
+                        onClick={() => selecionarDia(dia)}
+                        className={`h-6 w-6 rounded-md text-[10px] ${
+                          calendarData?.inicio === dia &&
+                          calendarData.fim === dia
+                            ? "bg-green-600 text-white font-bold"
+                            : dia > hoje
+                              ? "text-gray-300 dark:text-dark-border cursor-not-allowed"
+                              : `text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-bg ${dia === hoje ? "border border-blue-400" : ""}`
+                        }`}
+                      >
+                        {Number(dia.slice(8, 10))}
+                      </button>
+                    ) : (
+                      <span key={`b${i}`} />
+                    ),
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+          </div>
+        )}
       </div>
 
       {aberto && (
@@ -403,195 +591,146 @@ const MeuDesempenho: React.FC<Props> = ({
           onScroll={aoRolarSlides}
           className="-mx-4 px-4 flex gap-2 overflow-x-auto snap-x snap-mandatory scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[85%] [&>*]:shrink-0 [&>*]:snap-start sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 xl:grid-cols-4 sm:overflow-visible sm:[&>*]:w-auto"
         >
+          {/* 1. Minha meta: dinheiro -- recebido no periodo e a meta do mes. */}
           <SummaryCard
             compact
-            icon={Gauge}
-            title="Desempenho"
+            icon={Target}
+            title="Minha meta"
             value={recebidoTexto}
             valueLoading={recebidoPeriodo === null}
             valueTone="green"
             caption={`recebido ${legendaJanela}`}
-            headerRight={
-              <div className="relative" ref={calendarRef}>
-                <div className="flex items-center gap-0.5">
-                  <button
-                    type="button"
-                    onClick={() => irParaMes(-1)}
-                    aria-label="Mês anterior"
-                    className="p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-dark-bg dark:hover:text-dark-text"
-                  >
-                    <ChevronLeft className="h-3 w-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCalendarioAberto((v) => !v)}
-                    title="Ver calendário do mês"
-                    className="text-[10px] font-semibold text-gray-500 dark:text-dark-text-secondary hover:text-blue-600 dark:hover:text-blue-400 px-0.5 whitespace-nowrap"
-                  >
-                    {MESES[Number(mesCalendario.slice(5, 7)) - 1]}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => irParaMes(1)}
-                    disabled={mesCalendario >= hoje.slice(0, 7)}
-                    aria-label="Próximo mês"
-                    className="p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-dark-bg dark:hover:text-dark-text disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed"
-                  >
-                    <ChevronRight className="h-3 w-3" />
-                  </button>
-                </div>
-                {calendarioAberto && (
-                  <div className="relative sm:absolute sm:right-0 mt-1 z-30 w-52 max-w-full rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
-                    <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] text-gray-400 dark:text-dark-text-secondary mb-1">
-                      {DIAS_SEMANA.map((d, i) => (
-                        <span key={i}>{d}</span>
-                      ))}
-                    </div>
-                    <div className="grid grid-cols-7 gap-0.5">
-                      {diasCalendario.map((dia, i) =>
-                        dia ? (
-                          <button
-                            key={dia}
-                            type="button"
-                            disabled={dia > hoje}
-                            onClick={() => selecionarDia(dia)}
-                            className={`h-6 w-6 rounded-md text-[10px] ${
-                              calendarData?.inicio === dia &&
-                              calendarData.fim === dia
-                                ? "bg-green-600 text-white font-bold"
-                                : dia > hoje
-                                  ? "text-gray-300 dark:text-dark-border cursor-not-allowed"
-                                  : `text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-bg ${dia === hoje ? "border border-blue-400" : ""}`
-                            }`}
-                          >
-                            {Number(dia.slice(8, 10))}
-                          </button>
-                        ) : (
-                          <span key={`b${i}`} />
-                        ),
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            }
-            rows={[
-              ...(temMeta
-                ? [
-                    { label: "Meta do mês", value: formatCurrency(metaMes, false) },
-                    recebidoPeriodo === null
-                      ? { label: "P/ alcançar a meta", value: "…", loading: true }
-                      : falta > 0
-                        ? {
-                            label: "P/ alcançar a meta",
-                            value: formatCurrency(falta, false),
-                            tone: "amber" as const,
-                          }
-                        : { label: "Meta", value: "atingida", tone: "green" as const },
-                  ]
-                : janela === "mes" && metaMes === 0
-                  ? [{ label: "Meta do mês", value: "não definida" }]
-                  : []),
-              {
-                label: "Clientes acionados",
-                value: atendimentosValor(meusAtendimentos?.clientes),
-                hint: atendimentosHint(),
-                loading: atendimentos === null && !atendimentosErro,
-              },
-              // 26/11: sem "Acionamentos" (contava por parcela, nao por
-              // contato); vale a quantidade de clientes.
-            ]}
+            rows={linhasMeta()}
           >
-            <div className="flex items-center gap-1 mt-1 mb-0.5">
-              {(
-                [
-                  { key: "dia", label: "Hoje" },
-                  { key: "ontem", label: "Ontem" },
-                  { key: "semana", label: "Semana" },
-                  { key: "mes", label: "Mês" },
-                ] as { key: JanelaDesempenho; label: string }[]
-              ).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => selecionarJanela(opt.key)}
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors touch-manipulation ${
-                    janela === opt.key
-                      ? "bg-green-600 text-white"
-                      : "bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-200 dark:hover:bg-dark-border"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-            {temMeta && (
-              <div className="mt-1 h-1.5 bg-gray-200/70 dark:bg-dark-bg-secondary rounded-full overflow-hidden">
+            {barraMeta !== null && (
+              <div
+                className="mt-1 h-1.5 bg-gray-200/70 dark:bg-dark-bg-secondary rounded-full overflow-hidden"
+                title={janela === "dia" ? "Meta de hoje" : "Meta do mês"}
+              >
                 <div
                   className="h-full bg-green-500"
-                  style={{ width: `${progresso}%` }}
+                  style={{ width: `${barraMeta}%` }}
                 />
               </div>
             )}
           </SummaryCard>
 
+          {/* 2. O que eu fiz: atividade no periodo. */}
+          <SummaryCard
+            compact
+            icon={PhoneCall}
+            title="O que eu fiz"
+            value={atendimentosValor(meusAtendimentos?.clientes)}
+            valueLoading={atendimentos === null && !atendimentosErro}
+            caption={`clientes acionados ${legendaJanela}`}
+            rows={[
+              {
+                label: "Conversaram",
+                value: atendimentosValor(meusAtendimentos?.conversaram),
+                hint: "Clientes com contato efetivo (atendeu, respondeu, negociou)",
+                loading: atendimentos === null && !atendimentosErro,
+              },
+              {
+                label: "Promessas de pagamento",
+                value: atendimentosValor(meusAtendimentos?.promessas),
+                loading: atendimentos === null && !atendimentosErro,
+              },
+              {
+                label: "Agendados no período",
+                value: agendaCarregando
+                  ? "…"
+                  : `${fmtNum(ag?.periodoTotal ?? 0)} (${fmtNum(ag?.periodoFeitos ?? 0)} feitos)`,
+                loading: agendaCarregando,
+                hint: "Agendamentos com data no período e quantos já foram registrados",
+              },
+              {
+                label: "Novos agendamentos",
+                value: agN(ag?.periodoNovos),
+                loading: agendaCarregando,
+                hint: "Agendamentos que você marcou no período (sem contar remarcação)",
+              },
+            ]}
+          />
+
+          {/* 3. Minha carteira: foto de agora (valor e clientes). */}
           <SummaryCard
             compact
             icon={Wallet}
-            title="Carteira"
+            title="Minha carteira"
             onClick={() => onFiltrar("todos")}
             hint="Ver a carteira completa"
             value={formatCurrency(valorTotal, false)}
             valueTone="neutral"
-            caption="valor total em aberto"
+            caption="em aberto agora"
             rows={[
+              {
+                label: "Vencido",
+                value: formatCurrency(carteira.vencido, false),
+                tone: carteira.vencido > 0 ? "red" : undefined,
+              },
               {
                 label: "A vencer",
                 value: formatCurrency(carteira.aVencer, false),
+              },
+              {
+                label: "Clientes",
+                value: `${fmtNum(carteira.clientes)} (${fmtNum(carteira.comAtraso)} em atraso)`,
+                hint: `${fmtNum(carteira.clientes - carteira.comAtraso)} em dia`,
               },
               {
                 label: "% inadimplente",
                 value: formatarInadimplencia(inad.pct, inad.venceu),
               },
             ]}
-          />
+          >
+            {valorTotal > 0 && (
+              <div
+                className="mt-1 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-gray-200/70 dark:bg-dark-bg-secondary"
+                title="Vencido × a vencer"
+              >
+                <div
+                  className="h-full bg-red-500"
+                  style={{ width: `${(carteira.vencido / valorTotal) * 100}%` }}
+                />
+                <div className="h-full flex-1 bg-gray-300 dark:bg-gray-600" />
+              </div>
+            )}
+          </SummaryCard>
 
+          {/* 4. Minha agenda: o que vem pela frente (agora). */}
           <SummaryCard
             compact
-            icon={Wallet}
-            title="Vencido"
-            value={formatCurrency(carteira.vencido, false)}
-            valueTone="red"
-            caption="valor vencido"
+            icon={CalendarCheck}
+            title="Minha agenda"
+            value={agN(ag?.emAberto)}
+            valueLoading={agendaCarregando}
+            caption="agendados em aberto"
             rows={[
+              {
+                label: "Atrasados",
+                value: agN(ag?.atrasados),
+                tone: (ag?.atrasados ?? 0) > 0 ? "red" : undefined,
+                loading: agendaCarregando,
+                hint: "A data já passou e não foi registrado: registre ou remarque",
+              },
+              {
+                label: "Faltam hoje",
+                value: agN(ag?.faltamHoje),
+                tone: (ag?.faltamHoje ?? 0) > 0 ? "amber" : undefined,
+                loading: agendaCarregando,
+                hint: "Marcados para hoje e ainda sem registro",
+              },
+              {
+                label: "Próximos dias",
+                value: agN(ag?.proximos),
+                loading: agendaCarregando,
+              },
               {
                 label: "Sem agendamento",
                 value: fmtNum(carteira.semAtendimento),
                 tone: carteira.semAtendimento > 0 ? "amber" : undefined,
                 onClick: () => onFiltrar("semAtendimento"),
                 hint: "Ver quem está sem atendimento há 7 dias",
-              },
-            ]}
-          />
-
-          <SummaryCard
-            compact
-            icon={Users}
-            title="Número de clientes"
-            onClick={() => onFiltrar("todos")}
-            hint="Ver a carteira completa"
-            value={fmtNum(carteira.clientes)}
-            valueTone="blue"
-            caption="clientes na carteira"
-            rows={[
-              {
-                label: "Com atraso",
-                value: fmtNum(carteira.comAtraso),
-                tone: carteira.comAtraso > 0 ? "red" : undefined,
-              },
-              {
-                label: "Em dia",
-                value: fmtNum(carteira.clientes - carteira.comAtraso),
               },
             ]}
           />

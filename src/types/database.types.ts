@@ -2711,6 +2711,21 @@ export type Database = {
         Args: { p_perfis: Json; p_retirar_de?: string[] };
         Returns: Json;
       };
+      agenda_periodo: {
+        Args: { p_inicio: string; p_fim: string; p_collector?: string | null };
+        Returns: {
+          collector_id: string;
+          em_aberto: number;
+          atrasados: number;
+          faltam_hoje: number;
+          proximos: number;
+          periodo_total: number;
+          periodo_feitos: number;
+          periodo_remarcados: number;
+          periodo_sem_registro: number;
+          periodo_novos: number;
+        }[];
+      };
       app_current_user_id: { Args: never; Returns: string };
       app_current_user_type: { Args: never; Returns: string };
       atendimentos_periodo: {

@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowRight,
   Building2,
+  CalendarCheck,
   CalendarRange,
   Info,
   RotateCcw,
@@ -29,7 +30,12 @@ import {
   INADIMPLENCIA_A_PARTIR_DIAS,
   SAFRA_DIAS,
 } from "../../filters/inadimplencia";
-import { PERIODO_TUDO_ATE, PERIODO_TUDO_DE } from "../../filters/periodo";
+import {
+  PERIODO_TUDO_ATE,
+  PERIODO_TUDO_DE,
+  addDiasStr,
+} from "../../filters/periodo";
+import { AgendaCobrador } from "../../hooks/useAgendaPeriodo";
 import {
   formatarPct,
   rotuloDia,
@@ -392,6 +398,96 @@ const BarraPartes: React.FC<{
   </div>
 );
 
+/** Rotulo do periodo do filtro: "Hoje", "Ontem", "Em 02/12" ou "No
+ * periodo". */
+const rotuloPeriodoAgenda = (de: string, ate: string, hoje: string): string => {
+  if (de !== ate) return "No período";
+  if (de === hoje) return "Hoje";
+  if (de === addDiasStr(hoje, -1)) return "Ontem";
+  return `Em ${toBr(de)}`;
+};
+
+/** Agendados dentro do card Clientes (03/12, queixa do gestor e dos
+ * cobradores: "quantos agendados eu tenho, quantos tive ontem/hoje").
+ * 1a linha = foto de agora (total em aberto = atrasados + faltam hoje +
+ * proximos); 2a = o periodo do filtro (Hoje, Ontem, 7 dias...). Conta no
+ * banco: RPC agenda_periodo. */
+const BlocoAgendados: React.FC<{
+  a: AgendaCobrador | null;
+  de: string;
+  ate: string;
+  hoje: string;
+}> = ({ a, de, ate, hoje }) => {
+  const forte = "font-bold tabular-nums text-gray-900 dark:text-dark-text";
+  const linha =
+    "flex flex-wrap gap-x-3 text-xs text-gray-500 dark:text-dark-text-secondary";
+  if (!a) {
+    return (
+      <div className="mt-3 border-t border-gray-200 dark:border-dark-border/60 pt-2.5 text-xs text-gray-400 animate-pulse">
+        Agendados…
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3 border-t border-gray-200 dark:border-dark-border/60 pt-2.5 space-y-0.5">
+      <div
+        className="flex items-baseline gap-1.5"
+        title="Agendamentos (visita, ligação ou mensagem) ainda sem registro, de qualquer data. É a situação de agora: não muda com o filtro."
+      >
+        <CalendarCheck className="h-3.5 w-3.5 shrink-0 translate-y-[1px] text-gray-400" />
+        <span className={`text-base ${forte}`}>{fmtNum(a.emAberto)}</span>
+        <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
+          agendados em aberto
+        </span>
+      </div>
+      <div className={linha}>
+        <span title="A data já passou e ninguém registrou: registre ou remarque">
+          <span
+            className={`font-bold tabular-nums ${a.atrasados > 0 ? METRICA.red : "text-gray-900 dark:text-dark-text"}`}
+          >
+            {fmtNum(a.atrasados)}
+          </span>{" "}
+          atrasados
+        </span>
+        <span title="Marcados para hoje e ainda sem registro">
+          <span className={forte}>{fmtNum(a.faltamHoje)}</span> faltam hoje
+        </span>
+        <span title="Marcados para depois de hoje">
+          <span className={forte}>{fmtNum(a.proximos)}</span> próximos
+        </span>
+      </div>
+      <div
+        className={linha}
+        title="Agendamentos com data no período do filtro e o que aconteceu com eles"
+      >
+        <span>
+          {rotuloPeriodoAgenda(de, ate, hoje)}:{" "}
+          <span className={forte}>{fmtNum(a.periodoTotal)}</span> agendados
+        </span>
+        <span>
+          <span className={forte}>{fmtNum(a.periodoFeitos)}</span> feitos
+        </span>
+        {a.periodoRemarcados > 0 && (
+          <span>
+            <span className={forte}>{fmtNum(a.periodoRemarcados)}</span>{" "}
+            remarcados
+          </span>
+        )}
+        {a.periodoSemRegistro > 0 && (
+          <span>
+            <span className={forte}>{fmtNum(a.periodoSemRegistro)}</span> sem
+            registro
+          </span>
+        )}
+        <span title="Agendamentos novos marcados no período (sem contar remarcação)">
+          <span className={forte}>{fmtNum(a.periodoNovos)}</span> novos
+          marcados
+        </span>
+      </div>
+    </div>
+  );
+};
+
 /** 1. Clientes: o TOTAL e o numero principal e as etiquetas sao as PARTES
  * que somam o total (pedido do gestor 25/11: "quando somar vai bater com o
  * total"), na ordem dele: quitados, em dia, atraso com cobrador, atraso sem
@@ -400,10 +496,22 @@ const BarraPartes: React.FC<{
 export const CardClientes: React.FC<{
   r: Resumo;
   cobrador?: boolean;
+  /** Agendados (03/12): undefined = nao mostra; a = null e carregando.
+   * de/ate = periodo do filtro. */
+  agenda?: { a: AgendaCobrador | null; de: string; ate: string };
+  /** Visao geral do gestor: tabela por cobrador no "ver detalhes". */
+  agendaPorCobrador?: { id: string; nome: string; a: AgendaCobrador }[];
   /** Faixa larga embaixo dos outros cards (gestor, 26/11). */
   faixa?: boolean;
   faixaEmpilhada?: boolean;
-}> = ({ r, cobrador = false, faixa = false, faixaEmpilhada = false }) => {
+}> = ({
+  r,
+  cobrador = false,
+  agenda,
+  agendaPorCobrador,
+  faixa = false,
+  faixaEmpilhada = false,
+}) => {
   const c = r.clientes;
   const atrasoComCobrador = c.emAtraso - c.semCobrador;
   // Na carteira do cobrador nao ha quitado (quem quita sai da carteira) nem
@@ -472,7 +580,24 @@ export const CardClientes: React.FC<{
       tema="indigo"
       numero={fmtNum(total)}
       frase={cobrador ? "clientes com saldo na carteira" : "clientes no total"}
-      extra={<BarraPartes partes={partes} total={total} />}
+      extra={
+        <>
+          <BarraPartes partes={partes} total={total} />
+          {agenda && (
+            <BlocoAgendados
+              a={agenda.a}
+              de={agenda.de}
+              ate={agenda.ate}
+              hoje={r.hoje}
+            />
+          )}
+        </>
+      }
+      detalhesExtra={
+        agendaPorCobrador && agendaPorCobrador.length > 1 ? (
+          <TabelaAgendaCobradores linhas={agendaPorCobrador} />
+        ) : undefined
+      }
       faixa={faixa}
       faixaEmpilhada={faixaEmpilhada}
       detalhes={[
@@ -520,6 +645,66 @@ export const CardClientes: React.FC<{
           : []),
       ]}
     />
+  );
+};
+
+/** "ver detalhes" do card Clientes na visao geral: agendados por
+ * cobrador (03/12). */
+const TabelaAgendaCobradores: React.FC<{
+  linhas: { id: string; nome: string; a: AgendaCobrador }[];
+}> = ({ linhas }) => {
+  const th =
+    "px-2 py-1 text-right font-medium text-gray-500 dark:text-dark-text-secondary whitespace-nowrap";
+  const td = "px-2 py-1 text-right tabular-nums whitespace-nowrap";
+  return (
+    <div className="overflow-x-auto pt-1">
+      <div className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary mb-1">
+        Agendados por cobrador
+      </div>
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b border-gray-200 dark:border-dark-border">
+            <th className={`${th} text-left`}>Cobrador</th>
+            <th className={th} title="Sem registro ainda, de qualquer data (agora)">
+              Em aberto
+            </th>
+            <th className={th} title="Data já passou e ninguém registrou">
+              Atrasados
+            </th>
+            <th className={th} title="Com data no período do filtro">
+              No período
+            </th>
+            <th className={th}>Feitos</th>
+            <th className={th} title="Marcados no período, sem contar remarcação">
+              Novos
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {linhas.map(({ id, nome, a }) => (
+            <tr
+              key={id}
+              className="border-b border-gray-100 dark:border-dark-border/40 last:border-0"
+            >
+              <td className="px-2 py-1 text-left text-gray-700 dark:text-dark-text truncate max-w-[10rem]">
+                {nome}
+              </td>
+              <td className={`${td} font-bold text-gray-900 dark:text-dark-text`}>
+                {fmtNum(a.emAberto)}
+              </td>
+              <td
+                className={`${td} ${a.atrasados > 0 ? "font-bold text-red-600 dark:text-red-400" : "text-gray-400"}`}
+              >
+                {fmtNum(a.atrasados)}
+              </td>
+              <td className={td}>{fmtNum(a.periodoTotal)}</td>
+              <td className={td}>{fmtNum(a.periodoFeitos)}</td>
+              <td className={td}>{fmtNum(a.periodoNovos)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 };
 
