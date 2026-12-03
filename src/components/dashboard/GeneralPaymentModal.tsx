@@ -648,6 +648,8 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
         aMais: situacao === "acima" ? round2(disponivel - somaParcelas) : 0,
       };
     }, [marcadasLista, amountToDistribute, jurosInformado]);
+    /** Valor confere com as parcelas marcadas: o campo fica verde. */
+    const valorFecha = modoParcelas && alocacao.situacao === "fecha";
 
     // Item 67: o valor "a mais" e exatamente a multa + juros do Ciclone das
     // parcelas marcadas -- o aviso reconhece em vez de perguntar.
@@ -2061,10 +2063,34 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             );
                             setErroEtapa(null);
                           }}
-                          className="w-full pl-12 pr-4 py-3 border border-gray-300 dark:border-dark-border rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-2xl font-semibold tabular-nums dark:bg-dark-bg dark:text-dark-text"
+                          aria-describedby={
+                            valorFecha ? "distribution-amount-fecha" : undefined
+                          }
+                          className={`w-full pl-12 py-3 border rounded-xl focus:ring-2 text-2xl font-semibold tabular-nums dark:bg-dark-bg dark:text-dark-text ${
+                            valorFecha
+                              ? "pr-11 border-emerald-500 focus:ring-emerald-200 focus:border-emerald-500 dark:border-emerald-600"
+                              : "pr-4 border-gray-300 dark:border-dark-border focus:ring-indigo-500 focus:border-indigo-500"
+                          }`}
                           placeholder="0,00"
                         />
+                        {valorFecha && (
+                          <CheckCircle
+                            className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-emerald-600"
+                            aria-hidden="true"
+                          />
+                        )}
                       </div>
+                      {/* Valor confere com as parcelas marcadas: so o campo
+                      fica verde (sem caixa de aviso). Os erros seguem em
+                      Aviso, porque precisam ficar ate o cobrador corrigir. */}
+                      {valorFecha && (
+                        <p
+                          id="distribution-amount-fecha"
+                          className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
+                        >
+                          Fecha com as parcelas marcadas
+                        </p>
+                      )}
                       </div>
                       {/* Juros/multa ao lado: estao DENTRO do valor recebido
                       (sai dele e nao abate parcela). So informados pelo
@@ -2187,9 +2213,6 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           " ou marque mais parcelas"}
                         .
                       </Aviso>
-                    )}
-                    {modoParcelas && alocacao.situacao === "fecha" && (
-                      <Aviso tom="ok">Fecha com as parcelas marcadas.</Aviso>
                     )}
                     {modoParcelas && alocacao.situacao === "jurosMaior" && (
                       <Aviso tom="erro">
