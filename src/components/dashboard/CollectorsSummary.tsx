@@ -21,7 +21,6 @@ import {
   History,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
-import { useAuth } from "../../contexts/AuthContext";
 import { isCollectorType, UserType } from "../../types";
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
 import { useClientesAcionados } from "../../hooks/useClientesAcionados";
@@ -36,6 +35,8 @@ import ModoVisualizacao, { Modo } from "../common/ModoVisualizacao";
 import ResumoPorLoja from "./ResumoPorLoja";
 import CabecalhoResumoGeral, { AbaResumoGeral } from "./CabecalhoResumoGeral";
 import ResumoEmpresa, {
+  CardAgenda,
+  CardAtividade,
   CardCarteira,
   CardClientes,
   CardDesempenho,
@@ -44,6 +45,7 @@ import ResumoEmpresa, {
   CardSimples,
 } from "./ResumoEmpresa";
 import { origemVazia, RecebidoOrigem } from "../../filters/resumoEmpresa";
+import { ritmoDaMeta } from "../../filters/ritmoMeta";
 import RecebidoPorLojaModal from "./RecebidoPorLojaModal";
 import { rotuloMes, rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
@@ -299,11 +301,9 @@ const CollectorsSummary: React.FC<{
     scheduledVisits,
     salePayments,
     monthlyGoals,
-    managerCollectorLinks,
     collectorOverdueRanges,
     acordoAtivoOverdueMap,
   } = useCollection();
-  const { user: currentUser } = useAuth();
 
   const today = todayLocalStr();
   const { dateFrom, dateTo } = periodo;
@@ -1073,70 +1073,6 @@ const CollectorsSummary: React.FC<{
     [rows],
   );
 
-  // Meta da equipe do gestor logado: soma das metas mensais (monthly_goals)
-  // dos cobradores atualmente vinculados a ele (manager_collector_links),
-  // contra o recuperado por eles no MES ATUAL -- sempre mes atual, nao o
-  // periodo escolhido no filtro acima (meta e mensal por natureza; um
-  // periodo arbitrario nao bate com "meta do mes"). Nao e bonificacao/
-  // comissao (isso fica pra depois, decisao do usuario) -- so visibilidade.
-  const teamGoal = useMemo(() => {
-    if (!currentUser || currentUser.type !== "manager") return null;
-    const mesAtual = mesMeta;
-    const teamCollectorIds = new Set(
-      managerCollectorLinks
-        .filter((l) => l.managerId === currentUser.id)
-        .map((l) => l.collectorId),
-    );
-    if (teamCollectorIds.size === 0) return null;
-
-    const targetValue = Array.from(teamCollectorIds).reduce(
-      (sum, id) =>
-        sum + Number(metaDoMes(monthlyGoals, id, mesAtual)?.payments_goal || 0),
-      0,
-    );
-    const actualValue =
-      salePayments
-        .filter(
-          (p) =>
-            teamCollectorIds.has(p.collectorId) &&
-            p.paymentDate.startsWith(mesAtual),
-        )
-        .reduce((sum, p) => sum + valorRecebidoTotal(p), 0) +
-      atribuicoesAprovadas
-        .filter(
-          (a) =>
-            teamCollectorIds.has(a.collectorId) && a.data.startsWith(mesAtual),
-        )
-        .reduce((sum, a) => sum + a.valor, 0) +
-      Array.from(teamCollectorIds).reduce(
-        (sum, id) =>
-          sum + acordoRecebido(id, inicioDoMes(diaMeta), fimDoMes(diaMeta)),
-        0,
-      );
-
-    if (targetValue <= 0) return null;
-
-    return {
-      collectorCount: teamCollectorIds.size,
-      targetValue,
-      actualValue,
-      progress: Math.min((actualValue / targetValue) * 100, 100),
-      remaining: Math.max(0, targetValue - actualValue),
-    };
-    // acordoRecebido le acordoPagos/acordoPagosProntos, que estao nas deps.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    currentUser,
-    managerCollectorLinks,
-    monthlyGoals,
-    salePayments,
-    atribuicoesAprovadas,
-    today,
-    acordoPagos,
-    acordoPagosProntos,
-    mesMeta,
-  ]);
-
   // Meta do MES ATUAL de cada cobrador, mesma base da meta da equipe acima
   // (salePayments do mes, valorRecebidoTotal). Mes atual e nao o periodo do
   // filtro: meta e mensal (mesma razao do teamGoal).
@@ -1211,6 +1147,28 @@ const CollectorsSummary: React.FC<{
     });
     return { meta, recebido, naLoja };
   }, [rows, metaPorCobrador]);
+
+  // Ritmo da meta da equipe (03/12): mesma regra do painel do cobrador
+  // (filters/ritmoMeta). So no mes atual -- mes passado nao tem ritmo.
+  const ritmoEquipe = useMemo(() => {
+    if (mesMeta !== today.slice(0, 7) || metaGeral.meta <= 0) return null;
+    const ids = new Set(rows.map((r) => r.id));
+    let hojeRec = 0;
+    salePayments.forEach((p) => {
+      if (p.collectorId && ids.has(p.collectorId) && p.paymentDate.startsWith(today))
+        hojeRec += valorRecebidoTotal(p);
+    });
+    atribuicoesAprovadas.forEach((a) => {
+      if (a.collectorId && ids.has(a.collectorId) && a.data.startsWith(today))
+        hojeRec += a.valor;
+    });
+    ids.forEach((id) => {
+      hojeRec += acordoRecebido(id, today, today);
+    });
+    return ritmoDaMeta(metaGeral.meta, metaGeral.recebido, today, hojeRec);
+    // acordoRecebido le acordoPagos, que esta nas deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mesMeta, today, metaGeral, rows, salePayments, atribuicoesAprovadas, acordoPagos]);
 
   // ---- Card "Carteira automatica" (reuniao 16/11, itens 7/18/35) ----
   // O que a Atribuicao Automatica faz com a carteira de cada cobrador:
@@ -1338,50 +1296,22 @@ const CollectorsSummary: React.FC<{
     ];
   };
 
+  const agendaEquipe = useMemo(
+    () =>
+      agenda
+        ? somarAgendas(rows.map((r) => agenda.get(r.id) ?? AGENDA_VAZIA))
+        : null,
+    [agenda, rows],
+  );
+
   return (
     <div className="space-y-4">
       <CabecalhoResumoGeral aba={aba} onAba={setAba}>
         <FiltroPeriodoResumo periodo={periodo} today={today} />
       </CabecalhoResumoGeral>
 
-      {aba === "geral" && teamGoal && (
-        <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border-2 border-indigo-100 dark:border-indigo-900/40 p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-sm font-bold text-gray-900 dark:text-dark-text">
-              Meta da equipe ({rotuloMes(`${mesMeta}-01`)})
-            </span>
-            <span className="text-xs font-normal text-gray-400 dark:text-dark-text-secondary">
-              {teamGoal.collectorCount}{" "}
-              {teamGoal.collectorCount === 1 ? "cobrador" : "cobradores"}
-            </span>
-          </div>
-          <div className="flex justify-between text-xs font-medium">
-            <span className="text-gray-500">
-              {formatCurrency(teamGoal.actualValue, false)} de{" "}
-              {formatCurrency(teamGoal.targetValue, false)}
-            </span>
-            <span className="text-indigo-600">
-              {teamGoal.progress.toFixed(1)}%
-            </span>
-          </div>
-          <div className="h-2 bg-gray-100 dark:bg-dark-bg-secondary rounded-full overflow-hidden">
-            <div
-              className="h-full bg-indigo-600"
-              style={{ width: `${teamGoal.progress}%` }}
-            />
-          </div>
-          <p className="text-xs text-gray-500">
-            {teamGoal.remaining > 0
-              ? `Faltam ${formatCurrency(teamGoal.remaining, false)} para a meta da equipe`
-              : "Meta da equipe atingida"}
-          </p>
-        </div>
-      )}
-
-      {/* Visao geral: soma de todos os cobradores visiveis no momento. Fica
-          visivel nos dois modos (Cards e Tabela), conforme pedido. O
-          cabecalho (com o botao de colapsar) e sempre o mesmo, com 1
-          cobrador ou com varios; so o usuario abre/fecha. */}
+      {/* 03/12: a faixa "Meta da equipe" virou o 1o card da visao dos
+          cobradores (com ritmo e projecao). */}
       {aba === "geral" && (
         <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border-2 border-blue-100 dark:border-blue-900/40 p-4 space-y-3">
           <ResumoEmpresa
@@ -1434,14 +1364,12 @@ const CollectorsSummary: React.FC<{
             // Carteira e Vencido ja foram unidos num card so, mas o gestor
             // pediu mais destaque pro valor vencido -- separados de novo,
             // sem repetir "A vencer" nos dois (fica so dentro de Carteira).
+            // 03/12: as mesmas 4 perguntas do painel do cobrador, somadas
+            // da equipe (Meta, O que fizeram, Carteira, Agenda) -- antes
+            // Carteira/Previsao/Recebido repetiam os titulos da empresa.
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              <CardCarteira r={resumoCobradores} />
-              <CardRecuperacao
-                r={resumoCobradores}
-                onVerMesAMes={() => setAba("inadimplencia")}
-              />
-              <CardPrevisao r={resumoCobradores} />
               <CardDesempenho
+                titulo="Meta da equipe"
                 r={resumoCobradores}
                 recebido={totals.recebidoPeriodo}
                 loading={!atribuicoesProntas || !acordoPagosProntos}
@@ -1449,36 +1377,42 @@ const CollectorsSummary: React.FC<{
                 onPorLoja={() => setPorLojaAlvo("todos")}
                 meta={metaGeral.meta > 0 ? metaGeral : null}
                 mesMeta={rotuloMes(`${mesMeta}-01`)}
-                atendimentos={linhaAtendimentos(
-                  totals.clientesAtendidos,
-                  totals.clientesConversaram,
-                  rows.length > 0 && rows.every((r) => ehExterno(r.type)),
-                )}
+                ritmo={ritmoEquipe}
+                atendimentos={[]}
+              />
+              <CardAtividade
+                r={resumoCobradores}
+                acionados={
+                  linhaAtendimentos(
+                    totals.clientesAtendidos,
+                    totals.clientesConversaram,
+                    rows.length > 0 && rows.every((r) => ehExterno(r.type)),
+                  )[0]
+                }
+                conversaram={atendimentosValor(totals.clientesConversaram)}
+                a={agendaEquipe}
+              />
+              <CardCarteira
+                r={resumoCobradores}
+                equipe={{ onVerMesAMes: () => setAba("inadimplencia") }}
+              />
+              <CardAgenda
+                a={agendaEquipe}
+                de={dateFrom}
+                ate={dateTo}
+                hoje={today}
+                porCobrador={
+                  agenda
+                    ? rows.map((r) => ({
+                        id: r.id,
+                        nome: r.name,
+                        a: agenda.get(r.id) ?? AGENDA_VAZIA,
+                      }))
+                    : undefined
+                }
               />
               <div className="col-span-full">
-                <CardClientes
-                  r={resumoCobradores}
-                  cobrador
-                  faixa
-                  agenda={{
-                    a: agenda
-                      ? somarAgendas(
-                          rows.map((r) => agenda.get(r.id) ?? AGENDA_VAZIA),
-                        )
-                      : null,
-                    de: dateFrom,
-                    ate: dateTo,
-                  }}
-                  agendaPorCobrador={
-                    agenda
-                      ? rows.map((r) => ({
-                          id: r.id,
-                          nome: r.name,
-                          a: agenda.get(r.id) ?? AGENDA_VAZIA,
-                        }))
-                      : undefined
-                  }
-                />
+                <CardClientes r={resumoCobradores} cobrador faixa />
               </div>
             </div>
           )}

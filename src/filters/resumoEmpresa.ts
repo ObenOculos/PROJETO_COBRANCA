@@ -58,6 +58,10 @@ export interface ResumoEmpresa {
     emAtraso: number;
     semCobrador: number;
     comAgendamento: number;
+    /** Dos com agendamento (03/12): todos os agendamentos abertos ja
+     * passaram da data -- "agendado", mas atrasado. Esta DENTRO de
+     * comAgendamento. */
+    comAgendamentoAtrasado: number;
     semAgendamento: number;
     /** Dos sem agendamento, quantos foram acionados no periodo (ligacao,
      * WhatsApp, visita). null = acionamentos ainda carregando/indisponiveis. */
@@ -215,6 +219,7 @@ export const resumoEmpresa = ({
       emAtraso: 0,
       semCobrador: 0,
       comAgendamento: 0,
+      comAgendamentoAtrasado: 0,
       semAgendamento: 0,
       semAgendamentoAcionados: acionados ? 0 : null,
       acionados: acionados ? 0 : null,
@@ -270,7 +275,11 @@ export const resumoEmpresa = ({
     if (vencido > 0) {
       r.clientes.emAtraso++;
       if (!comCobrador) r.clientes.semCobrador++;
-      else if (agendadoAberto.has(documento)) r.clientes.comAgendamento++;
+      else if (agendadoAberto.has(documento)) {
+        r.clientes.comAgendamento++;
+        if (!proximoAgendamento.has(documento))
+          r.clientes.comAgendamentoAtrasado++;
+      }
       else {
         r.clientes.semAgendamento++;
         if (acionados?.has(documento)) {

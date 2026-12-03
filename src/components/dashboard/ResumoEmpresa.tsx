@@ -14,6 +14,8 @@ import {
   Gauge,
   ChevronDown,
   ChevronUp,
+  PhoneCall,
+  Target,
 } from "lucide-react";
 import { SummaryCardRow } from "../common/SummaryCard";
 import FiltroMultiplo from "../common/FiltroMultiplo";
@@ -36,6 +38,7 @@ import {
   addDiasStr,
 } from "../../filters/periodo";
 import { AgendaCobrador } from "../../hooks/useAgendaPeriodo";
+import { RitmoMeta, StatusRitmo } from "../../filters/ritmoMeta";
 import {
   formatarPct,
   rotuloDia,
@@ -350,6 +353,7 @@ const COR_PARTE: Record<TomPilula, string> = {
   gray: "bg-gray-300 dark:bg-gray-600",
   green: "bg-green-500",
   amber: "bg-amber-400",
+  orange: "bg-orange-500",
   red: "bg-red-500",
 };
 
@@ -526,17 +530,26 @@ export const CardClientes: React.FC<{
           tom: "green",
           hint: "Têm saldo, mas nada vencido",
         },
+        // 03/12: o agendamento vencido saiu do amarelo -- parecia "sob
+        // controle" e o cliente estava esquecido.
         {
-          qtd: c.comAgendamento,
-          valor: fmtNum(c.comAgendamento),
-          rotulo: "atraso com agendamento",
+          qtd: c.comAgendamento - c.comAgendamentoAtrasado,
+          valor: fmtNum(c.comAgendamento - c.comAgendamentoAtrasado),
+          rotulo: "atrasado, agendado",
           tom: "amber",
-          hint: "Têm parcela vencida e visita ou contato marcado",
+          hint: "Têm parcela vencida e uma visita ou contato marcado para hoje ou depois",
+        },
+        {
+          qtd: c.comAgendamentoAtrasado,
+          valor: fmtNum(c.comAgendamentoAtrasado),
+          rotulo: "agendamento esquecido",
+          tom: "orange",
+          hint: "Têm parcela vencida e o agendamento já passou da data sem registro: registre ou remarque",
         },
         {
           qtd: c.semAgendamento,
           valor: fmtNum(c.semAgendamento),
-          rotulo: "atraso sem agendamento",
+          rotulo: "atrasado, sem agendamento",
           tom: "red",
           hint: "Têm parcela vencida e nenhuma visita ou contato marcado: ação mais urgente",
         },
@@ -705,6 +718,218 @@ const TabelaAgendaCobradores: React.FC<{
         </tbody>
       </table>
     </div>
+  );
+};
+
+const TOM_RITMO: Record<StatusRitmo, TomPilula> = {
+  batida: "green",
+  bom: "green",
+  regular: "amber",
+  ruim: "red",
+};
+const ROTULO_RITMO: Record<StatusRitmo, string> = {
+  batida: "Meta batida",
+  bom: "Ritmo bom",
+  regular: "Ritmo regular",
+  ruim: "Ritmo abaixo",
+};
+
+/** Carteira da equipe (03/12): quanto devem (barra vencido x a vencer),
+ * quanto do atraso voltou e quanto deveria entrar no periodo. */
+const CardCarteiraEquipe: React.FC<{ r: Resumo; onVerMesAMes?: () => void }> = ({
+  r,
+  onVerMesAMes,
+}) => {
+  const total = r.carteira.vencido + r.carteira.aVencer;
+  const rec = r.recuperacao && r.recuperacao.base > 0.01 ? r.recuperacao : null;
+  const p = r.previsao;
+  return (
+    <CardSimples
+      icon={Wallet}
+      titulo="Carteira"
+      tema="slate"
+      numero={fmtValorCurto(total)}
+      numeroHint={fmtValor(total)}
+      frase="os clientes da carteira devem hoje"
+      info="Só os clientes da carteira dos cobradores escolhidos. A visão da empresa, acima, tem a base inteira."
+      extra={
+        <BarraPartes
+          total={total}
+          partes={[
+            {
+              qtd: r.carteira.vencido,
+              valor: fmtValorCurto(r.carteira.vencido),
+              rotulo: "vencido",
+              tom: "red",
+              hint: fmtValor(r.carteira.vencido),
+            },
+            {
+              qtd: r.carteira.aVencer,
+              valor: fmtValorCurto(r.carteira.aVencer),
+              rotulo: "a vencer",
+              tom: "gray",
+              hint: fmtValor(r.carteira.aVencer),
+            },
+          ]}
+        />
+      }
+      pilulas={[
+        {
+          valor: rec ? formatarPct(rec.pct) : "—",
+          rotulo: "do atraso voltou",
+          tom: rec && rec.recuperado > 0.01 ? "green" : "gray",
+          hint: rec
+            ? `${fmtValor(rec.recuperado)} pagos, de ${fmtValor(rec.base)} que estavam em atraso antes do período`
+            : "Sem atraso antes do período",
+        },
+        {
+          valor: fmtValorCurto(p.total),
+          rotulo: "previsto no período",
+          tom: "gray",
+          hint: `Parcelas que vencem de ${toBr(p.de)} a ${toBr(p.ate)}: ${fmtValor(p.pago)} já pagos, ${fmtValor(p.faltaVencido)} venceram sem pagar, ${fmtValor(p.faltaAVencer)} ainda vão vencer`,
+        },
+      ]}
+      acao={onVerMesAMes ? { rotulo: "mês a mês", onClick: onVerMesAMes } : undefined}
+      detalhes={[
+        { label: "Vencido", value: fmtValor(r.carteira.vencido) },
+        { label: "A vencer", value: fmtValor(r.carteira.aVencer) },
+        ...(rec
+          ? [
+              { label: "Recuperado no período", value: fmtValor(rec.recuperado) },
+              { label: "Em atraso antes do período", value: fmtValor(rec.base) },
+            ]
+          : []),
+        { label: "Previsão: já pago", value: fmtValor(p.pago) },
+        { label: "Previsão: venceu sem pagar", value: fmtValor(p.faltaVencido) },
+        { label: "Previsão: ainda vai vencer", value: fmtValor(p.faltaAVencer) },
+      ]}
+    />
+  );
+};
+
+/** O que a equipe fez no periodo (03/12): clientes acionados e, embaixo,
+ * conversas, pagamentos e agendamentos. */
+export const CardAtividade: React.FC<{
+  r: Resumo;
+  /** 1a linha de atendimentos (clientes acionados/visitados). */
+  acionados: SummaryCardRow;
+  conversaram: string;
+  a: AgendaCobrador | null;
+}> = ({ r, acionados, conversaram, a }) => (
+  <CardSimples
+    icon={PhoneCall}
+    titulo="O que fizeram"
+    tema="indigo"
+    numero={String(acionados.value)}
+    numeroLoading={acionados.loading}
+    frase={`${acionados.label.toLowerCase()} no período`}
+    info="Cada cliente conta uma vez, mesmo com vários contatos."
+    pilulas={[
+      { valor: conversaram, rotulo: "conversaram", tom: "gray", loading: acionados.loading },
+      {
+        valor: fmtNum(r.clientes.pagaram),
+        rotulo: "pagaram",
+        tom: r.clientes.pagaram > 0 ? "green" : "gray",
+        hint: "Clientes da carteira com pagamento no período (cobrador ou loja)",
+      },
+      {
+        valor: a ? fmtNum(a.periodoFeitos) : "…",
+        rotulo: "agendados feitos",
+        tom: "gray",
+        loading: !a,
+        hint: "Agendamentos com data no período que foram registrados (visitado, contato feito ou não encontrado)",
+      },
+      {
+        valor: a ? fmtNum(a.periodoNovos) : "…",
+        rotulo: "agendados novos",
+        tom: "gray",
+        loading: !a,
+        hint: "Marcados no período, sem contar remarcação",
+      },
+    ]}
+  />
+);
+
+/** Agenda da equipe (03/12, queixa: "quantos agendados eu tenho"). Numero
+ * = em aberto agora; a barra mostra de quando: ja passou, hoje, depois. */
+export const CardAgenda: React.FC<{
+  a: AgendaCobrador | null;
+  de: string;
+  ate: string;
+  hoje: string;
+  porCobrador?: { id: string; nome: string; a: AgendaCobrador }[];
+}> = ({ a, de, ate, hoje, porCobrador }) => {
+  const quando = rotuloPeriodoAgenda(de, ate, hoje).toLowerCase();
+  return (
+    <CardSimples
+      icon={CalendarCheck}
+      titulo="Agenda"
+      tema="indigo"
+      numero={a ? fmtNum(a.emAberto) : "…"}
+      numeroLoading={!a}
+      frase="agendados esperando registro"
+      info="Visitas, ligações e mensagens marcadas e ainda sem registro. A barra é a situação de agora; as métricas seguem o período do filtro."
+      extra={
+        a ? (
+          <BarraPartes
+            total={a.emAberto}
+            partes={[
+              {
+                qtd: a.atrasados,
+                valor: fmtNum(a.atrasados),
+                rotulo: "data já passou",
+                tom: "orange",
+                hint: "Ninguém registrou: registre ou remarque",
+              },
+              {
+                qtd: a.faltamHoje,
+                valor: fmtNum(a.faltamHoje),
+                rotulo: "para hoje",
+                tom: "amber",
+              },
+              {
+                qtd: a.proximos,
+                valor: fmtNum(a.proximos),
+                rotulo: "próximos dias",
+                tom: "gray",
+              },
+            ]}
+          />
+        ) : undefined
+      }
+      pilulas={
+        a
+          ? [
+              {
+                valor: fmtNum(a.periodoTotal),
+                rotulo: `marcados ${quando === "no período" ? "no período" : `para ${quando}`}`,
+                tom: "gray",
+                hint: "Agendamentos com data no período do filtro (qualquer situação)",
+              },
+              {
+                valor: fmtNum(a.periodoSemRegistro),
+                rotulo: "passaram sem registro",
+                tom: a.periodoSemRegistro > 0 ? "orange" : "green",
+                hint: "Com data no período, até hoje, e ninguém registrou",
+              },
+            ]
+          : []
+      }
+      detalhes={
+        a
+          ? [
+              { label: "Cumpridos", value: fmtNum(a.periodoFeitos) },
+              { label: "Remarcados", value: fmtNum(a.periodoRemarcados) },
+              { label: "Novos marcados", value: fmtNum(a.periodoNovos) },
+            ]
+          : []
+      }
+      detalhesExtra={
+        porCobrador && porCobrador.length > 1 ? (
+          <TabelaAgendaCobradores linhas={porCobrador} />
+        ) : undefined
+      }
+    />
   );
 };
 
@@ -906,6 +1131,10 @@ export const CardDesempenho: React.FC<{
   onPorLoja?: () => void;
   /** Mes da meta ("nov/26"): o do "Ate" do filtro, no maximo o atual. */
   mesMeta?: string;
+  titulo?: string;
+  /** Ritmo da meta (03/12, visao da equipe): meta de hoje, ritmo por dia e
+   * "nesse ritmo fecha o mes com". null = mes que ja passou. */
+  ritmo?: RitmoMeta | null;
 }> = ({
   r,
   recebido,
@@ -915,6 +1144,8 @@ export const CardDesempenho: React.FC<{
   origem,
   onPorLoja,
   mesMeta,
+  titulo = "Recebido",
+  ritmo,
 }) => {
   const doMes = mesMeta ? `de ${mesMeta}` : "do mês";
   const pct = meta && meta.meta > 0 ? (meta.recebido / meta.meta) * 100 : 0;
@@ -935,6 +1166,35 @@ export const CardDesempenho: React.FC<{
         },
       ]
     : [{ valor: "—", rotulo: "sem meta definida", tom: "gray" }];
+  if (ritmo && !loading) {
+    const tomRitmo = TOM_RITMO[ritmo.status];
+    pilulas.push({
+      valor: fmtValorCurto(ritmo.projecao),
+      rotulo: "nesse ritmo, fecha o mês",
+      tom: tomRitmo,
+      hint: `${ROTULO_RITMO[ritmo.status]}: recebendo ${fmtValor(ritmo.porDia)} por dia útil (seg a sex), o mês fecha com ${fmtValor(ritmo.projecao)}. Para bater a meta: ${fmtValor(ritmo.precisaPorDia)} por dia útil.`,
+    });
+    if (ritmo.metaHoje > 0.01) {
+      const bateuHoje = ritmo.recebidoHoje >= ritmo.metaHoje - 0.01;
+      pilulas.push({
+        valor: fmtValorCurto(ritmo.recebidoHoje),
+        rotulo: bateuHoje
+          ? "hoje: meta do dia batida!"
+          : `hoje, de ${fmtValorCurto(ritmo.metaHoje)}`,
+        tom: bateuHoje ? "green" : "gray",
+        hint: `O que falta da meta dividido pelos ${ritmo.uteisRestantes} dias úteis que restam (contando hoje)`,
+      });
+    }
+    if (ritmo.status !== "batida") {
+      pilulas.push({
+        valor: fmtValorCurto(ritmo.precisaPorDia),
+        rotulo: "por dia, para bater",
+        // Ritmo atual no hint: no rotulo cortava.
+        tom: "gray",
+        hint: `Faltam ${fmtValor(ritmo.falta)} em ${ritmo.uteisRestantes} dias úteis (seg a sex). Ritmo atual: ${fmtValor(ritmo.porDia)} por dia útil.`,
+      });
+    }
+  }
   // 1a linha de atendimentos = clientes acionados (ou visitados, externo):
   // vira etiqueta, como no card Recebido da empresa.
   const [clientesAtend, ...outrosAtend] = atendimentos;
@@ -983,8 +1243,8 @@ export const CardDesempenho: React.FC<{
     ) : undefined;
   return (
     <CardSimples
-      icon={Gauge}
-      titulo="Recebido"
+      icon={titulo === "Recebido" ? Gauge : Target}
+      titulo={titulo}
       tema="green"
       numero={loading ? "…" : fmtValorCurto(recebido)}
       numeroHint={fmtValor(recebido)}
@@ -1059,8 +1319,13 @@ export const CardCarteira: React.FC<{
   empresa?: boolean;
   /** Pilulas a mais (ex.: "Saíram sem ação" do cobrador). */
   extraPilulas?: Pilula[];
-}> = ({ r, empresa = false, extraPilulas = [] }) => {
+  /** Visao da equipe (03/12): barra vencido x a vencer e, nas metricas,
+   * recuperacao e previsao -- antes eram 2 cards a mais com o mesmo
+   * titulo dos da empresa. */
+  equipe?: { onVerMesAMes?: () => void };
+}> = ({ r, empresa = false, extraPilulas = [], equipe }) => {
   const total = r.carteira.vencido + r.carteira.aVencer;
+  if (equipe) return <CardCarteiraEquipe r={r} onVerMesAMes={equipe.onVerMesAMes} />;
   return (
     <CardSimples
       icon={Wallet}
