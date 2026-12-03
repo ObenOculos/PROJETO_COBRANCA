@@ -1772,46 +1772,60 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             });
                           })()}
                         </ListaRolavel>
-                          {!emForaDeOrdem &&
-                            qtdVencidas > 0 &&
-                            parcelasAbertas.length > qtdVencidas && (
-                              <div className="border-t border-gray-200 dark:border-dark-border">
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (mostrarAVencer) {
-                                      setQtdMarcadasEscolhida(
-                                        Math.min(qtdMarcadasOrdem, qtdVencidas),
-                                      );
-                                    }
-                                    setMostrarAVencer(!mostrarAVencer);
-                                    setErroEtapa(null);
-                                  }}
-                                  className="w-full flex items-center gap-2 px-3 py-2.5 text-left text-sm text-indigo-700 hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-                                >
-                                  <ChevronRight
-                                    className={`h-4 w-4 transition-transform ${mostrarAVencer ? "rotate-90" : ""}`}
-                                  />
-                                  {mostrarAVencer
-                                    ? "Esconder parcelas a vencer"
-                                    : `Adiantar parcelas a vencer (${parcelasAbertas.length - qtdVencidas})`}
-                                </button>
+                          {(() => {
+                            const temAdiantar =
+                              !emForaDeOrdem &&
+                              qtdVencidas > 0 &&
+                              parcelasAbertas.length > qtdVencidas;
+                            const temForaDeOrdem =
+                              parcelasAbertas.length > 1 && foraDeOrdem === "nao";
+                            if (!temAdiantar && !temForaDeOrdem) return null;
+                            // Rodape da lista: as duas acoes que mudam quais
+                            // parcelas entram ficam juntas, fora da rolagem.
+                            return (
+                              <div className="flex items-center justify-between gap-2 border-t border-gray-200 dark:border-dark-border">
+                                {temAdiantar ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (mostrarAVencer) {
+                                        setQtdMarcadasEscolhida(
+                                          Math.min(qtdMarcadasOrdem, qtdVencidas),
+                                        );
+                                      }
+                                      setMostrarAVencer(!mostrarAVencer);
+                                      setErroEtapa(null);
+                                    }}
+                                    className="flex items-center gap-2 px-3 py-2.5 text-left text-sm text-indigo-700 hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                                  >
+                                    <ChevronRight
+                                      className={`h-4 w-4 transition-transform ${mostrarAVencer ? "rotate-90" : ""}`}
+                                    />
+                                    {mostrarAVencer
+                                      ? "Esconder a vencer"
+                                      : `Adiantar a vencer (${parcelasAbertas.length - qtdVencidas})`}
+                                  </button>
+                                ) : (
+                                  <span />
+                                )}
+                                {temForaDeOrdem && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setForaDeOrdem("aviso");
+                                      setEsperaForaDeOrdem(ESPERA_FORA_DE_ORDEM);
+                                      setErroEtapa(null);
+                                    }}
+                                    title="O cliente pagou um boleto mais novo com outro mais antigo em aberto"
+                                    className="px-3 py-2.5 text-xs text-gray-400 hover:text-gray-700 dark:text-dark-text-secondary dark:hover:text-dark-text"
+                                  >
+                                    Boleto fora de ordem?
+                                  </button>
+                                )}
                               </div>
-                            )}
+                            );
+                          })()}
                         </div>
-                      )}
-                      {parcelasAbertas.length > 1 && foraDeOrdem === "nao" && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setForaDeOrdem("aviso");
-                            setEsperaForaDeOrdem(ESPERA_FORA_DE_ORDEM);
-                            setErroEtapa(null);
-                          }}
-                          className="mt-2 text-xs text-gray-500 dark:text-dark-text-secondary underline hover:text-gray-700"
-                        >
-                          O cliente pagou um boleto fora de ordem?
-                        </button>
                       )}
                       {foraDeOrdem === "aviso" && (
                         <div className="mt-2">
