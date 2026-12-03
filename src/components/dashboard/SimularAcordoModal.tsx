@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import ListaRolavel from "../common/ListaRolavel";
+import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
   CalendarDays,
   Calculator,
   Check,
   ChevronDown,
+  ChevronRight,
   Copy,
   Handshake,
   X,
@@ -310,7 +313,7 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`relative w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}
@@ -556,40 +559,41 @@ const SimularAcordoModal: React.FC<{
               <div className="mt-2">
                 {/* Todos os planos numa lista com rolagem propria (~4 a
                     vista): ver mais nao muda a altura do modal (01/12). */}
-                <div className="max-h-[14.5rem] overflow-y-auto minimal-scrollbar overscroll-contain space-y-1.5 pr-1">
-                {planos.map((pl) => {
-                  const on = pl.n === nParcelas;
-                  return (
-                    <button
-                      key={pl.n}
-                      ref={on ? planoMarcadoRef : undefined}
-                      type="button"
-                      onClick={() => setNParcelas(pl.n)}
-                      className={`w-full flex items-center gap-3 rounded-xl border px-3 py-3 text-left ${
-                        on
-                          ? "border-amber-500 bg-amber-50 dark:bg-amber-900/20"
-                          : "border-gray-200 dark:border-dark-border"
-                      }`}
-                    >
-                      <span
-                        className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-amber-600 bg-amber-600 ring-2 ring-white ring-inset" : "border-gray-300 dark:border-dark-border"}`}
-                      />
-                      <span className="flex-1 text-base text-gray-900 dark:text-dark-text">
-                        <strong className="tabular-nums">
-                          {pl.n}× {formatCurrency(pl.valor)}
-                        </strong>
-                      </span>
-                      <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
-                        até {formatDate(pl.ultima)}
-                      </span>
-                    </button>
-                  );
-                })}
+                <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                  {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
+                      divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                    {planos.map((pl) => {
+                      const on = pl.n === nParcelas;
+                      return (
+                        <li key={pl.n}>
+                          <button
+                            ref={on ? planoMarcadoRef : undefined}
+                            type="button"
+                            onClick={() => setNParcelas(pl.n)}
+                            aria-pressed={on}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
+                              on
+                                ? "bg-amber-50 dark:bg-amber-900/20"
+                                : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-amber-600 bg-amber-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
+                            />
+                            <strong className="flex-1 tabular-nums text-gray-900 dark:text-dark-text">
+                              {pl.n}× {formatCurrency(pl.valor)}
+                            </strong>
+                            <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
+                              até {formatDate(pl.ultima)}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ListaRolavel>
                 </div>
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  {planos.length > 4
-                    ? `${planos.length} planos · role a lista para ver mais. `
-                    : ""}
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)}.
                 </p>
               </div>
@@ -631,34 +635,12 @@ const SimularAcordoModal: React.FC<{
                 <>
                   <button
                     type="button"
-                    onClick={() => setVerDatas((v) => !v)}
+                    onClick={() => setVerDatas(true)}
                     className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-blue-600"
                   >
-                    {verDatas ? "Esconder as datas" : `Ver as ${demais.length} datas`}
-                    <ChevronDown
-                      className={`h-4 w-4 transition-transform ${verDatas ? "rotate-180" : ""}`}
-                    />
+                    {`Ver as ${demais.length} datas`}
+                    <ChevronRight className="h-4 w-4" />
                   </button>
-                  {verDatas && (
-                    <div className="max-h-56 overflow-y-auto minimal-scrollbar overscroll-contain border-t border-gray-100 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border text-sm">
-                      {cronograma.map((p) => (
-                        <div
-                          key={p.numero}
-                          className="flex items-center justify-between px-3 py-2"
-                        >
-                          <span className="text-gray-600 dark:text-dark-text-secondary">
-                            <span className="inline-block w-14 font-medium text-gray-800 dark:text-dark-text">
-                              {p.entrada ? "Entrada" : `${p.numero - 1}ª`}
-                            </span>
-                            {formatDate(p.data)}
-                          </span>
-                          <span className="tabular-nums font-medium text-gray-900 dark:text-dark-text">
-                            {formatCurrency(p.valor)}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </>
               )}
             </div>
@@ -715,6 +697,52 @@ const SimularAcordoModal: React.FC<{
                 )}
               </div>
             </div>
+        {/* Datas do plano: janela por cima do proprio modal, no padrao do
+            Receber pagamento (03/12). Abrir no lugar fazia o modal crescer. */}
+        {verDatas && cronograma.length > 0 && (
+          <JanelaSobreModal tituloId="datas-plano-titulo">
+            <div className="flex max-h-full w-full max-w-sm flex-col rounded-2xl bg-white shadow-2xl dark:bg-dark-bg-secondary">
+              <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-border">
+                <h3
+                  id="datas-plano-titulo"
+                  className="text-base font-semibold text-gray-900 dark:text-dark-text"
+                >
+                  Datas do plano
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setVerDatas(false)}
+                  aria-label="Fechar"
+                  className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-bg-tertiary"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="p-4">
+                <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[50vh] md:max-h-[22rem] text-sm">
+                    {cronograma.map((p) => (
+                      <li
+                        key={p.numero}
+                        className="flex items-center justify-between px-3 py-2"
+                      >
+                        <span className="text-gray-600 dark:text-dark-text-secondary">
+                          <span className="inline-block w-14 font-medium text-gray-800 dark:text-dark-text">
+                            {p.entrada ? "Entrada" : `${p.numero - 1}ª`}
+                          </span>
+                          {formatDate(p.data)}
+                        </span>
+                        <span className="tabular-nums font-medium text-gray-900 dark:text-dark-text">
+                          {formatCurrency(p.valor)}
+                        </span>
+                      </li>
+                    ))}
+                  </ListaRolavel>
+                </div>
+              </div>
+            </div>
+          </JanelaSobreModal>
+        )}
         </>
       </div>
     </div>

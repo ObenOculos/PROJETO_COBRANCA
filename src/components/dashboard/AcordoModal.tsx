@@ -1,4 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import ListaRolavel from "../common/ListaRolavel";
+import JanelaSobreModal from "../common/JanelaSobreModal";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import QRCode from "qrcode";
 import {
@@ -16,7 +18,7 @@ import {
   Send,
   CalendarDays,
   Check,
-  ChevronDown,
+  ChevronRight,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -464,6 +466,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [parcelasDirty, setParcelasDirty] = useState(false);
   const [recalcNotice, setRecalcNotice] = useState(false);
   const [editarParcelas, setEditarParcelas] = useState(false);
+  // Pedido de liberacao de desconto: janela por cima do modal (03/12).
+  const [pedirLiberacaoAberto, setPedirLiberacaoAberto] = useState(false);
   // Ultimos valores que geraram as parcelas: so recalcula quando um deles
   // MUDA de fato (01/12: com "isFirstRender", o StrictMode rodava o efeito
   // duas vezes na abertura e jogava fora o cronograma vindo da simulacao).
@@ -1091,7 +1095,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-stretch sm:items-center justify-center sm:p-4 z-[100]">
-      <div className="bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col">
+      <div className="relative bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col">
         <div className="px-6 py-4 border-b border-gray-100 dark:border-dark-border flex items-center justify-between bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
           <div>
             <h3 className="flex flex-wrap items-center gap-2 font-bold text-gray-900 dark:text-dark-text">
@@ -1258,34 +1262,48 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
 
           {liberacaoEnviada == null && step === 2 && (
-            <>
-              {/* Total em destaque + a conta (01/12, leitura da simulacao) */}
-              <div>
-                <div className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
-                  Total do acordo
+            <div className="space-y-5 sm:space-y-0 sm:grid sm:grid-cols-2 sm:gap-5 sm:items-stretch">
+              {/* 2 colunas no computador (03/12): esquerda = a conta (valor,
+                  multa e juros, desconto, total); direita = o que o cobrador
+                  ajusta (percentuais e desconto). Cada lado numa caixa. */}
+              <dl className="rounded-2xl border border-gray-100 bg-gray-50 p-4 dark:border-dark-border dark:bg-dark-bg-secondary flex flex-col gap-2 text-sm">
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-gray-600 dark:text-dark-text-secondary">Títulos</dt>
+                  <dd className="tabular-nums text-gray-900 dark:text-dark-text">
+                    {formatCurrency(saldoSelecionado)}
+                  </dd>
                 </div>
-                <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
-                  {formatCurrency(totalNegociado)}
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-gray-600 dark:text-dark-text-secondary">+ Multa e juros</dt>
+                  <dd className="tabular-nums text-gray-900 dark:text-dark-text">
+                    {formatCurrency(
+                      titulosComEncargo.reduce((s, t) => s + t.multaValor + t.jurosValor, 0),
+                    )}
+                  </dd>
                 </div>
-                <div className="mt-0.5 text-xs text-gray-600 dark:text-dark-text-secondary">
-                  {formatCurrency(saldoSelecionado)} dos títulos +{" "}
-                  {formatCurrency(
-                    titulosComEncargo.reduce((s, t) => s + t.multaValor + t.jurosValor, 0),
-                  )}{" "}
-                  de multa e juros
-                  {titulosComEncargo.some((t) => t.descontoValor > 0) && (
-                    <span className="text-green-700 dark:text-green-400">
-                      {" "}
-                      −{" "}
+                <div className="flex items-baseline justify-between gap-3">
+                  <dt className="text-gray-600 dark:text-dark-text-secondary">− Desconto</dt>
+                  {titulosComEncargo.some((t) => t.descontoValor > 0) ? (
+                    <dd className="tabular-nums font-medium text-green-700 dark:text-green-400">
                       {formatCurrency(
                         titulosComEncargo.reduce((s, t) => s + t.descontoValor, 0),
-                      )}{" "}
-                      de desconto
-                    </span>
+                      )}
+                    </dd>
+                  ) : (
+                    <dd className="text-gray-400">sem desconto</dd>
                   )}
                 </div>
-              </div>
+                <div className="mt-auto border-t border-gray-200 pt-2 dark:border-dark-border">
+                  <dt className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+                    Total do acordo
+                  </dt>
+                  <dd className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
+                    {formatCurrency(totalNegociado)}
+                  </dd>
+                </div>
+              </dl>
 
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4 dark:border-dark-border dark:bg-dark-bg-secondary space-y-4">
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1316,7 +1334,6 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   />
                 </div>
               </div>
-
               <div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1402,9 +1419,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 </div>
               )}
 
-              {!isGestor &&
-                descontoExcede &&
-                (pedidoLiberacaoEmAnalise ? (
+              {!isGestor && descontoExcede && pedidoLiberacaoEmAnalise && (
                   <div className="p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 text-amber-800 dark:text-amber-300 text-sm rounded-xl flex items-center gap-2">
                     <Hourglass className="w-4 h-4 shrink-0" />
                     <span>
@@ -1413,49 +1428,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       abra o acordo de novo.
                     </span>
                   </div>
-                ) : (
-                  <div className="space-y-2 p-3 rounded-xl border border-indigo-100 dark:border-dark-border bg-indigo-50/60 dark:bg-dark-bg-tertiary">
-                    <p className="text-sm font-bold text-gray-800 dark:text-dark-text">
-                      Pedir liberação de {descontoDigitado}% ao gestor
-                    </p>
-                    <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                      Total sem desconto {formatCurrency(totalSemDesconto)} →
-                      negociado {formatCurrency(totalNegociado)}. O gestor
-                      aprova este percentual ou um menor; a liberação vale 3
-                      dias.
-                    </p>
-                    {pedidoLiberacao?.decisao === "recusado" && (
-                      <p className="text-xs text-red-600 dark:text-red-400">
-                        Último pedido ({pedidoLiberacao.percentual_pedido}%)
-                        recusado: “{pedidoLiberacao.resposta}”
-                      </p>
-                    )}
-                    <textarea
-                      value={motivoLiberacao}
-                      onChange={(e) => setMotivoLiberacao(e.target.value)}
-                      rows={2}
-                      placeholder="Por que este desconto? (ex.: cliente paga a entrada hoje com este desconto)"
-                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                    />
-                    {erroLiberacao && (
-                      <p className="text-xs text-red-600 dark:text-red-400">
-                        {erroLiberacao}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => void enviarPedidoLiberacao()}
-                      disabled={enviandoLiberacao}
-                      className="w-full sm:w-auto px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
-                    >
-                      <Send className="w-4 h-4" />
-                      {enviandoLiberacao
-                        ? "Enviando…"
-                        : "Enviar pedido ao gestor"}
-                    </button>
-                  </div>
-                ))}
-            </>
+              )}
+              </div>
+            </div>
           )}
 
           {liberacaoEnviada == null && step === 3 && (
@@ -1538,75 +1513,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setEditarParcelas((v) => !v)}
+                  onClick={() => setEditarParcelas(true)}
                   className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-indigo-600"
                 >
-                  {editarParcelas
-                    ? "Esconder as parcelas"
-                    : `Ver e editar as ${nDemais} parcelas`}
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${editarParcelas ? "rotate-180" : ""}`}
-                  />
+                  {`Ver e editar as ${nDemais} parcelas`}
+                  <ChevronRight className="h-4 w-4" />
                 </button>
-                {editarParcelas && (
-                  <div className="border-t border-gray-100 dark:border-dark-border p-3 space-y-2">
-                    {recalcNotice && (
-                      <p className="text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
-                        Seleção mudou — parcelas recalculadas, revise os valores.
-                      </p>
-                    )}
-                    <div className="max-h-64 overflow-y-auto minimal-scrollbar overscroll-contain space-y-2 pr-1">
-                      {demaisIndices.map((realIndex, posicao) => {
-                        const p = parcelas[realIndex];
-                        return (
-                          <div key={realIndex} className="flex items-center gap-2">
-                            <span className="text-xs text-gray-400 w-6 shrink-0">
-                              {posicao + 1}ª
-                            </span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min={0}
-                              onWheel={(e) => e.currentTarget.blur()}
-                              value={p.valor}
-                              onChange={(e) =>
-                                updateParcela(realIndex, "valor", e.target.value)
-                              }
-                              className="flex-1 min-w-0 px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                            />
-                            <div className="flex-1 min-w-0">
-                              <SeletorData
-                                campo
-                                valor={p.data}
-                                min={hoje}
-                                titulo={`Parcela ${realIndex + 1}`}
-                                ariaLabel={`Data da parcela ${realIndex + 1}`}
-                                onChange={(v) =>
-                                  updateParcela(realIndex, "data", v)
-                                }
-                              />
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => removerParcela(realIndex)}
-                              className="p-2 text-red-400 hover:text-red-600"
-                              aria-label="Remover parcela"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={adicionarParcela}
-                      className="text-xs font-bold text-indigo-600 flex items-center gap-1"
-                    >
-                      <Plus className="w-3 h-3" /> adicionar parcela
-                    </button>
-                  </div>
-                )}
               </div>
               {!totalBate && (
                 <p className="text-sm font-bold text-red-600">
@@ -1638,36 +1550,41 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     </button>
                   ))}
                 </div>
-                <div className="mt-2 max-h-[14.5rem] overflow-y-auto minimal-scrollbar overscroll-contain space-y-1.5 pr-1">
-                  {planos.map((pl) => {
-                    const on = pl.n === numeroParcelas;
-                    return (
-                      <button
-                        key={pl.n}
-                        ref={on ? planoMarcadoRef : undefined}
-                        type="button"
-                        onClick={() => setNumeroParcelas(pl.n)}
-                        className={`w-full flex items-center gap-3 rounded-xl border px-3 py-3 text-left ${
-                          on
-                            ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-900/20"
-                            : "border-gray-200 dark:border-dark-border"
-                        }`}
-                      >
-                        <span
-                          className={`h-5 w-5 shrink-0 rounded-full border-2 ${on ? "border-indigo-600 bg-indigo-600 ring-2 ring-white ring-inset" : "border-gray-300 dark:border-dark-border"}`}
-                        />
-                        <strong className="flex-1 text-base tabular-nums text-gray-900 dark:text-dark-text">
-                          {pl.n}× {formatCurrency(pl.valor)}
-                        </strong>
-                        <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
-                          até {formatDate(pl.ultima)}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div className="mt-2 rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                  {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
+                      divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                    {planos.map((pl) => {
+                      const on = pl.n === numeroParcelas;
+                      return (
+                        <li key={pl.n}>
+                          <button
+                            ref={on ? planoMarcadoRef : undefined}
+                            type="button"
+                            onClick={() => setNumeroParcelas(pl.n)}
+                            aria-pressed={on}
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
+                              on
+                                ? "bg-indigo-50 dark:bg-indigo-900/20"
+                                : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                            }`}
+                          >
+                            <span
+                              className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-indigo-600 bg-indigo-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
+                            />
+                            <strong className="flex-1 tabular-nums text-gray-900 dark:text-dark-text">
+                              {pl.n}× {formatCurrency(pl.valor)}
+                            </strong>
+                            <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
+                              até {formatDate(pl.ultima)}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ListaRolavel>
                 </div>
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  {planos.length > 4 ? `${planos.length} planos · role a lista para ver mais. ` : ""}
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)}.
                 </p>
               </div>
@@ -1841,8 +1758,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         </div>
 
         <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5 relative z-10 bg-white dark:bg-dark-bg shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)]">
-          {/* Resumo em todas as etapas (01/12, como na simulacao) */}
-          {liberacaoEnviada == null && (
+          {/* Resumo nas etapas (01/12, como na simulacao). Na 2 nao: o total
+              ja esta na caixa da conta, em destaque (03/12). */}
+          {liberacaoEnviada == null && step !== 2 && (
             <div className="flex items-center justify-between gap-3 text-sm text-gray-800 dark:text-dark-text">
               <div className="min-w-0">
                 {step === 1 ? (
@@ -1853,7 +1771,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       {formatCurrency(saldoSelecionado)}
                     </strong>
                   </>
-                ) : step === 2 || nDemais === 0 ? (
+                ) : nDemais === 0 ? (
                   <>
                     Total do acordo{" "}
                     <strong className="tabular-nums">
@@ -1928,6 +1846,22 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               >
                 Voltar
               </button>
+              {step === 2 &&
+              !isGestor &&
+              descontoExcede &&
+              !pedidoLiberacaoEmAnalise ? (
+                // Desconto acima do limite (03/12): o Continuar vira o pedido
+                // ao gestor -- um cartao no meio da tela mudava a altura.
+                <button
+                  type="button"
+                  onClick={() => setPedirLiberacaoAberto(true)}
+                  title={`${descontoDigitado}% passa do seu limite. O gestor pode liberar.`}
+                  className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all flex items-center justify-center gap-2"
+                >
+                  <Send className="w-4 h-4" />
+                  Pedir {descontoDigitado}% ao gestor
+                </button>
+              ) : (
               <button
                 type="button"
                 onClick={
@@ -1942,6 +1876,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               >
                 Continuar
               </button>
+              )}
             </>
           ) : (
             <>
@@ -1970,6 +1905,187 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
           </div>
         </div>
+          {/* Pedir liberacao de desconto: janela por cima do modal (03/12). */}
+          {pedirLiberacaoAberto &&
+            liberacaoEnviada == null &&
+            step === 2 &&
+            !isGestor &&
+            descontoExcede &&
+            !pedidoLiberacaoEmAnalise && (
+            <JanelaSobreModal tituloId="pedir-liberacao-titulo">
+              <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl dark:bg-dark-bg-secondary">
+                <div className="flex items-start justify-between gap-3">
+                  <h3
+                    id="pedir-liberacao-titulo"
+                    className="text-base font-semibold text-gray-900 dark:text-dark-text"
+                  >
+                    Pedir liberação de {descontoDigitado}% ao gestor
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setPedirLiberacaoAberto(false)}
+                    aria-label="Fechar"
+                    className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-bg-tertiary"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                  Total sem desconto {formatCurrency(totalSemDesconto)} →
+                  negociado{" "}
+                  <strong className="text-gray-900 dark:text-dark-text">
+                    {formatCurrency(totalNegociado)}
+                  </strong>
+                  .
+                </p>
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O gestor aprova este percentual ou um menor; a liberação vale
+                  3 dias.
+                </p>
+                {pedidoLiberacao?.decisao === "recusado" && (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    Último pedido ({pedidoLiberacao.percentual_pedido}%)
+                    recusado: “{pedidoLiberacao.resposta}”
+                  </p>
+                )}
+                <textarea
+                  value={motivoLiberacao}
+                  onChange={(e) => setMotivoLiberacao(e.target.value)}
+                  rows={3}
+                  autoFocus
+                  placeholder="Por que este desconto? (ex.: cliente paga a entrada hoje com este desconto)"
+                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm dark:bg-dark-bg dark:border-dark-border dark:text-dark-text"
+                />
+                {erroLiberacao && (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    {erroLiberacao}
+                  </p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPedirLiberacaoAberto(false)}
+                    className="px-4 py-2.5 rounded-xl border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void enviarPedidoLiberacao()}
+                    disabled={enviandoLiberacao}
+                    className="flex-1 px-4 py-2.5 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <Send className="w-4 h-4" />
+                    {enviandoLiberacao ? "Enviando…" : "Enviar pedido ao gestor"}
+                  </button>
+                </div>
+              </div>
+            </JanelaSobreModal>
+          )}
+          {/* Editar as parcelas: janela por cima do proprio modal, no padrao
+              do Receber pagamento (03/12). Abrir a lista no lugar fazia o
+              modal crescer. */}
+          {editarParcelas && step === 3 && (
+            <JanelaSobreModal tituloId="editar-parcelas-titulo">
+              <div className="flex max-h-full w-full max-w-lg flex-col rounded-2xl bg-white shadow-2xl dark:bg-dark-bg-secondary">
+                <div className="flex items-center justify-between border-b border-gray-100 px-4 py-3 dark:border-dark-border">
+                  <h3
+                    id="editar-parcelas-titulo"
+                    className="text-base font-semibold text-gray-900 dark:text-dark-text"
+                  >
+                    Parcelas do acordo
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setEditarParcelas(false)}
+                    aria-label="Fechar"
+                    className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-bg-tertiary"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <div className="space-y-2 overflow-y-auto p-4">
+                  {recalcNotice && (
+                    <p className="text-xs text-amber-600 bg-amber-50 border border-amber-100 rounded-lg px-3 py-2">
+                      Seleção mudou — parcelas recalculadas, revise os valores.
+                    </p>
+                  )}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                    <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[45vh] md:max-h-[20rem]">
+                      {demaisIndices.map((realIndex, posicao) => {
+                        const p = parcelas[realIndex];
+                        return (
+                          <li
+                            key={realIndex}
+                            className="flex items-center gap-2 px-3 py-1.5"
+                          >
+                            <span className="w-7 shrink-0 text-xs tabular-nums text-gray-400">
+                              {posicao + 1}ª
+                            </span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min={0}
+                              onWheel={(e) => e.currentTarget.blur()}
+                              value={p.valor}
+                              onChange={(e) =>
+                                updateParcela(realIndex, "valor", e.target.value)
+                              }
+                              aria-label={`Valor da parcela ${posicao + 1}`}
+                              className="w-28 shrink-0 px-2.5 py-1.5 rounded-lg border border-gray-200 bg-gray-50 text-sm tabular-nums dark:bg-dark-bg dark:border-dark-border dark:text-dark-text"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <SeletorData
+                                campo
+                                valor={p.data}
+                                min={hoje}
+                                titulo={`Parcela ${posicao + 1}`}
+                                ariaLabel={`Data da parcela ${posicao + 1}`}
+                                onChange={(v) =>
+                                  updateParcela(realIndex, "data", v)
+                                }
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => removerParcela(realIndex)}
+                              className="p-1.5 text-red-400 hover:text-red-600"
+                              aria-label={`Remover a parcela ${posicao + 1}`}
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </li>
+                        );
+                      })}
+                    </ListaRolavel>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={adicionarParcela}
+                    className="text-xs font-bold text-indigo-600 flex items-center gap-1"
+                  >
+                    <Plus className="w-3 h-3" /> adicionar parcela
+                  </button>
+                </div>
+                <div className="flex items-center gap-3 border-t border-gray-100 px-4 py-3 dark:border-dark-border">
+                  <p
+                    className={`flex-1 text-xs font-semibold ${totalBate ? "text-emerald-600" : "text-red-600"}`}
+                  >
+                    {totalBate
+                      ? `Entrada + parcelas = ${formatCurrency(totalParcelas)} ✓`
+                      : `Entrada + parcelas = ${formatCurrency(totalParcelas)}, o total é ${formatCurrency(totalNegociado)}`}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setEditarParcelas(false)}
+                    className="px-4 py-2 rounded-xl bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700"
+                  >
+                    Pronto
+                  </button>
+                </div>
+              </div>
+            </JanelaSobreModal>
+          )}
         </form>
       </div>
 
