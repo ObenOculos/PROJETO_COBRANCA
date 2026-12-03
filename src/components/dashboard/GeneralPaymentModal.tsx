@@ -2180,7 +2180,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         </div>
                       )}
                     </div>
-
+                    {/* Avisos e perguntas do valor num bloco proprio, com
+                    espaco menor entre eles; vazio, some (empty:hidden) e
+                    nao deixa margem. */}
+                    <div className="space-y-3 empty:hidden">
                     {/* Item 67: multa/juros do Ciclone sem cobrar (todos ou
                     parte) -- avisa ja aqui que vai pedir o motivo. */}
                     {encargoNaoCobrado > 0.009 && (
@@ -2597,6 +2600,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         </span>
                       </label>
                     )}
+                    </div>
                   </div>
                 </div>
               </>
