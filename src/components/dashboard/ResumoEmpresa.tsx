@@ -363,7 +363,9 @@ const COR_PARTE: Record<TomPilula, string> = {
 const BarraPartes: React.FC<{
   partes: (Pilula & { qtd: number })[];
   total: number;
-}> = ({ partes, total }) => (
+  /** So a barra: os numeros vao nas metricas do card (Clientes, 03/12). */
+  semLegenda?: boolean;
+}> = ({ partes, total, semLegenda = false }) => (
   <div className="mt-3">
     <div className="flex h-2.5 gap-0.5 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border">
       {total > 0 &&
@@ -378,27 +380,29 @@ const BarraPartes: React.FC<{
             />
           ))}
     </div>
-    <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5">
-      {partes.map((p) => (
-        <div
-          key={p.rotulo}
-          title={p.hint}
-          className="flex items-baseline gap-1.5"
-        >
-          <span
-            className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${p.qtd > 0 ? COR_PARTE[p.tom] : COR_PARTE.gray}`}
-          />
-          <span
-            className={`text-base font-bold tabular-nums ${p.qtd > 0 ? METRICA[p.tom] : "text-gray-400 dark:text-gray-500"}`}
+    {!semLegenda && (
+      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5">
+        {partes.map((p) => (
+          <div
+            key={p.rotulo}
+            title={p.hint}
+            className="flex items-baseline gap-1.5"
           >
-            {p.valor}
-          </span>
-          <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
-            {p.rotulo}
-          </span>
-        </div>
-      ))}
-    </div>
+            <span
+              className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${p.qtd > 0 ? COR_PARTE[p.tom] : COR_PARTE.gray}`}
+            />
+            <span
+              className={`text-base font-bold tabular-nums ${p.qtd > 0 ? METRICA[p.tom] : "text-gray-400 dark:text-gray-500"}`}
+            >
+              {p.valor}
+            </span>
+            <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
+              {p.rotulo}
+            </span>
+          </div>
+        ))}
+      </div>
+    )}
   </div>
 );
 
@@ -517,9 +521,13 @@ export const CardClientes: React.FC<{
           {/* 03/12: o bloco de agendados embaixo repetia a barra (usuario:
               "o grafico ja diz o suficiente"); o periodo foi para o ver
               detalhes. */}
-          <BarraPartes partes={partes} total={total} />
+          <BarraPartes partes={partes} total={total} semLegenda />
         </>
       }
+      // 03/12: numeros em grade (numero em cima, rotulo embaixo), como na
+      // Carteira automatica; a bolinha de cor fica na barra. Zero = cinza.
+      pilulas={partes.map((p) => ({ ...p, tom: p.qtd > 0 ? p.tom : "gray" }))}
+      colunas={4}
       detalhesExtra={
         agendaPorCobrador && agendaPorCobrador.length > 1 ? (
           <TabelaAgendaCobradores linhas={agendaPorCobrador} />
@@ -535,7 +543,10 @@ export const CardClientes: React.FC<{
                 value: fmtNum(agenda.a.periodoTotal),
               },
               { label: "↪ feitos", value: fmtNum(agenda.a.periodoFeitos) },
-              { label: "Novos agendamentos", value: fmtNum(agenda.a.periodoNovos) },
+              {
+                label: "Novos agendamentos",
+                value: fmtNum(agenda.a.periodoNovos),
+              },
             ]
           : []),
         // No cobrador o com/sem agendamento ja esta nos quadrinhos.
@@ -600,7 +611,8 @@ const TabelaAgendaCobradores: React.FC<{
   // Quem mais acumula primeiro (atrasados, depois em aberto).
   const ordem = [...linhas].sort(
     (x, y) =>
-      y.a.atrasados - x.a.atrasados || agendadosDaqui(y.a) - agendadosDaqui(x.a),
+      y.a.atrasados - x.a.atrasados ||
+      agendadosDaqui(y.a) - agendadosDaqui(x.a),
   );
   return (
     <div className="overflow-x-auto pt-1">
@@ -628,7 +640,9 @@ const TabelaAgendaCobradores: React.FC<{
               <td className="px-1.5 sm:px-2 py-1 text-left text-gray-700 dark:text-dark-text truncate max-w-[6.5rem] sm:max-w-[10rem]">
                 {nome}
               </td>
-              <td className={`${td} font-bold text-gray-900 dark:text-dark-text`}>
+              <td
+                className={`${td} font-bold text-gray-900 dark:text-dark-text`}
+              >
                 {fmtNum(agendadosDaqui(a))}
               </td>
               <td
@@ -659,10 +673,10 @@ const ROTULO_RITMO: Record<StatusRitmo, string> = {
 
 /** Carteira da equipe (03/12): quanto devem (barra vencido x a vencer),
  * quanto do atraso voltou e quanto deveria entrar no periodo. */
-const CardCarteiraEquipe: React.FC<{ r: Resumo; onVerMesAMes?: () => void }> = ({
-  r,
-  onVerMesAMes,
-}) => {
+const CardCarteiraEquipe: React.FC<{
+  r: Resumo;
+  onVerMesAMes?: () => void;
+}> = ({ r, onVerMesAMes }) => {
   const total = r.carteira.vencido + r.carteira.aVencer;
   const rec = r.recuperacao && r.recuperacao.base > 0.01 ? r.recuperacao : null;
   const p = r.previsao;
@@ -712,19 +726,35 @@ const CardCarteiraEquipe: React.FC<{ r: Resumo; onVerMesAMes?: () => void }> = (
           hint: `Parcelas que vencem de ${toBr(p.de)} a ${toBr(p.ate)}: ${fmtValor(p.pago)} já pagos, ${fmtValor(p.faltaVencido)} venceram sem pagar, ${fmtValor(p.faltaAVencer)} ainda vão vencer`,
         },
       ]}
-      acao={onVerMesAMes ? { rotulo: "mês a mês", onClick: onVerMesAMes } : undefined}
+      acao={
+        onVerMesAMes
+          ? { rotulo: "mês a mês", onClick: onVerMesAMes }
+          : undefined
+      }
       detalhes={[
         { label: "Vencido", value: fmtValor(r.carteira.vencido) },
         { label: "A vencer", value: fmtValor(r.carteira.aVencer) },
         ...(rec
           ? [
-              { label: "Recuperado no período", value: fmtValor(rec.recuperado) },
-              { label: "Em atraso antes do período", value: fmtValor(rec.base) },
+              {
+                label: "Recuperado no período",
+                value: fmtValor(rec.recuperado),
+              },
+              {
+                label: "Em atraso antes do período",
+                value: fmtValor(rec.base),
+              },
             ]
           : []),
         { label: "Previsão: já pago", value: fmtValor(p.pago) },
-        { label: "Previsão: venceu sem pagar", value: fmtValor(p.faltaVencido) },
-        { label: "Previsão: ainda vai vencer", value: fmtValor(p.faltaAVencer) },
+        {
+          label: "Previsão: venceu sem pagar",
+          value: fmtValor(p.faltaVencido),
+        },
+        {
+          label: "Previsão: ainda vai vencer",
+          value: fmtValor(p.faltaAVencer),
+        },
       ]}
     />
   );
@@ -748,7 +778,12 @@ export const CardAtividade: React.FC<{
     frase={`${acionados.label.toLowerCase()} no período`}
     info="Cada cliente conta uma vez, mesmo com vários contatos."
     pilulas={[
-      { valor: conversaram, rotulo: "conversaram", tom: "gray", loading: acionados.loading },
+      {
+        valor: conversaram,
+        rotulo: "conversaram",
+        tom: "gray",
+        loading: acionados.loading,
+      },
       {
         valor: fmtNum(r.clientes.pagaram),
         rotulo: "pagaram",
@@ -1113,14 +1148,15 @@ export const CardDesempenho: React.FC<{
   // 01/12: com meta, a barra e o PROGRESSO da meta (o usuario lia a barra
   // verde como %): verde forte = ele mesmo, verde claro = pago na loja
   // atribuido -- os dois contam. Sem meta, so a divisao do recebido.
-  const barraOrigem = meta && meta.meta > 0 && !loading ? (
-    <BarraMeta
-      meta={meta.meta}
-      eleMesmo={meta.recebido - (meta.naLoja ?? 0)}
-      naLoja={meta.naLoja ?? 0}
-      mes={mesMeta}
-    />
-  ) : origem && !loading && eleMesmo + origem.naLoja > 0 ? (
+  const barraOrigem =
+    meta && meta.meta > 0 && !loading ? (
+      <BarraMeta
+        meta={meta.meta}
+        eleMesmo={meta.recebido - (meta.naLoja ?? 0)}
+        naLoja={meta.naLoja ?? 0}
+        mes={mesMeta}
+      />
+    ) : origem && !loading && eleMesmo + origem.naLoja > 0 ? (
       <BarraPartes
         total={eleMesmo + origem.naLoja}
         partes={[
@@ -1225,7 +1261,8 @@ export const CardCarteira: React.FC<{
   equipe?: { onVerMesAMes?: () => void };
 }> = ({ r, empresa = false, extraPilulas = [], equipe }) => {
   const total = r.carteira.vencido + r.carteira.aVencer;
-  if (equipe) return <CardCarteiraEquipe r={r} onVerMesAMes={equipe.onVerMesAMes} />;
+  if (equipe)
+    return <CardCarteiraEquipe r={r} onVerMesAMes={equipe.onVerMesAMes} />;
   return (
     <CardSimples
       icon={Wallet}
@@ -1371,7 +1408,9 @@ export const CardInadimplencia: React.FC<{
         {
           valor: fmtValorCurto(r.carteira.vencido),
           rotulo:
-            r.inadimplenciaDia === r.hoje ? "vencido em aberto" : "vencido hoje",
+            r.inadimplenciaDia === r.hoje
+              ? "vencido em aberto"
+              : "vencido hoje",
           tom: "gray",
           hint: `${fmtValor(r.carteira.vencido)} vencidos e não pagos hoje, de qualquer idade (o "sem pagar" é só a parte dos 12 meses). Base do %: ${fmtValor(i.venceu)} venceram em 12 meses.`,
         },
