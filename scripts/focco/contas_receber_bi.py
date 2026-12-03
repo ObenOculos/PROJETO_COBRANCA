@@ -446,9 +446,13 @@ class ExcelExtractor:
                 path.mkdir(parents=True, exist_ok=True)
                 return path
         except Exception as e:
-            self.logger.warning(f"[AVISO] Erro ao criar diretório {path}: {e}")
-            self.logger.info("[FALLBACK] Usando diretório atual")
-            return Path.cwd()
+            # Sem plano B: salvar na pasta atual dava "SUCESSO" com o Power BI
+            # parado (02/12: senha de rede do \\ciclone vencida, planilha caiu
+            # em scripts/focco). Falhar aqui faz a tarefa terminar com erro.
+            raise ExcelExtractorError(
+                f"Pasta inacessível: {path} ({e}). Reconecte a pasta de rede "
+                "(abra \\\\ciclone no Explorador e entre com usuário/senha)."
+            ) from e
 
     def _save_dataframe(self, df: pd.DataFrame, file_path: Path, sheet_name: str) -> None:
         """Salva o DataFrame em Excel, formatando CNPJ/CPF e COD_CLIENTE como texto."""
