@@ -386,10 +386,10 @@ const BarraPartes: React.FC<{
           className="flex items-baseline gap-1.5"
         >
           <span
-            className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${COR_PARTE[p.tom]}`}
+            className={`h-2 w-2 shrink-0 translate-y-[-1px] rounded-full ${p.qtd > 0 ? COR_PARTE[p.tom] : COR_PARTE.gray}`}
           />
           <span
-            className={`text-base font-bold tabular-nums ${METRICA[p.tom]}`}
+            className={`text-base font-bold tabular-nums ${p.qtd > 0 ? METRICA[p.tom] : "text-gray-400 dark:text-gray-500"}`}
           >
             {p.valor}
           </span>
@@ -409,82 +409,6 @@ const rotuloPeriodoAgenda = (de: string, ate: string, hoje: string): string => {
   if (de === hoje) return "Hoje";
   if (de === addDiasStr(hoje, -1)) return "Ontem";
   return `Em ${toBr(de)}`;
-};
-
-/** Agendados dentro do card Clientes (03/12, queixa do gestor e dos
- * cobradores: "quantos agendados eu tenho, quantos tive ontem/hoje").
- * 1a linha = foto de agora (total em aberto = atrasados + faltam hoje +
- * proximos); 2a = o periodo do filtro (Hoje, Ontem, 7 dias...). Conta no
- * banco: RPC agenda_periodo. */
-const BlocoAgendados: React.FC<{
-  a: AgendaCobrador | null;
-  de: string;
-  ate: string;
-  hoje: string;
-}> = ({ a, de, ate, hoje }) => {
-  const forte = "font-bold tabular-nums text-gray-900 dark:text-dark-text";
-  const linha =
-    "flex flex-wrap gap-x-3 text-xs text-gray-500 dark:text-dark-text-secondary";
-  if (!a) {
-    return (
-      <div className="mt-3 border-t border-gray-200 dark:border-dark-border/60 pt-2.5 text-xs text-gray-400 animate-pulse">
-        Agendados…
-      </div>
-    );
-  }
-  return (
-    <div className="mt-3 border-t border-gray-200 dark:border-dark-border/60 pt-2.5 space-y-0.5">
-      <div
-        className="flex items-baseline gap-1.5"
-        title="Visitas, ligações e mensagens marcadas para hoje ou depois. É a situação de agora: não muda com o filtro."
-      >
-        <CalendarCheck className="h-3.5 w-3.5 shrink-0 translate-y-[1px] text-gray-400" />
-        <span className={`text-base ${forte}`}>{fmtNum(agendadosDaqui(a))}</span>
-        <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
-          agendados ({fmtNum(a.faltamHoje)} hoje)
-        </span>
-        <span
-          className="ml-2 text-base font-bold tabular-nums"
-          title="A data já passou e ninguém registrou: registre ou remarque"
-        >
-          <span className={a.atrasados > 0 ? METRICA.red : "text-gray-900 dark:text-dark-text"}>
-            {fmtNum(a.atrasados)}
-          </span>
-        </span>
-        <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
-          atrasados
-        </span>
-      </div>
-      <div
-        className={linha}
-        title="Agendamentos com data no período do filtro e o que aconteceu com eles"
-      >
-        <span>
-          {rotuloPeriodoAgenda(de, ate, hoje)}:{" "}
-          <span className={forte}>{fmtNum(a.periodoTotal)}</span> agendados
-        </span>
-        <span>
-          <span className={forte}>{fmtNum(a.periodoFeitos)}</span> feitos
-        </span>
-        {a.periodoRemarcados > 0 && (
-          <span>
-            <span className={forte}>{fmtNum(a.periodoRemarcados)}</span>{" "}
-            remarcados
-          </span>
-        )}
-        {a.periodoSemRegistro > 0 && (
-          <span>
-            <span className={forte}>{fmtNum(a.periodoSemRegistro)}</span> sem
-            registro
-          </span>
-        )}
-        <span title="Agendamentos novos marcados no período (sem contar remarcação)">
-          <span className={forte}>{fmtNum(a.periodoNovos)}</span> novos
-          marcados
-        </span>
-      </div>
-    </div>
-  );
 };
 
 /** 1. Clientes: o TOTAL e o numero principal e as etiquetas sao as PARTES
@@ -590,15 +514,10 @@ export const CardClientes: React.FC<{
       frase={cobrador ? "clientes com saldo na carteira" : "clientes no total"}
       extra={
         <>
+          {/* 03/12: o bloco de agendados embaixo repetia a barra (usuario:
+              "o grafico ja diz o suficiente"); o periodo foi para o ver
+              detalhes. */}
           <BarraPartes partes={partes} total={total} />
-          {agenda && (
-            <BlocoAgendados
-              a={agenda.a}
-              de={agenda.de}
-              ate={agenda.ate}
-              hoje={r.hoje}
-            />
-          )}
         </>
       }
       detalhesExtra={
@@ -609,6 +528,16 @@ export const CardClientes: React.FC<{
       faixa={faixa}
       faixaEmpilhada={faixaEmpilhada}
       detalhes={[
+        ...(agenda?.a
+          ? [
+              {
+                label: `Agendamentos com data ${rotuloPeriodoAgenda(agenda.de, agenda.ate, r.hoje).toLowerCase()}`,
+                value: fmtNum(agenda.a.periodoTotal),
+              },
+              { label: "↪ feitos", value: fmtNum(agenda.a.periodoFeitos) },
+              { label: "Novos agendamentos", value: fmtNum(agenda.a.periodoNovos) },
+            ]
+          : []),
         // No cobrador o com/sem agendamento ja esta nos quadrinhos.
         ...(cobrador
           ? []
