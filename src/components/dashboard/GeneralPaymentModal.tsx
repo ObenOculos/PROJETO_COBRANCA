@@ -2080,17 +2080,6 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           />
                         )}
                       </div>
-                      {/* Valor confere com as parcelas marcadas: so o campo
-                      fica verde (sem caixa de aviso). Os erros seguem em
-                      Aviso, porque precisam ficar ate o cobrador corrigir. */}
-                      {valorFecha && (
-                        <p
-                          id="distribution-amount-fecha"
-                          className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-400"
-                        >
-                          Fecha com as parcelas marcadas
-                        </p>
-                      )}
                       </div>
                       {/* Juros/multa ao lado: estao DENTRO do valor recebido
                       (sai dele e nao abate parcela). So informados pelo
@@ -2142,14 +2131,33 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         </div>
                       )}
                       </div>
-                      {modoParcelas && !mostrarJuros && (
-                        <button
-                          type="button"
-                          onClick={() => setMostrarJuros(true)}
-                          className="mt-1.5 text-xs font-medium text-indigo-700 hover:text-indigo-900"
-                        >
-                          + Juros/multa acordados
-                        </button>
+                      {/* Uma linha so, de altura fixa, para "+ Juros/multa" e
+                      o "Fecha com as parcelas": o modal nao cresce quando o
+                      valor passa a fechar. Valor que fecha so deixa o campo
+                      verde (sem caixa de aviso); os erros seguem em Aviso,
+                      porque precisam ficar ate o cobrador corrigir. */}
+                      {modoParcelas && (
+                        <div className="mt-1.5 flex h-5 items-center justify-between gap-2 text-xs">
+                          {!mostrarJuros ? (
+                            <button
+                              type="button"
+                              onClick={() => setMostrarJuros(true)}
+                              className="font-medium text-indigo-700 hover:text-indigo-900"
+                            >
+                              + Juros/multa acordados
+                            </button>
+                          ) : (
+                            <span />
+                          )}
+                          {valorFecha && (
+                            <span
+                              id="distribution-amount-fecha"
+                              className="truncate font-medium text-emerald-700 dark:text-emerald-400"
+                            >
+                              Fecha com as parcelas
+                            </span>
+                          )}
+                        </div>
                       )}
                       {/* Com acordo ativo (modo so por valor) segue o atalho do
                       saldo; no modo parcelas o atalho e "Recebi exatamente
