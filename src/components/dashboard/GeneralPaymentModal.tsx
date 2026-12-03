@@ -1464,7 +1464,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       >
         <form
           onSubmit={handleSubmit}
-          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-full sm:h-auto sm:max-h-[90vh] flex flex-col overflow-hidden shadow-2xl`}
+          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-full sm:h-auto sm:max-h-[90vh] relative flex flex-col overflow-hidden shadow-2xl`}
         >
           {/* Cabecalho */}
           <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-gray-200 dark:border-dark-border shrink-0">
@@ -1781,6 +1781,40 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               parcelasAbertas.length > qtdVencidas;
                             const temForaDeOrdem =
                               parcelasAbertas.length > 1 && foraDeOrdem === "nao";
+                            if (emForaDeOrdem) {
+                              // Excecao ativa: faixa vermelha no rodape da
+                              // lista (nao empurra o modal).
+                              const somaAnteriores = round2(
+                                anterioresForaDeOrdem.reduce(
+                                  (s, p) => s + p.saldo,
+                                  0,
+                                ),
+                              );
+                              return (
+                                <div
+                                  role="status"
+                                  className="flex items-center justify-between gap-2 border-t border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
+                                >
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="min-w-0">
+                                      {!parcelaForaDeOrdem
+                                        ? "Fora de ordem: toque na parcela do boleto pago"
+                                        : anterioresForaDeOrdem.length === 0
+                                          ? "Essa já é a mais antiga: não precisa da exceção"
+                                          : `${anterioresForaDeOrdem.length} mais ${anterioresForaDeOrdem.length === 1 ? "antiga continua" : "antigas continuam"} em aberto (${formatCurrency(somaAnteriores)}) — avise o cliente`}
+                                    </span>
+                                  </span>
+                                  <button
+                                    type="button"
+                                    onClick={sairForaDeOrdem}
+                                    className="shrink-0 font-medium underline hover:text-red-900"
+                                  >
+                                    Voltar
+                                  </button>
+                                </div>
+                              );
+                            }
                             if (!temAdiantar && !temForaDeOrdem) return null;
                             // Rodape da lista: as duas acoes que mudam quais
                             // parcelas entram ficam juntas, fora da rolagem.
@@ -1827,84 +1861,6 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               </div>
                             );
                           })()}
-                        </div>
-                      )}
-                      {foraDeOrdem === "aviso" && (
-                        <div className="mt-2">
-                          <Aviso tom="erro" titulo="Boleto pago fora de ordem">
-                            <p>
-                              Só para quando o cliente pagou, por engano, um
-                              boleto mais novo com outro mais antigo em aberto
-                              (ex.: pagou o de dezembro com o de novembro
-                              aberto).
-                            </p>
-                            <p className="mt-1">
-                              Só a parcela que você escolher é baixada. As mais
-                              antigas <strong>continuam em aberto e
-                              vencidas</strong> — avise o cliente.
-                            </p>
-                            <div className="mt-2 flex flex-wrap gap-2">
-                              <button
-                                type="button"
-                                disabled={esperaForaDeOrdem > 0}
-                                onClick={() => {
-                                  setForaDeOrdem("ativo");
-                                  setForaDeOrdemId(null);
-                                  setDistributionAmount("");
-                                  setErroEtapa(null);
-                                }}
-                                className="px-3 py-1.5 text-xs font-semibold rounded-full bg-red-600 text-white hover:bg-red-700 disabled:opacity-50 disabled:cursor-not-allowed tabular-nums"
-                              >
-                                {esperaForaDeOrdem > 0
-                                  ? `Leia o aviso (${esperaForaDeOrdem}s)`
-                                  : "Entendi, escolher a parcela"}
-                              </button>
-                              <button
-                                type="button"
-                                onClick={sairForaDeOrdem}
-                                className="px-3 py-1.5 text-xs font-medium rounded-full border border-red-200 bg-white text-red-700 hover:bg-red-50"
-                              >
-                                Cancelar
-                              </button>
-                            </div>
-                          </Aviso>
-                        </div>
-                      )}
-                      {emForaDeOrdem && (
-                        <div className="mt-2">
-                          <Aviso tom="erro" titulo="Boleto pago fora de ordem">
-                            {!parcelaForaDeOrdem ? (
-                              <p>Toque na parcela do boleto que o cliente pagou.</p>
-                            ) : anterioresForaDeOrdem.length === 0 ? (
-                              <p>
-                                Essa já é a parcela mais antiga em aberto: não
-                                precisa da exceção.
-                              </p>
-                            ) : (
-                              <p>
-                                {anterioresForaDeOrdem.length === 1
-                                  ? "1 parcela mais antiga continua"
-                                  : `${anterioresForaDeOrdem.length} parcelas mais antigas continuam`}{" "}
-                                em aberto (
-                                {formatCurrency(
-                                  round2(
-                                    anterioresForaDeOrdem.reduce(
-                                      (s, p) => s + p.saldo,
-                                      0,
-                                    ),
-                                  ),
-                                )}
-                                ). Avise o cliente.
-                              </p>
-                            )}
-                            <button
-                              type="button"
-                              onClick={sairForaDeOrdem}
-                              className="mt-1 text-xs underline"
-                            >
-                              Voltar para a ordem normal
-                            </button>
-                          </Aviso>
                         </div>
                       )}
                       {(() => {
@@ -2983,6 +2939,64 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
               )}
             </button>
           </div>
+          {/* Boleto fora de ordem: confirmacao por cima do proprio modal
+          (nao empurra a lista). Espera de leitura antes de liberar. */}
+          {foraDeOrdem === "aviso" && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="fora-de-ordem-titulo"
+              className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-4"
+            >
+              <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-dark-bg-secondary">
+                <div className="flex items-center gap-2 text-red-700 dark:text-red-300">
+                  <AlertTriangle className="h-5 w-5 shrink-0" />
+                  <h3
+                    id="fora-de-ordem-titulo"
+                    className="text-base font-semibold"
+                  >
+                    Boleto pago fora de ordem
+                  </h3>
+                </div>
+                <p className="mt-3 text-sm text-gray-700 dark:text-dark-text-secondary">
+                  Só para quando o cliente pagou, por engano, um boleto mais
+                  novo com outro mais antigo em aberto (ex.: pagou o de
+                  dezembro com o de novembro aberto).
+                </p>
+                <p className="mt-2 text-sm text-gray-700 dark:text-dark-text-secondary">
+                  Só a parcela que você escolher é baixada. As mais antigas{" "}
+                  <strong className="text-red-700 dark:text-red-300">
+                    continuam em aberto e vencidas
+                  </strong>{" "}
+                  — avise o cliente.
+                </p>
+                <div className="mt-5 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={sairForaDeOrdem}
+                    className="px-4 py-2.5 rounded-xl border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={esperaForaDeOrdem > 0}
+                    onClick={() => {
+                      setForaDeOrdem("ativo");
+                      setForaDeOrdemId(null);
+                      setDistributionAmount("");
+                      setErroEtapa(null);
+                    }}
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-red-600 text-sm font-semibold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50 tabular-nums"
+                  >
+                    {esperaForaDeOrdem > 0
+                      ? `Leia o aviso (${esperaForaDeOrdem}s)`
+                      : "Entendi, escolher a parcela"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
         </form>
       </div>
     );
