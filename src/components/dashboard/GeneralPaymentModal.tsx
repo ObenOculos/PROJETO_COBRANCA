@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, memo } from "react";
+import ListaRolavel from "../common/ListaRolavel";
 import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
@@ -1643,7 +1644,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             lista empurrava o modal para fora da tela. Nada de
                             paginar: marcar a 7a marca da 1a a 7a, e o
                             cobrador precisa ver tudo o que esta marcado. */}
-                        <ul className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem] overflow-y-auto overscroll-contain">
+                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
                           {(() => {
                             const linha = (
                               p: (typeof parcelasAbertas)[number],
@@ -1770,7 +1771,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               );
                             });
                           })()}
-                        </ul>
+                        </ListaRolavel>
                           {!emForaDeOrdem &&
                             qtdVencidas > 0 &&
                             parcelasAbertas.length > qtdVencidas && (
