@@ -220,9 +220,10 @@ type WalletSortKey =
   | "valorPendente";
 
 interface SortableThProps {
-  label: string;
-  sortKeyName: WalletSortKey;
-  align?: "left" | "center" | "right";
+  /** Um ou dois criterios na mesma coluna (colunas fundidas: "Ultimo ·
+   * Proximo", "Deve · Atraso"); cada rotulo ordena pelo seu. */
+  partes: { label: string; sortKeyName: WalletSortKey }[];
+  align?: "left" | "right";
   widthClass?: string;
   activeKey: WalletSortKey | null;
   dir: "asc" | "desc";
@@ -231,8 +232,7 @@ interface SortableThProps {
 }
 
 const SortableTh: React.FC<SortableThProps> = ({
-  label,
-  sortKeyName,
+  partes,
   align = "left",
   widthClass,
   activeKey,
@@ -240,25 +240,34 @@ const SortableTh: React.FC<SortableThProps> = ({
   onSort,
 }) => (
   <th
-    className={`px-6 py-4 select-none ${
-      onSort ? "cursor-pointer hover:text-indigo-600 transition-colors" : ""
-    } ${
-      align === "center" ? "text-center" : align === "right" ? "text-right" : ""
-    } ${widthClass ?? ""}`}
-    onClick={onSort ? () => onSort(sortKeyName) : undefined}
+    className={`px-4 py-3 select-none ${align === "right" ? "text-right" : ""} ${
+      widthClass ?? ""
+    }`}
   >
     <span
-      className={`inline-flex items-center gap-1 ${
-        align === "right" ? "flex-row-reverse" : ""
+      className={`inline-flex items-center gap-1.5 ${
+        align === "right" ? "justify-end" : ""
       }`}
     >
-      {label}
-      {activeKey === sortKeyName &&
-        (dir === "asc" ? (
-          <ChevronUp className="w-3 h-3" />
-        ) : (
-          <ChevronDown className="w-3 h-3" />
-        ))}
+      {partes.map((parte, i) => (
+        <React.Fragment key={parte.sortKeyName}>
+          {i > 0 && <span className="text-gray-300">·</span>}
+          <span
+            className={`inline-flex items-center gap-0.5 ${
+              onSort ? "cursor-pointer hover:text-indigo-600 transition-colors" : ""
+            } ${activeKey === parte.sortKeyName ? "text-indigo-600" : ""}`}
+            onClick={onSort ? () => onSort(parte.sortKeyName) : undefined}
+          >
+            {parte.label}
+            {activeKey === parte.sortKeyName &&
+              (dir === "asc" ? (
+                <ChevronUp className="w-3 h-3" />
+              ) : (
+                <ChevronDown className="w-3 h-3" />
+              ))}
+          </span>
+        </React.Fragment>
+      ))}
     </span>
   </th>
 );
@@ -271,6 +280,9 @@ interface WalletTableHeadProps {
 
 // Cabecalho reusado pela tabela da "Carteira completa" (clicavel) e pelas
 // listas da Fila (sem clique) -- mesmas colunas nos dois lugares.
+// 4 colunas (03/12): "Ultima interacao" + "Proximo passo" viraram Contato e
+// "Atraso" + "Em atraso" viraram Deve -- a tabela de 6 colunas passava de
+// 1.700px e rolava para o lado ate em tela de 1920px.
 const WalletTableHead: React.FC<WalletTableHeadProps> = ({
   sortKey,
   sortDir,
@@ -279,44 +291,31 @@ const WalletTableHead: React.FC<WalletTableHeadProps> = ({
   <thead>
     <tr className="bg-gray-50/50 dark:bg-dark-bg-secondary text-[11px] font-bold text-gray-400 tracking-wide">
       <SortableTh
-        label="Cliente"
-        sortKeyName="cliente"
-        widthClass="w-96"
+        partes={[{ label: "Cliente", sortKeyName: "cliente" }]}
         activeKey={sortKey}
         dir={sortDir}
         onSort={onSort}
       />
       <SortableTh
-        label="Última Interação"
-        sortKeyName="ultimaInteracao"
+        partes={[
+          { label: "Último contato", sortKeyName: "ultimaInteracao" },
+          { label: "Próximo", sortKeyName: "retorno" },
+        ]}
         activeKey={sortKey}
         dir={sortDir}
         onSort={onSort}
       />
       <SortableTh
-        label="Próximo passo"
-        sortKeyName="retorno"
-        activeKey={sortKey}
-        dir={sortDir}
-        onSort={onSort}
-      />
-      <SortableTh
-        label="Atraso"
-        sortKeyName="atraso"
-        align="center"
-        activeKey={sortKey}
-        dir={sortDir}
-        onSort={onSort}
-      />
-      <SortableTh
-        label="Em atraso"
-        sortKeyName="valorPendente"
+        partes={[
+          { label: "Deve", sortKeyName: "valorPendente" },
+          { label: "Atraso", sortKeyName: "atraso" },
+        ]}
         align="right"
         activeKey={sortKey}
         dir={sortDir}
         onSort={onSort}
       />
-      <th className="px-6 py-4 text-right">Ações</th>
+      <th className="px-4 py-3 text-right">Ações</th>
     </tr>
   </thead>
 );
@@ -1696,12 +1695,12 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
                 return layout === "card" ? (
                   <div
                     key="card"
-                    className="md:hidden divide-y divide-gray-100 dark:divide-dark-border"
+                    className="lg:hidden divide-y divide-gray-100 dark:divide-dark-border"
                   >
                     {linhas.length > 0 ? linhas : vazio}
                   </div>
                 ) : (
-                  <div key="row" className="hidden md:block overflow-x-auto">
+                  <div key="row" className="hidden lg:block overflow-x-auto">
                     <table className="w-full text-left border-collapse">
                       <WalletTableHead
                         sortKey={sortKey}
@@ -1713,7 +1712,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
                           linhas
                         ) : (
                           <tr>
-                            <td colSpan={6}>{vazio}</td>
+                            <td colSpan={4}>{vazio}</td>
                           </tr>
                         )}
                       </tbody>
@@ -2321,70 +2320,64 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
   return (
     <>
     <tr className="group hover:bg-gray-50/80 dark:hover:bg-dark-bg-secondary transition-colors cursor-pointer">
-      <td className="px-6 py-4 w-96 max-w-96" onClick={() => onOpenDetail(group)}>
-        <div className="flex flex-col gap-1 min-w-0">
+      {/* Cliente: sem os rotulos ("Loja:", "Razão social:", "Venda(s):",
+          "CPF/CNPJ:") para caber em menos largura; o texto completo fica na
+          dica de cada linha. */}
+      <td className="px-4 py-3 min-w-[13rem] max-w-[17rem]" onClick={() => onOpenDetail(group)}>
+        <div className="flex flex-col gap-0.5 min-w-0">
           <span
             className="block truncate font-bold text-gray-900 dark:text-dark-text group-hover:text-indigo-600 transition-colors"
             title={group.client}
           >
             {group.client}
           </span>
-          {lojas.length > 0 && (
+          {(lojas.length > 0 || group.apelido || group.razaoSocial) && (
             <span
-              className="block truncate text-xs font-medium text-indigo-700 dark:text-indigo-300"
-              title={`Loja${lojas.length > 1 ? "s" : ""}: ${lojas.join(", ")}`}
+              className="block truncate text-xs"
+              title={[
+                lojas.length > 0
+                  ? `Loja${lojas.length > 1 ? "s" : ""}: ${lojas.join(", ")}`
+                  : "",
+                group.apelido ? `Apelido: ${group.apelido}` : "",
+                group.razaoSocial ? `Razão social: ${group.razaoSocial}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
             >
-              <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
-                Loja{lojas.length > 1 ? "s" : ""}:{" "}
-              </span>
-              {lojas.join(" | ")}
-            </span>
-          )}
-          {group.apelido && (
-            <span
-              className="block truncate text-xs text-blue-600 dark:text-blue-400"
-              title={group.apelido}
-            >
-              <span className="text-gray-500 dark:text-dark-text-secondary">
-                Apelido:{" "}
-              </span>
-              {group.apelido}
-            </span>
-          )}
-          {group.razaoSocial && (
-            <span
-              className="block truncate text-xs text-gray-600 dark:text-dark-text-secondary"
-              title={`Razão social: ${group.razaoSocial}`}
-            >
-              <span className="text-gray-500 dark:text-dark-text-secondary">
-                Razão social:{" "}
-              </span>
-              {group.razaoSocial}
-            </span>
-          )}
-          {saleLabels.length > 0 && (
-            <span
-              className="block truncate text-[11px] text-gray-400"
-              title={saleLabels.join(", ")}
-            >
-              <span className="text-gray-500 dark:text-dark-text-secondary">
-                Venda(s):{" "}
-              </span>
-              {saleLabels.join(", ")}
-            </span>
-          )}
-          <span className="flex items-center gap-1 text-xs text-gray-400 min-w-0">
-            <span className="truncate">
-              <span className="text-gray-500 dark:text-dark-text-secondary">
-                CPF/CNPJ:{" "}
-              </span>
-              {group.document}
-              {group.codigoErp && (
-                <span title="Código do cliente no Ciclone">
-                  {" "}
-                  · Cód. {group.codigoErp}
+              {lojas.length > 0 && (
+                <span className="font-medium text-indigo-700 dark:text-indigo-300">
+                  {lojas.join(" | ")}
                 </span>
               )}
+              {group.apelido && (
+                <span className="text-blue-600 dark:text-blue-400">
+                  {lojas.length > 0 ? " · " : ""}
+                  {group.apelido}
+                </span>
+              )}
+              {group.razaoSocial && (
+                <span className="text-gray-500 dark:text-dark-text-secondary">
+                  {lojas.length > 0 || group.apelido ? " · " : ""}
+                  {group.razaoSocial}
+                </span>
+              )}
+            </span>
+          )}
+          <span className="flex items-center gap-1 text-[11px] text-gray-400 min-w-0">
+            <span
+              className="truncate"
+              title={[
+                saleLabels.length > 0 ? `Venda(s): ${saleLabels.join(", ")}` : "",
+                `CPF/CNPJ: ${group.document}`,
+                group.codigoErp ? `Código no Ciclone: ${group.codigoErp}` : "",
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            >
+              {saleLabels.length > 0 &&
+                `${saleLabels[0]}${saleLabels.length > 1 ? ` +${saleLabels.length - 1}` : ""} · `}
+              {group.document}
+              {group.codigoErp ? ` · Cód. ${group.codigoErp}` : ""}
             </span>
             <button
               onClick={(e) => {
@@ -2425,9 +2418,9 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           {emDia && !quitado && (
             <span
               className="w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-50 text-green-700 border border-green-200"
-              title="Nenhuma parcela vencida: o saldo deste cliente ainda está dentro do prazo"
+              title="Nenhuma parcela vencida: só parcelas a vencer, ainda dentro do prazo"
             >
-              Em dia — só parcelas a vencer
+              Em dia
             </span>
           )}
           {urgenteInfo && (
@@ -2471,104 +2464,110 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           )}
         </div>
       </td>
-      <td className="px-6 py-4 max-w-xs" onClick={() => onOpenDetail(group)}>
-        {contatosNaoCarregados ? (
-          <span
-            className="text-xs text-gray-400 italic"
-            title="Os contatos de quem quitou há mais tempo não são carregados aqui"
-          >
-            Histórico na ficha
-          </span>
-        ) : lastContact ? (
-          <div className="flex flex-col gap-1">
-            {lastContact.efetivo &&
-            todayLocalStr(lastContact.efetivo.date) === todayLocalStr() ? (
-              <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
-                <UserCheck className="w-3 h-3" />
-                Falou hoje
-              </span>
-            ) : todayLocalStr(lastContact.date) === todayLocalStr() ? (
-              <span
-                className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                title="Tentou hoje, mas ainda não falou com o cliente — continua em Ligar"
+      {/* Contato: em cima o que aconteceu (ultimo contato), embaixo o que vem
+          (proximo passo). Dois fatos diferentes no proximo passo, com nome
+          claro -- "Ligar/WhatsApp em" = contato que o COBRADOR agendou
+          (scheduled_visits); "Prometeu pagar em" = data que o CLIENTE
+          prometeu (collection_attempts.next_action_date). */}
+      <td className="px-4 py-3 min-w-[12rem] max-w-[18rem]" onClick={() => onOpenDetail(group)}>
+        <div className="flex flex-col gap-1.5">
+          {contatosNaoCarregados ? (
+            <span
+              className="text-xs text-gray-400 italic"
+              title="Os contatos de quem quitou há mais tempo não são carregados aqui"
+            >
+              Histórico na ficha
+            </span>
+          ) : lastContact ? (
+            <>
+              {lastContact.efetivo &&
+              todayLocalStr(lastContact.efetivo.date) === todayLocalStr() ? (
+                <span className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-400">
+                  <UserCheck className="w-3 h-3" />
+                  Falou hoje
+                </span>
+              ) : todayLocalStr(lastContact.date) === todayLocalStr() ? (
+                <span
+                  className="inline-flex items-center gap-1 w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                  title="Tentou hoje, mas ainda não falou com o cliente — continua em Ligar"
+                >
+                  <Clock className="w-3 h-3" />
+                  Tentou hoje:{" "}
+                  {ATTEMPT_RESULT_LABELS[
+                    lastContact.result as keyof typeof ATTEMPT_RESULT_LABELS
+                  ] ?? lastContact.result}
+                </span>
+              ) : null}
+              <p
+                className="text-xs text-gray-600 dark:text-dark-text-secondary line-clamp-2"
+                title={`${new Date(lastContact.date).toLocaleDateString("pt-BR")}: ${lastContact.note ?? ""}`}
               >
-                <Clock className="w-3 h-3" />
-                Tentou hoje:{" "}
-                {ATTEMPT_RESULT_LABELS[
-                  lastContact.result as keyof typeof ATTEMPT_RESULT_LABELS
-                ] ?? lastContact.result}
-              </span>
-            ) : (
-              <span className="text-[11px] text-indigo-600 dark:text-indigo-400 font-bold">
-                {new Date(lastContact.date).toLocaleDateString("pt-BR")}
-              </span>
-            )}
-            <p className="text-xs text-gray-600 dark:text-dark-text-secondary line-clamp-2 italic">
-              "{lastContact.note}"
-            </p>
-          </div>
-        ) : (
-          <span className="text-xs text-gray-300 italic">Sem registros</span>
-        )}
-      </td>
-      {/* Proximo passo: dois fatos diferentes, com nome claro --
-          "Ligar/WhatsApp em" = contato que o COBRADOR agendou (scheduled_visits);
-          "Prometeu pagar em" = data que o CLIENTE prometeu (promessa
-          registrada no Atender, collection_attempts.next_action_date). */}
-      <td className="px-6 py-4" onClick={() => onOpenDetail(group)}>
-        {scheduledContact || retornoInfo ? (
-          <div className="flex flex-col gap-1">
-            {scheduledContact && (
-              <span
-                className={`inline-flex items-center gap-1 w-fit px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap ${
-                  isVisitOverdue(scheduledContact)
-                    ? "bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:border-red-800 dark:text-red-400"
-                    : "bg-purple-50 text-purple-600 border-purple-100 dark:bg-purple-900/20 dark:border-purple-800 dark:text-purple-300"
-                }`}
-                title={dicaAgendado}
-              >
-                <CalendarClock className="w-3 h-3" />
-                {agendadoRotulo}
-              </span>
-            )}
-            {pedidoGestor && dicaAgendado !== "Pedido do gestor" && (
-              <span className="max-w-[16rem] text-[11px] text-purple-700 dark:text-purple-300 line-clamp-2">
-                {dicaAgendado}
-              </span>
-            )}
-            {retornoInfo && (
-              <span
-                className={`inline-flex items-center gap-1 w-fit px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap ${
-                  retornoInfo.cumprida
-                    ? "bg-gray-50 text-gray-500 border-gray-200 dark:bg-dark-bg-tertiary dark:border-dark-border dark:text-dark-text-secondary"
-                    : retornoInfo.passou
+                {todayLocalStr(lastContact.date) !== todayLocalStr() &&
+                  !(
+                    lastContact.efetivo &&
+                    todayLocalStr(lastContact.efetivo.date) === todayLocalStr()
+                  ) && (
+                    <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                      {(() => {
+                        const d = new Date(lastContact.date);
+                        return d.getFullYear() === new Date().getFullYear()
+                          ? d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
+                          : d.toLocaleDateString("pt-BR");
+                      })()}
+                      {lastContact.note ? " · " : ""}
+                    </span>
+                  )}
+                {lastContact.note ? (
+                  <span className="italic">"{lastContact.note}"</span>
+                ) : null}
+              </p>
+            </>
+          ) : (
+            <span className="text-xs text-gray-300 italic">Sem registros</span>
+          )}
+          {(scheduledContact || retornoInfo) && (
+            <div className="flex flex-wrap gap-1">
+              {scheduledContact && (
+                <span
+                  className={`inline-flex items-center gap-1 w-fit px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                    isVisitOverdue(scheduledContact)
                       ? "bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:border-red-800 dark:text-red-400"
-                      : "bg-amber-50 text-amber-600 border-amber-100 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300"
-                }`}
-                title={retornoInfo.dica}
-              >
-                <Clock className="w-3 h-3" />
-                {retornoInfo.rotulo}
-              </span>
-            )}
-          </div>
-        ) : (
-          <span className="text-xs text-gray-300 italic">—</span>
-        )}
+                      : "bg-purple-50 text-purple-600 border-purple-100 dark:bg-purple-900/20 dark:border-purple-800 dark:text-purple-300"
+                  }`}
+                  title={dicaAgendado}
+                >
+                  <CalendarClock className="w-3 h-3" />
+                  {agendadoRotulo}
+                </span>
+              )}
+              {retornoInfo && (
+                <span
+                  className={`inline-flex items-center gap-1 w-fit px-2 py-1 rounded-full text-[10px] font-bold border whitespace-nowrap ${
+                    retornoInfo.cumprida
+                      ? "bg-gray-50 text-gray-500 border-gray-200 dark:bg-dark-bg-tertiary dark:border-dark-border dark:text-dark-text-secondary"
+                      : retornoInfo.passou
+                        ? "bg-red-50 text-red-600 border-red-200 dark:bg-red-900/20 dark:border-red-800 dark:text-red-400"
+                        : "bg-amber-50 text-amber-600 border-amber-100 dark:bg-amber-900/20 dark:border-amber-800 dark:text-amber-300"
+                  }`}
+                  title={retornoInfo.dica}
+                >
+                  <Clock className="w-3 h-3" />
+                  {retornoInfo.rotulo}
+                </span>
+              )}
+            </div>
+          )}
+          {pedidoGestor && dicaAgendado !== "Pedido do gestor" && (
+            <span className="text-[11px] text-purple-700 dark:text-purple-300 line-clamp-2">
+              {dicaAgendado}
+            </span>
+          )}
+        </div>
       </td>
-      <td className="px-6 py-4 text-center" onClick={() => onOpenDetail(group)}>
-        {quitado ? (
-          <span className="text-xs text-gray-300 italic">—</span>
-        ) : (
-          <span
-            className={`inline-block whitespace-nowrap px-3 py-1 rounded-full text-[10px] font-bold ${PRIORITY_COLOR_CLASSES[priorityBucket(maxAtraso)]}`}
-          >
-            {maxAtraso} dias
-          </span>
-        )}
-      </td>
-      <td className="px-6 py-4 text-right" onClick={() => onOpenDetail(group)}>
-        <div className="flex flex-col gap-1">
+      {/* Deve: valor de hoje (com multa/juros do Ciclone somados, conta na
+          dica) + a vencer + dias de atraso, tudo num lugar so. */}
+      <td className="px-4 py-3 text-right whitespace-nowrap" onClick={() => onOpenDetail(group)}>
+        <div className="flex flex-col items-end gap-1">
           {quitado ? (
             <span className="font-bold text-emerald-600 dark:text-emerald-400">
               Quitado
@@ -2576,20 +2575,18 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           ) : emDia ? (
             <span className="font-bold text-gray-400">{formatCurrency(0)}</span>
           ) : encargo && encargo.encargo > 0.009 ? (
-            // Item 67: com multa/juros do Ciclone o numero em destaque e o
-            // valor de HOJE (o que se cobra); a linha de baixo mostra de
-            // onde vem. Sem caixa, para nao crescer a linha da fila.
+            // Item 67: com multa/juros o numero em destaque e o valor de HOJE
+            // (o que se cobra). A conta fica na dica para nao alargar a coluna.
             <span
-              className="flex flex-col items-end gap-0.5"
+              className="flex flex-col items-end"
               title={`Vencido ${formatCurrency(saldo.vencido)} + multa ${formatCurrency(encargo.multa)} + juros ${formatCurrency(encargo.juros)} (até hoje). Cobre o total de hoje, não só o vencido.`}
             >
               <span className="inline-flex items-center gap-1 font-bold text-red-600 dark:text-red-400">
                 <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
                 {formatCurrency(saldo.vencido + encargo.encargo)}
               </span>
-              <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400 whitespace-nowrap">
-                {formatCurrency(saldo.vencido)} +{" "}
-                {formatCurrency(encargo.encargo)} juros
+              <span className="text-[10px] font-semibold text-amber-700 dark:text-amber-400">
+                com juros
               </span>
             </span>
           ) : (
@@ -2599,11 +2596,11 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           )}
           {encargo?.conferirNoErp && (
             <span
-              className="mt-1 self-end inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800"
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800"
               title="O percentual de juros cadastrado no Ciclone parece errado. Confira o valor no Ciclone antes de cobrar."
             >
               <AlertTriangle className="h-3 w-3" />
-              Conferir juros no Ciclone
+              Conferir juros
             </span>
           )}
           {saldo.aVencer > 0.01 && (
@@ -2614,9 +2611,17 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
               + {formatCurrency(saldo.aVencer)} a vencer
             </span>
           )}
+          {!quitado && maxAtraso > 0 && (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${PRIORITY_COLOR_CLASSES[priorityBucket(maxAtraso)]}`}
+              title="Dias de atraso da parcela mais antiga"
+            >
+              {maxAtraso} dias
+            </span>
+          )}
         </div>
       </td>
-      <td className="px-6 py-4">
+      <td className="px-4 py-3">
         {quitado ? (
           <div className="flex items-center justify-end">
             <button
@@ -2631,7 +2636,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
             </button>
           </div>
         ) : (
-        <div className="flex items-center justify-end gap-2">
+        <div className="flex items-center justify-end gap-1.5">
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -2658,17 +2663,6 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
           <button
             onClick={(e) => {
               e.stopPropagation();
-              onOpenLog(group);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white hover:bg-blue-700 rounded-xl transition-all text-xs font-bold shadow-sm"
-            title="Registrar como foi o contato e agendar o próximo"
-          >
-            <MessageSquare className="w-4 h-4" />
-            Atender
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
               onOpenAcordo(group);
             }}
             className="p-2 bg-amber-50 text-amber-600 hover:bg-amber-600 hover:text-white rounded-xl transition-all border border-amber-100"
@@ -2682,12 +2676,23 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
                 e.stopPropagation();
                 onAdiar(group);
               }}
-              className="px-2.5 py-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary rounded-xl transition-all text-xs font-semibold"
+              className="p-2 text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary rounded-xl transition-all border border-gray-200 dark:border-dark-border"
               title="Deixar para depois: sai do lote atual"
             >
-              Depois
+              <SkipForward className="w-4 h-4" />
             </button>
           )}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenLog(group);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-2 bg-blue-600 text-white hover:bg-blue-700 rounded-xl transition-all text-xs font-bold shadow-sm"
+            title="Registrar como foi o contato e agendar o próximo"
+          >
+            <MessageSquare className="w-4 h-4" />
+            Atender
+          </button>
           {/* Agendar, remarcar e cancelar o contato agendado ficam dentro do
               "Atender" (LogContactModal). */}
         </div>
@@ -3077,12 +3082,12 @@ const AgendaSection: React.FC<AgendaSectionProps> = ({
         return layout === "card" ? (
           <div
             key="card"
-            className="md:hidden divide-y divide-gray-100 dark:divide-dark-border border-t border-gray-100 dark:border-dark-border"
+            className="lg:hidden divide-y divide-gray-100 dark:divide-dark-border border-t border-gray-100 dark:border-dark-border"
           >
             {linhas}
           </div>
         ) : (
-          <div key="row" className="hidden md:block overflow-x-auto">
+          <div key="row" className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <WalletTableHead sortKey={null} sortDir="desc" />
               <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
