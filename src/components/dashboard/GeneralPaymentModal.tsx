@@ -1638,7 +1638,12 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           Não há parcela em aberto.
                         </p>
                       ) : (
-                        <ul className="divide-y divide-gray-100 dark:divide-dark-border border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                        <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                        {/* Altura fixa com rolagem: com muitas parcelas a
+                            lista empurrava o modal para fora da tela. Nada de
+                            paginar: marcar a 7a marca da 1a a 7a, e o
+                            cobrador precisa ver tudo o que esta marcado. */}
+                        <ul className="divide-y divide-gray-100 dark:divide-dark-border max-h-[45vh] md:max-h-[19rem] overflow-y-auto overscroll-contain">
                           {(() => {
                             const linha = (
                               p: (typeof parcelasAbertas)[number],
@@ -1765,10 +1770,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               );
                             });
                           })()}
+                        </ul>
                           {!emForaDeOrdem &&
                             qtdVencidas > 0 &&
                             parcelasAbertas.length > qtdVencidas && (
-                              <li>
+                              <div className="border-t border-gray-200 dark:border-dark-border">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -1789,9 +1795,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                                     ? "Esconder parcelas a vencer"
                                     : `Adiantar parcelas a vencer (${parcelasAbertas.length - qtdVencidas})`}
                                 </button>
-                              </li>
+                              </div>
                             )}
-                        </ul>
+                        </div>
                       )}
                       {parcelasAbertas.length > 1 && foraDeOrdem === "nao" && (
                         <button
