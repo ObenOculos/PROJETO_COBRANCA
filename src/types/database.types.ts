@@ -2975,6 +2975,10 @@ export type Database = {
         Args: { p_cobrador: string; p_documento: string };
         Returns: boolean;
       };
+      confirmar_senha: {
+        Args: { p_finalidade?: string; p_senha: string };
+        Returns: boolean;
+      };
       conferencia_conversas: {
         Args: { p_fim: string; p_inicio: string };
         Returns: {

@@ -12,6 +12,7 @@ import {
   Clock,
   Info,
   AlertTriangle,
+  Lock,
 } from "lucide-react";
 import {
   ClientGroup,
@@ -180,6 +181,14 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       : undefined;
     const { user } = useAuth();
     const { isOnline } = useOffline();
+
+    // Desconto dado pelo gestor pede a senha da propria conta antes de gravar
+    // (RPC confirmar_senha; o process_payment exige a confirmacao dos ultimos
+    // 10 minutos). Janela por cima do modal, na etapa Conferir.
+    const [senhaAberta, setSenhaAberta] = useState(false);
+    const [senhaTexto, setSenhaTexto] = useState("");
+    const [senhaErro, setSenhaErro] = useState<string | null>(null);
+    const [senhaConferindo, setSenhaConferindo] = useState(false);
 
     // Item 71, etapa 2: quem nao da desconto direto (interno/terceirizado/
     // juridico) pede ao gestor; aprovado, o desconto libera ate o valor
@@ -999,11 +1008,53 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
         setErroEtapa('Marque "Conferi os valores" para confirmar.');
         return;
       }
-      await registrarPagamento(
+      if (gestorComDesconto) {
+        if (!isOnline) {
+          setErroEtapa(
+            "Desconto do gestor precisa de internet para confirmar a senha.",
+          );
+          return;
+        }
+        setSenhaTexto("");
+        setSenhaErro(null);
+        setSenhaAberta(true);
+        return;
+      }
+      await gravarPagamento();
+    };
+
+    const gravarPagamento = () =>
+      registrarPagamento(
         precisaAcompanhamento && ehExterno
           ? { data: rescheduleDate, horario: rescheduleTime }
           : null,
       );
+
+    const confirmarSenha = async () => {
+      if (senhaConferindo) return;
+      if (!senhaTexto) {
+        setSenhaErro("Digite sua senha.");
+        return;
+      }
+      setSenhaConferindo(true);
+      setSenhaErro(null);
+      const { data, error } = await supabase.rpc("confirmar_senha", {
+        p_senha: senhaTexto,
+        p_finalidade: "desconto",
+      });
+      setSenhaConferindo(false);
+      if (error) {
+        setSenhaErro(error.message);
+        return;
+      }
+      if (data !== true) {
+        setSenhaErro("Senha incorreta.");
+        setSenhaTexto("");
+        return;
+      }
+      setSenhaAberta(false);
+      setSenhaTexto("");
+      await gravarPagamento();
     };
 
     // Enter no formulario: avanca (ou confirma na ultima etapa).
@@ -1291,6 +1342,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     const desconto = withDiscount
       ? round2(Math.max(0, totalPending - amountToDistribute))
       : descontoMarcadas;
+    const gestorComDesconto = user?.type === "manager" && desconto > 0.009;
 
     /** "O que fazer com a diferenca?" -- as 3 saidas de um valor menor que o
      * devido, lado a lado e com o desconto em R$ e %: fica devendo (padrao),
@@ -2975,6 +3027,93 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
               )}
             </button>
           </div>
+          {/* Desconto do gestor: senha da propria conta por cima do modal. */}
+          {senhaAberta && (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="senha-desconto-titulo"
+              className="absolute inset-0 z-20 flex items-center justify-center bg-black/40 p-4"
+            >
+              <div className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl dark:bg-dark-bg-secondary">
+                <div className="flex items-center gap-2 text-gray-900 dark:text-dark-text">
+                  <Lock className="h-5 w-5 shrink-0 text-indigo-600" />
+                  <h3
+                    id="senha-desconto-titulo"
+                    className="text-base font-semibold"
+                  >
+                    Confirmar desconto
+                  </h3>
+                </div>
+                <p className="mt-3 text-2xl font-semibold tabular-nums text-indigo-700 dark:text-indigo-300">
+                  {formatCurrency(desconto)}
+                  {totalPending > 0 && (
+                    <span className="ml-2 text-sm font-medium text-gray-500">
+                      {((desconto / totalPending) * 100).toFixed(1)}% do saldo
+                    </span>
+                  )}
+                </p>
+                <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                  Desconto do gestor pede a sua senha. Fica registrado quem
+                  deu.
+                </p>
+                <label
+                  htmlFor="senha-desconto"
+                  className="mt-4 block text-sm font-medium text-gray-700 dark:text-dark-text"
+                >
+                  Sua senha
+                </label>
+                <input
+                  id="senha-desconto"
+                  type="password"
+                  autoComplete="current-password"
+                  autoFocus
+                  value={senhaTexto}
+                  onChange={(e) => {
+                    setSenhaTexto(e.target.value);
+                    setSenhaErro(null);
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter aqui confirma a senha, nao o formulario de fora.
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void confirmarSenha();
+                    }
+                  }}
+                  className={`mt-1 w-full rounded-xl border px-3 py-2.5 text-sm dark:bg-dark-bg dark:text-dark-text focus:ring-2 ${
+                    senhaErro
+                      ? "border-red-400 focus:border-red-500 focus:ring-red-200"
+                      : "border-gray-300 focus:border-indigo-500 focus:ring-indigo-200 dark:border-dark-border"
+                  }`}
+                />
+                <p className="mt-1 h-4 text-xs text-red-600" role="alert">
+                  {senhaErro}
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSenhaAberta(false);
+                      setSenhaTexto("");
+                      setSenhaErro(null);
+                    }}
+                    disabled={senhaConferindo}
+                    className="px-4 py-2.5 rounded-xl border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void confirmarSenha()}
+                    disabled={senhaConferindo || !senhaTexto}
+                    className="flex-1 px-4 py-2.5 rounded-xl bg-indigo-600 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    {senhaConferindo ? "Conferindo..." : "Confirmar e gravar"}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
           {/* Boleto fora de ordem: confirmacao por cima do proprio modal
           (nao empurra a lista). Espera de leitura antes de liberar. */}
           {foraDeOrdem === "aviso" && (
