@@ -68,6 +68,8 @@ import {
   gerarResumoAcordoPdf,
   nomeArquivoResumoAcordo,
 } from "../../utils/termoAcordo";
+import AvisoTopo from "../common/AvisoTopo";
+import { MarcaSelecao } from "../common/KitListaGestor";
 
 interface AcordoModalProps {
   client: ClientGroup;
@@ -1169,18 +1171,33 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             </div>
           )}
 
-          {liberacaoEnviada == null && error && (
-            <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {error}
-            </div>
-          )}
+          {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+          <AvisoTopo mensagem={liberacaoEnviada == null ? error : ""} onFechar={() => setError("")} />
 
           {liberacaoEnviada == null && step === 1 && (
             <div className="space-y-2">
-              <label className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                Títulos em aberto ({titulosDaLoja.length})
-              </label>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                  Títulos em aberto ({titulosDaLoja.length})
+                </span>
+                {titulosDaLoja.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelecionados(
+                        selecionados.size === titulosDaLoja.length
+                          ? new Set()
+                          : new Set(titulosDaLoja.map((t) => t.collectionId)),
+                      )
+                    }
+                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
+                  >
+                    {selecionados.size === titulosDaLoja.length
+                      ? "Desmarcar todos"
+                      : "Marcar todos"}
+                  </button>
+                )}
+              </div>
               {lojasDoCliente.length > 1 && (
                 <div className="space-y-1.5">
                   <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
@@ -1206,58 +1223,66 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </div>
                 </div>
               )}
-              <div className="border border-gray-200 dark:border-dark-border rounded-xl max-h-[26rem] overflow-y-auto minimal-scrollbar">
-                {titulosDaLoja.length === 0 && (
-                  <p className="p-3 text-sm text-gray-400">
-                    Este cliente não tem título em aberto.
-                  </p>
-                )}
-                {gruposPorVenda.map((grupo) => (
-                  <div
-                    key={grupo.saleNumber}
-                    className="border-b border-gray-100 dark:border-dark-border last:border-b-0"
-                  >
-                    <p className="px-3 py-1.5 text-[11px] font-bold text-gray-400 bg-gray-50 dark:bg-dark-bg-secondary uppercase tracking-wide">
-                      {grupo.saleLabel}
-                    </p>
-                    <div className="divide-y divide-gray-100 dark:divide-dark-border">
-                      {grupo.titulos.map((t) => (
-                        <label
-                          key={t.collectionId}
-                          className="flex items-center justify-between gap-3 px-3 py-2 text-sm cursor-pointer hover:bg-gray-50 dark:hover:bg-dark-bg-secondary"
-                        >
-                          <div className="flex items-center gap-2 min-w-0">
-                            <input
-                              type="checkbox"
-                              checked={selecionados.has(t.collectionId)}
-                              onChange={() => toggleTitulo(t.collectionId)}
-                            />
-                            <span className="truncate text-gray-700 dark:text-dark-text-secondary">
-                              Título {t.collectionId} — venc.{" "}
-                              {formatDate(t.vencimento)}
-                            </span>
-                            <span
-                              className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
-                                t.vencido
-                                  ? "bg-red-50 text-red-600"
-                                  : "bg-blue-50 text-blue-600"
+              {/* Lista no padrao do Receber pagamento (03/12): altura fixa,
+                  linhas baixas, selecao em circulo. O saldo marcado fica no
+                  rodape ("N titulos · R$"). */}
+              {titulosDaLoja.length === 0 ? (
+                <p className="rounded-xl border border-gray-200 p-3 text-sm text-gray-400 dark:border-dark-border">
+                  Este cliente não tem título em aberto.
+                </p>
+              ) : (
+                <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                  <ListaRolavel className="max-h-[38vh] md:max-h-[18rem]">
+                    {gruposPorVenda.map((grupo) => (
+                      <React.Fragment key={grupo.saleNumber}>
+                        {gruposPorVenda.length > 1 && (
+                          <li className="sticky top-0 z-[1] border-b border-gray-100 bg-gray-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-gray-400 dark:border-dark-border dark:bg-dark-bg-secondary">
+                            {grupo.saleLabel}
+                          </li>
+                        )}
+                        {grupo.titulos.map((t) => {
+                          const marcado = selecionados.has(t.collectionId);
+                          return (
+                            <li
+                              key={t.collectionId}
+                              onClick={() => toggleTitulo(t.collectionId)}
+                              className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-b-0 transition-colors dark:border-dark-border ${
+                                marcado
+                                  ? "bg-indigo-50/60 dark:bg-indigo-900/20"
+                                  : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
                               }`}
                             >
-                              {t.vencido ? "Vencido" : "A vencer"}
-                            </span>
-                          </div>
-                          <span className="font-bold text-gray-900 dark:text-dark-text shrink-0">
-                            {formatCurrency(t.saldo)}
-                          </span>
-                        </label>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </div>
-              <p className="text-sm text-right font-bold text-indigo-600">
-                Saldo selecionado: {formatCurrency(saldoSelecionado)}
-              </p>
+                              <MarcaSelecao
+                                marcado={marcado}
+                                onChange={() => toggleTitulo(t.collectionId)}
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span
+                                  className={`block ${t.vencido ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
+                                >
+                                  venc. {formatDate(t.vencimento)}
+                                  {!t.vencido && (
+                                    <span className="ml-1.5 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
+                                      a vencer
+                                    </span>
+                                  )}
+                                </span>
+                                <span className="block truncate text-xs text-gray-400">
+                                  {gruposPorVenda.length > 1 ? "" : `${grupo.saleLabel} · `}
+                                  Título {t.collectionId}
+                                </span>
+                              </span>
+                              <span className="shrink-0 font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                                {formatCurrency(t.saldo)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </React.Fragment>
+                    ))}
+                  </ListaRolavel>
+                </div>
+              )}
             </div>
           )}
 

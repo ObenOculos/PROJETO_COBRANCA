@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Save, Percent, Building2, CheckCircle2, AlertCircle } from "lucide-react";
+import { Save, Percent, Building2, CheckCircle2 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import MarcasLojasConfig from "./MarcasLojasConfig";
 import { mascaraTelefone } from "../../utils/whatsapp";
@@ -11,6 +11,7 @@ import {
   cfgLabel,
 } from "../common/ConfigUi";
 import type { AcordoConfiguracaoPadrao as Config } from "../../types";
+import AvisoTopo from "../common/AvisoTopo";
 
 // Tela do gestor (Etapa 3a da iniciativa "Termo de Acordo automatico", ver
 // docs/PROGRESSO.md pendencia 12): define o padrao de multa/juros/desconto
@@ -209,12 +210,8 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
           </button>
         </ConfigHeader>
 
-        {error && (
-          <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            {error}
-          </div>
-        )}
+        {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+        <AvisoTopo mensagem={error} onFechar={() => setError("")} />
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           <ConfigSecao icone={Percent} titulo="Regras do acordo">

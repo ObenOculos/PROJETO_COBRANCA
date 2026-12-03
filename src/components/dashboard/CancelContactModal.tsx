@@ -1,8 +1,9 @@
 import React, { useState } from "react";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
-import { X, Ban, AlertCircle } from "lucide-react";
+import { X, Ban } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { ScheduledVisit } from "../../types";
+import AvisoTopo from "../common/AvisoTopo";
 
 interface CancelContactModalProps {
   visit: ScheduledVisit;
@@ -68,12 +69,8 @@ const CancelContactModal: React.FC<CancelContactModalProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4" />
-              {error}
-            </div>
-          )}
+          {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+          <AvisoTopo mensagem={error} onFechar={() => setError("")} />
 
           <div className="space-y-1.5">
             <label className="text-xs font-bold text-gray-400">

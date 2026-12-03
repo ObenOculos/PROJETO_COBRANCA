@@ -6,7 +6,6 @@ import {
   Save,
   Clock,
   MessageSquare,
-  AlertCircle,
   Info,
   ArrowLeft,
   ArrowRight,
@@ -51,6 +50,7 @@ import {
   ScheduledVisit,
   ScheduledVisitChannel,
 } from "../../types";
+import AvisoTopo from "../common/AvisoTopo";
 
 interface LogContactModalProps {
   client: ClientGroup;
@@ -790,12 +790,8 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
             </div>
           </div>
           <div className="p-6 space-y-4 overflow-y-auto">
-            {error && (
-              <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                {error}
-              </div>
-            )}
+            {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+            <AvisoTopo mensagem={error} onFechar={() => setError("")} />
             <p className="text-sm text-gray-700 dark:text-dark-text">
               O contato foi registrado. Este cliente já recebeu{" "}
               <strong>{alertaTentativas.qtd} tentativas de contato</strong>{" "}
@@ -948,12 +944,8 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
           onSubmit={handleSubmit}
           className="p-6 space-y-4 overflow-y-auto"
         >
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {error}
-            </div>
-          )}
+          {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+          <AvisoTopo mensagem={error} onFechar={() => setError("")} />
 
           {step === 1 ? (
             <>

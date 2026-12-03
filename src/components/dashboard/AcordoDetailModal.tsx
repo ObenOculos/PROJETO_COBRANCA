@@ -27,6 +27,7 @@ import {
 import { gerarTermoAcordoPdf, nomeArquivoTermoAcordo } from "../../utils/termoAcordo";
 import { lojaDosTitulos, resolverCredorAcordo } from "../../utils/credorAcordo";
 import AcordoLancamentoCiclone from "./AcordoLancamentoCiclone";
+import AvisoTopo from "../common/AvisoTopo";
 
 interface AcordoDetailModalProps {
   acordoId: string;
@@ -312,12 +313,8 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
         </div>
 
         <div className="p-6 space-y-5 overflow-y-auto minimal-scrollbar">
-          {error && (
-            <div className="p-3 bg-red-50 border border-red-100 text-red-600 text-sm rounded-xl flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0" />
-              {error}
-            </div>
-          )}
+          {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
+          <AvisoTopo mensagem={error} onFechar={() => setError("")} />
 
           {loading ? (
             <div className="flex justify-center py-10">
