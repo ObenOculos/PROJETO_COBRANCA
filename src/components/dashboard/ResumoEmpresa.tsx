@@ -666,9 +666,17 @@ export const CardClientes: React.FC<{
 const TabelaAgendaCobradores: React.FC<{
   linhas: { id: string; nome: string; a: AgendaCobrador }[];
 }> = ({ linhas }) => {
-  const th =
-    "px-2 py-1 text-right font-medium text-gray-500 dark:text-dark-text-secondary whitespace-nowrap";
-  const td = "px-2 py-1 text-right tabular-nums whitespace-nowrap";
+  // 03/12: so Cobrador, Em aberto e Atrasados -- com 6 colunas a tabela
+  // vazava o card (celular e card estreito do desktop). O periodo de
+  // cada um esta na aba Por cobrador.
+  const base =
+    "px-1.5 sm:px-2 py-1 font-medium text-gray-500 dark:text-dark-text-secondary whitespace-nowrap";
+  const th = `${base} text-right`;
+  const td = "px-1.5 sm:px-2 py-1 text-right tabular-nums whitespace-nowrap";
+  // Quem mais acumula primeiro (atrasados, depois em aberto).
+  const ordem = [...linhas].sort(
+    (x, y) => y.a.atrasados - x.a.atrasados || y.a.emAberto - x.a.emAberto,
+  );
   return (
     <div className="overflow-x-auto pt-1">
       <div className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary mb-1">
@@ -677,29 +685,22 @@ const TabelaAgendaCobradores: React.FC<{
       <table className="w-full text-xs">
         <thead>
           <tr className="border-b border-gray-200 dark:border-dark-border">
-            <th className={`${th} text-left`}>Cobrador</th>
+            <th className={`${base} text-left`}>Cobrador</th>
             <th className={th} title="Sem registro ainda, de qualquer data (agora)">
               Em aberto
             </th>
             <th className={th} title="Data já passou e ninguém registrou">
               Atrasados
             </th>
-            <th className={th} title="Com data no período do filtro">
-              No período
-            </th>
-            <th className={th}>Feitos</th>
-            <th className={th} title="Marcados no período, sem contar remarcação">
-              Novos
-            </th>
           </tr>
         </thead>
         <tbody>
-          {linhas.map(({ id, nome, a }) => (
+          {ordem.map(({ id, nome, a }) => (
             <tr
               key={id}
               className="border-b border-gray-100 dark:border-dark-border/40 last:border-0"
             >
-              <td className="px-2 py-1 text-left text-gray-700 dark:text-dark-text truncate max-w-[10rem]">
+              <td className="px-1.5 sm:px-2 py-1 text-left text-gray-700 dark:text-dark-text truncate max-w-[6.5rem] sm:max-w-[10rem]">
                 {nome}
               </td>
               <td className={`${td} font-bold text-gray-900 dark:text-dark-text`}>
@@ -710,9 +711,6 @@ const TabelaAgendaCobradores: React.FC<{
               >
                 {fmtNum(a.atrasados)}
               </td>
-              <td className={td}>{fmtNum(a.periodoTotal)}</td>
-              <td className={td}>{fmtNum(a.periodoFeitos)}</td>
-              <td className={td}>{fmtNum(a.periodoNovos)}</td>
             </tr>
           ))}
         </tbody>
