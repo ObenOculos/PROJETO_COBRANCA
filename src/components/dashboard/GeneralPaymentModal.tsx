@@ -2633,14 +2633,20 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             {etapa === 3 && (
               <>
                 {parcelaForaDeOrdem && anterioresForaDeOrdem.length > 0 && (
-                  <Aviso tom="erro" titulo="Boleto pago fora de ordem">
-                    Só a parcela de{" "}
-                    {dataTexto(parcelaForaDeOrdem.vencimento.slice(0, 10))} é
-                    baixada.{" "}
-                    {anterioresForaDeOrdem.length === 1
-                      ? "A parcela mais antiga continua em aberto e vencida."
-                      : `As ${anterioresForaDeOrdem.length} parcelas mais antigas continuam em aberto e vencidas.`}
-                  </Aviso>
+                  <div
+                    role="status"
+                    className="flex items-start gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
+                  >
+                    <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <strong>Fora de ordem:</strong> só a parcela de{" "}
+                      {dataTexto(parcelaForaDeOrdem.vencimento.slice(0, 10))} é
+                      baixada;{" "}
+                      {anterioresForaDeOrdem.length === 1
+                        ? "a mais antiga continua vencida."
+                        : `as ${anterioresForaDeOrdem.length} mais antigas continuam vencidas.`}
+                    </span>
+                  </div>
                 )}
                 <div className={grade}>
                   <div className="space-y-5">
@@ -2656,20 +2662,26 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       </p>
                       {modoParcelas ? (
                         <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 text-sm">
-                          <dt className="text-gray-600">Abate das parcelas</dt>
-                          <dd className="text-right tabular-nums">
+                          <dt className="text-gray-600 dark:text-dark-text-secondary">
+                            Abate das parcelas
+                          </dt>
+                          <dd className="text-right tabular-nums dark:text-dark-text">
                             {formatCurrency(principal)}
                           </dd>
-                          <dt className="text-gray-600">
-                            Juros/multa acordados
-                          </dt>
-                          <dd className="text-right tabular-nums">
-                            {formatCurrency(jurosValor)}
-                          </dd>
-                          <dt className="text-gray-600 pt-1 border-t border-gray-200">
+                          {jurosValor > 0.009 && (
+                            <>
+                              <dt className="text-gray-600 dark:text-dark-text-secondary">
+                                Juros/multa
+                              </dt>
+                              <dd className="text-right tabular-nums text-amber-700 dark:text-amber-400">
+                                {formatCurrency(jurosValor)}
+                              </dd>
+                            </>
+                          )}
+                          <dt className="text-gray-600 dark:text-dark-text-secondary pt-1 border-t border-gray-200 dark:border-dark-border">
                             Dívida do cliente
                           </dt>
-                          <dd className="text-right tabular-nums pt-1 border-t border-gray-200">
+                          <dd className="text-right tabular-nums pt-1 border-t border-gray-200 dark:border-dark-border dark:text-dark-text">
                             {formatCurrency(totalPending)} →{" "}
                             <strong>
                               {formatCurrency(
@@ -2697,8 +2709,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       <h3 className="text-sm font-semibold text-gray-900 dark:text-dark-text mb-2">
                         Vai abater
                       </h3>
+                      {/* Altura fixa com rolagem, como a lista da etapa 1. */}
+                      <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
                       {abatimentoPorParcela ? (
-                        <ul className="divide-y divide-gray-100 border border-gray-200 rounded-xl">
+                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
                           {abatimentoPorParcela.map((p) => (
                             <li
                               key={p.idParcela}
@@ -2746,9 +2760,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               </span>
                             </li>
                           ))}
-                        </ul>
+                        </ListaRolavel>
                       ) : (
-                        <ul className="divide-y divide-gray-100 border border-gray-200 rounded-xl">
+                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
                           {saleDistribution.map((item) => (
                             <li
                               key={item.sale.saleNumber}
@@ -2776,42 +2790,55 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                               </span>
                             </li>
                           ))}
-                        </ul>
+                        </ListaRolavel>
                       )}
+                      </div>
                     </div>
 
-                    {quitaTudo && (
-                      <Aviso
-                        tom="atencao"
-                        titulo="Quita toda a dívida do cliente"
-                      >
-                        {qtdAVencerPagas > 0
-                          ? `Inclusive ${qtdAVencerPagas} ${qtdAVencerPagas === 1 ? "parcela que ainda não venceu" : "parcelas que ainda não venceram"}.`
-                          : "Todas as parcelas em aberto ficam pagas."}
-                      </Aviso>
-                    )}
-
-                    <p
-                      className={`text-sm ${precisaAcompanhamento ? "text-red-700" : "text-emerald-700"}`}
+                    {/* Como o cliente fica: um cartao so (antes eram aviso
+                    + frase + nota, cada um com margem propria). */}
+                    <div
+                      className={`flex items-start gap-2 rounded-xl border p-3 text-sm ${
+                        precisaAcompanhamento
+                          ? "border-red-200 bg-red-50 dark:border-red-800 dark:bg-red-900/20"
+                          : "border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/20"
+                      }`}
                     >
-                      {precisaAcompanhamento
-                        ? `Depois deste pagamento ainda ficam ${formatCurrency(vencidoRestante)} vencidos.`
-                        : "Depois deste pagamento o cliente fica sem valor vencido."}
-                    </p>
-
-                    {ehCarteira && !contatoJaRegistrado && isOnline && (
-                      <p className="text-xs text-gray-500">
-                        Fica registrado no histórico como contato “
-                        {
-                          ATTEMPT_RESULT_LABELS[
-                            precisaAcompanhamento
-                              ? "partial_payment"
-                              : "full_payment"
-                          ]
-                        }
-                        ”.
-                      </p>
-                    )}
+                      {precisaAcompanhamento ? (
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+                      ) : (
+                        <CheckCircle className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      )}
+                      <div className="min-w-0 space-y-0.5">
+                        <p
+                          className={`font-medium ${precisaAcompanhamento ? "text-red-800 dark:text-red-300" : "text-emerald-800 dark:text-emerald-300"}`}
+                        >
+                          {precisaAcompanhamento
+                            ? `Ainda ficam ${formatCurrency(vencidoRestante)} vencidos`
+                            : "Cliente fica sem valor vencido"}
+                        </p>
+                        {quitaTudo && (
+                          <p className="text-xs text-amber-800 dark:text-amber-300">
+                            Quita toda a dívida
+                            {qtdAVencerPagas > 0 &&
+                              ` · inclusive ${qtdAVencerPagas} ${qtdAVencerPagas === 1 ? "parcela a vencer" : "parcelas a vencer"}`}
+                          </p>
+                        )}
+                        {ehCarteira && !contatoJaRegistrado && isOnline && (
+                          <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                            Vai para o histórico como “
+                            {
+                              ATTEMPT_RESULT_LABELS[
+                                precisaAcompanhamento
+                                  ? "partial_payment"
+                                  : "full_payment"
+                              ]
+                            }
+                            ”.
+                          </p>
+                        )}
+                      </div>
+                    </div>
 
                     {/* Externo com vencido sobrando: proxima visita aqui mesmo */}
                     {precisaAcompanhamento && ehExterno && (
@@ -2861,22 +2888,31 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             )}
 
             {etapa === 3 && precisaConferir && (
-              <label
-                className={`flex items-start gap-3 rounded-xl border-2 p-3 text-sm cursor-pointer ${
-                  motivosConferencia.length > 0
-                    ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
-                    : "border-gray-200 bg-gray-50 text-gray-800 dark:border-dark-border dark:bg-dark-bg-tertiary dark:text-dark-text"
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={conferido}
+                onClick={() => {
+                  setConferido(!conferido);
+                  setErroEtapa(null);
+                }}
+                className={`flex w-full items-start gap-3 rounded-xl border-2 p-3 text-left text-sm transition-colors ${
+                  conferido
+                    ? "border-emerald-500 bg-emerald-50 text-emerald-900 dark:border-emerald-600 dark:bg-emerald-900/20 dark:text-emerald-200"
+                    : motivosConferencia.length > 0
+                      ? "border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-400 dark:border-amber-700 dark:bg-amber-900/20 dark:text-amber-200"
+                      : "border-gray-200 bg-gray-50 text-gray-800 hover:border-gray-300 dark:border-dark-border dark:bg-dark-bg-tertiary dark:text-dark-text"
                 }`}
               >
-                <input
-                  type="checkbox"
-                  checked={conferido}
-                  onChange={(e) => {
-                    setConferido(e.target.checked);
-                    setErroEtapa(null);
-                  }}
-                  className="mt-0.5 h-4 w-4 rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-                />
+                <span
+                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 transition-all ${
+                    conferido
+                      ? "border-emerald-600 bg-emerald-600 text-white"
+                      : "border-gray-300 bg-white dark:border-dark-border dark:bg-dark-bg"
+                  }`}
+                >
+                  {conferido && <Check className="h-3 w-3" strokeWidth={3} />}
+                </span>
                 <span>
                   <strong>Conferi os valores</strong>
                   <span className="block text-xs">
@@ -2885,7 +2921,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       : "Valor, forma de pagamento e parcelas conferidos com o cliente."}
                   </span>
                 </span>
-              </label>
+              </button>
             )}
 
             {erroEtapa && !(etapa === 1 && (acimaSemJuros || avisoAcima)) && (
