@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   CalendarCheck,
   ChevronDown,
+  TrendingUp,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
@@ -19,6 +20,9 @@ import { inadimplenciaDe, formatarInadimplencia } from "../../filters/inadimplen
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
 import { useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { ritmoDaMeta, StatusRitmo } from "../../filters/ritmoMeta";
+import { resumoEmpresa } from "../../filters/resumoEmpresa";
+import { fimDoMes } from "../../filters/periodo";
+import { useCollection } from "../../contexts/CollectionContext";
 import { Collection } from "../../types";
 
 /**
@@ -158,7 +162,7 @@ const MeuDesempenho: React.FC<Props> = ({
     });
 
   // Slides do celular: qual card esta visivel (pontinhos abaixo).
-  const TOTAL_SLIDES = 4;
+  const TOTAL_SLIDES = 5;
   const slidesRef = useRef<HTMLDivElement>(null);
   const [slideAtual, setSlideAtual] = useState(0);
   const aoRolarSlides = () => {
@@ -394,6 +398,32 @@ const MeuDesempenho: React.FC<Props> = ({
       : ritmo && janela === "mes"
         ? Math.min((ritmo.recebido / ritmo.meta) * 100, 100)
         : null;
+  // Previsao (03/12, pedido do usuario: "o cobrador precisa ter a previsao
+  // tambem"): o que deveria entrar no periodo do painel -- mesma conta do
+  // card Previsao do gestor (filters/resumoEmpresa), so a carteira dele.
+  // "Mes" (e mes do calendario) vai ate o fim do mes, como no gestor.
+  const { scheduledVisits, acordoAtivoOverdueMap } = useCollection();
+  const previsaoAte =
+    janela === "mes" || (calendarData && calendarData.inicio !== calendarData.fim)
+      ? fimDoMes(inicioFiltro)
+      : fimFiltro;
+  const previsao = useMemo(
+    () =>
+      resumoEmpresa({
+        collections: myCollections,
+        scheduledVisits,
+        acordoAtivoParcelas: acordoAtivoOverdueMap,
+        dateFrom: inicioFiltro,
+        dateTo: previsaoAte,
+        today: hoje,
+      }).previsao,
+    [myCollections, scheduledVisits, acordoAtivoOverdueMap, inicioFiltro, previsaoAte, hoje],
+  );
+  const previsaoFrase =
+    previsao.de === previsao.ate
+      ? `deveria receber, vence em ${fmtDiaBr(previsao.de)}`
+      : `deveria receber, vence de ${fmtDiaBr(previsao.de)} a ${fmtDiaBr(previsao.ate)}`;
+
   const inad = useMemo(() => inadimplenciaDe(myCollections), [myCollections]);
   const valorTotal = carteira.vencido + carteira.aVencer;
 
@@ -459,7 +489,7 @@ const MeuDesempenho: React.FC<Props> = ({
         hint: `${ROTULO_RITMO[ritmo.status]}: média de ${ritmo.uteisPassados} dias úteis do mês até hoje`,
       },
       {
-        label: "Nesse ritmo, fecha o mês com",
+        label: "Projeção do mês",
         value: formatCurrency(ritmo.projecao, false),
         tone: TOM_RITMO[ritmo.status],
         hint: `${Math.round((ritmo.projecao / ritmo.meta) * 100)}% da meta (bom a partir de 100%, regular a partir de 85%)`,
@@ -545,7 +575,7 @@ const MeuDesempenho: React.FC<Props> = ({
               </button>
             </div>
             {calendarioAberto && (
-              <div className="relative sm:absolute sm:right-0 mt-1 z-30 w-52 max-w-full rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
+              <div className="absolute right-0 top-full mt-1 z-30 w-52 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
                 <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] text-gray-400 dark:text-dark-text-secondary mb-1">
                   {DIAS_SEMANA.map((d, i) => (
                     <span key={i}>{d}</span>
@@ -589,7 +619,7 @@ const MeuDesempenho: React.FC<Props> = ({
         <div
           ref={slidesRef}
           onScroll={aoRolarSlides}
-          className="-mx-4 px-4 flex gap-2 overflow-x-auto snap-x snap-mandatory scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[85%] [&>*]:shrink-0 [&>*]:snap-start sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 xl:grid-cols-4 sm:overflow-visible sm:[&>*]:w-auto"
+          className="-mx-4 px-4 flex gap-2 overflow-x-auto snap-x snap-mandatory scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[85%] [&>*]:shrink-0 [&>*]:snap-start sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 sm:overflow-visible sm:[&>*]:w-auto"
         >
           {/* 1. Minha meta: dinheiro -- recebido no periodo e a meta do mes. */}
           <SummaryCard
@@ -611,6 +641,60 @@ const MeuDesempenho: React.FC<Props> = ({
                   className="h-full bg-green-500"
                   style={{ width: `${barraMeta}%` }}
                 />
+              </div>
+            )}
+          </SummaryCard>
+
+          {/* Previsao: o que deveria entrar no periodo (mesma conta do
+              gestor). */}
+          <SummaryCard
+            compact
+            icon={TrendingUp}
+            title="Previsão"
+            value={formatCurrency(previsao.total, false)}
+            caption={previsaoFrase}
+            rows={[
+              {
+                label: "Já pago",
+                value: formatCurrency(previsao.pago, false),
+                tone: previsao.pago > 0.01 ? "green" : undefined,
+                hint: "Dessas parcelas, o que já foi pago (por você, na loja ou no banco)",
+              },
+              {
+                label: "Falta — vencido",
+                value: formatCurrency(previsao.faltaVencido, false),
+                tone: previsao.faltaVencido > 0.01 ? "red" : undefined,
+                hint: "Já venceram e não foram pagas",
+              },
+              {
+                label: "Falta — a vencer",
+                value: formatCurrency(previsao.faltaAVencer, false),
+                hint: "Ainda vão vencer dentro do período",
+              },
+              {
+                label: "Clientes com parcela",
+                value: fmtNum(previsao.clientes),
+              },
+            ]}
+          >
+            {previsao.total > 0.01 && (
+              <div
+                className="mt-1 flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-gray-200/70 dark:bg-dark-bg-secondary"
+                title="Já pago × falta vencido × falta a vencer"
+              >
+                {[
+                  { v: previsao.pago, cor: "bg-green-500" },
+                  { v: previsao.faltaVencido, cor: "bg-red-500" },
+                  { v: previsao.faltaAVencer, cor: "bg-gray-300 dark:bg-gray-600" },
+                ]
+                  .filter((x) => x.v > 0.01)
+                  .map((x) => (
+                    <div
+                      key={x.cor}
+                      className={`h-full ${x.cor}`}
+                      style={{ width: `${(x.v / previsao.total) * 100}%` }}
+                    />
+                  ))}
               </div>
             )}
           </SummaryCard>
