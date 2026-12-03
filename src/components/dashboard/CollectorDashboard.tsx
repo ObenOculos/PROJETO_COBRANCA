@@ -2374,8 +2374,6 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
                 .filter(Boolean)
                 .join(" · ")}
             >
-              {saleLabels.length > 0 &&
-                `${saleLabels[0]}${saleLabels.length > 1 ? ` +${saleLabels.length - 1}` : ""} · `}
               {group.document}
               {group.codigoErp ? ` · Cód. ${group.codigoErp}` : ""}
             </span>
@@ -2398,6 +2396,8 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
               )}
             </button>
           </span>
+          {/* Selos lado a lado (quebram linha só se nao couberem). */}
+          <div className="flex flex-wrap items-center gap-1 empty:hidden">
           {acordoAtivo && (
             <span className="w-fit px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-600 border border-amber-100">
               Em acordo
@@ -2462,6 +2462,7 @@ const ClientQueueRow: React.FC<ClientQueueRowProps> = ({
               {seloEspera(espera)}
             </span>
           )}
+          </div>
         </div>
       </td>
       {/* Contato: em cima o que aconteceu (ultimo contato), embaixo o que vem
