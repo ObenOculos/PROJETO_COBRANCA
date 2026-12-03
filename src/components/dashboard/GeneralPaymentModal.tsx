@@ -1643,7 +1643,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             lista empurrava o modal para fora da tela. Nada de
                             paginar: marcar a 7a marca da 1a a 7a, e o
                             cobrador precisa ver tudo o que esta marcado. */}
-                        <ul className="divide-y divide-gray-100 dark:divide-dark-border max-h-[45vh] md:max-h-[19rem] overflow-y-auto overscroll-contain">
+                        <ul className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem] overflow-y-auto overscroll-contain">
                           {(() => {
                             const linha = (
                               p: (typeof parcelasAbertas)[number],
