@@ -110,7 +110,7 @@ import { AdiamentoDoDia, useFilaAdiamentos } from "../../hooks/useFilaAdiamentos
 import { EsperaFila, useFilaEspera } from "../../hooks/useFilaEspera";
 import { textoEsperaFila } from "../../config/reincidencia";
 import { useFilaLote } from "../../hooks/useFilaLote";
-import { useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
+import { agendadosDaqui, useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { comRetentativa } from "../../utils/supabaseRetry";
 
 import LogContactModal from "./LogContactModal";
@@ -3641,7 +3641,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
 
         <div className="pt-2 border-t border-gray-100 dark:border-dark-border">
           <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-            {n(a?.emAberto)} agendadas em aberto no total
+            {n(a ? agendadosDaqui(a) : undefined)} agendadas de hoje em diante
           </div>
         </div>
       </div>

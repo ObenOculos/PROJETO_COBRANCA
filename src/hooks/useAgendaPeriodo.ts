@@ -34,6 +34,11 @@ export const AGENDA_VAZIA: AgendaCobrador = {
 };
 
 /** Soma a agenda de varios cobradores (visao geral do gestor). */
+/** Agendados (03/12, decisao do usuario): so o que tem data HOJE ou depois.
+ * O que passou da data e "atrasado" -- os dois nunca somam juntos. */
+export const agendadosDaqui = (a: AgendaCobrador): number =>
+  a.faltamHoje + a.proximos;
+
 export function somarAgendas(lista: AgendaCobrador[]): AgendaCobrador {
   const total = { ...AGENDA_VAZIA };
   lista.forEach((a) => {

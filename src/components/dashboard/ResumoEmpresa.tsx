@@ -37,7 +37,7 @@ import {
   PERIODO_TUDO_DE,
   addDiasStr,
 } from "../../filters/periodo";
-import { AgendaCobrador } from "../../hooks/useAgendaPeriodo";
+import { AgendaCobrador, agendadosDaqui } from "../../hooks/useAgendaPeriodo";
 import { RitmoMeta, StatusRitmo } from "../../filters/ritmoMeta";
 import {
   formatarPct,
@@ -436,28 +436,23 @@ const BlocoAgendados: React.FC<{
     <div className="mt-3 border-t border-gray-200 dark:border-dark-border/60 pt-2.5 space-y-0.5">
       <div
         className="flex items-baseline gap-1.5"
-        title="Agendamentos (visita, ligação ou mensagem) ainda sem registro, de qualquer data. É a situação de agora: não muda com o filtro."
+        title="Visitas, ligações e mensagens marcadas para hoje ou depois. É a situação de agora: não muda com o filtro."
       >
         <CalendarCheck className="h-3.5 w-3.5 shrink-0 translate-y-[1px] text-gray-400" />
-        <span className={`text-base ${forte}`}>{fmtNum(a.emAberto)}</span>
+        <span className={`text-base ${forte}`}>{fmtNum(agendadosDaqui(a))}</span>
         <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
-          agendados em aberto
+          agendados ({fmtNum(a.faltamHoje)} hoje)
         </span>
-      </div>
-      <div className={linha}>
-        <span title="A data já passou e ninguém registrou: registre ou remarque">
-          <span
-            className={`font-bold tabular-nums ${a.atrasados > 0 ? METRICA.red : "text-gray-900 dark:text-dark-text"}`}
-          >
+        <span
+          className="ml-2 text-base font-bold tabular-nums"
+          title="A data já passou e ninguém registrou: registre ou remarque"
+        >
+          <span className={a.atrasados > 0 ? METRICA.red : "text-gray-900 dark:text-dark-text"}>
             {fmtNum(a.atrasados)}
-          </span>{" "}
+          </span>
+        </span>
+        <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
           atrasados
-        </span>
-        <span title="Marcados para hoje e ainda sem registro">
-          <span className={forte}>{fmtNum(a.faltamHoje)}</span> faltam hoje
-        </span>
-        <span title="Marcados para depois de hoje">
-          <span className={forte}>{fmtNum(a.proximos)}</span> próximos
         </span>
       </div>
       <div
@@ -535,7 +530,7 @@ export const CardClientes: React.FC<{
         {
           qtd: c.comAgendamento - c.comAgendamentoAtrasado,
           valor: fmtNum(c.comAgendamento - c.comAgendamentoAtrasado),
-          rotulo: "atrasado, agendado",
+          rotulo: "agendado",
           tom: "amber",
           hint: "Têm parcela vencida e uma visita ou contato marcado para hoje ou depois",
         },
@@ -549,7 +544,7 @@ export const CardClientes: React.FC<{
         {
           qtd: c.semAgendamento,
           valor: fmtNum(c.semAgendamento),
-          rotulo: "atrasado, sem agendamento",
+          rotulo: "sem agendamento",
           tom: "red",
           hint: "Têm parcela vencida e nenhuma visita ou contato marcado: ação mais urgente",
         },
@@ -675,7 +670,8 @@ const TabelaAgendaCobradores: React.FC<{
   const td = "px-1.5 sm:px-2 py-1 text-right tabular-nums whitespace-nowrap";
   // Quem mais acumula primeiro (atrasados, depois em aberto).
   const ordem = [...linhas].sort(
-    (x, y) => y.a.atrasados - x.a.atrasados || y.a.emAberto - x.a.emAberto,
+    (x, y) =>
+      y.a.atrasados - x.a.atrasados || agendadosDaqui(y.a) - agendadosDaqui(x.a),
   );
   return (
     <div className="overflow-x-auto pt-1">
@@ -686,8 +682,8 @@ const TabelaAgendaCobradores: React.FC<{
         <thead>
           <tr className="border-b border-gray-200 dark:border-dark-border">
             <th className={`${base} text-left`}>Cobrador</th>
-            <th className={th} title="Sem registro ainda, de qualquer data (agora)">
-              Em aberto
+            <th className={th} title="Com data hoje ou depois">
+              Agendados
             </th>
             <th className={th} title="Data já passou e ninguém registrou">
               Atrasados
@@ -704,7 +700,7 @@ const TabelaAgendaCobradores: React.FC<{
                 {nome}
               </td>
               <td className={`${td} font-bold text-gray-900 dark:text-dark-text`}>
-                {fmtNum(a.emAberto)}
+                {fmtNum(agendadosDaqui(a))}
               </td>
               <td
                 className={`${td} ${a.atrasados > 0 ? "font-bold text-red-600 dark:text-red-400" : "text-gray-400"}`}
@@ -863,52 +859,23 @@ export const CardAgenda: React.FC<{
       icon={CalendarCheck}
       titulo="Agenda"
       tema="indigo"
-      numero={a ? fmtNum(a.emAberto) : "…"}
+      numero={a ? fmtNum(agendadosDaqui(a)) : "…"}
       numeroLoading={!a}
-      frase="agendados esperando registro"
-      info="Visitas, ligações e mensagens marcadas e ainda sem registro. A barra é a situação de agora; as métricas seguem o período do filtro."
-      extra={
-        a ? (
-          <BarraPartes
-            total={a.emAberto}
-            partes={[
-              {
-                qtd: a.atrasados,
-                valor: fmtNum(a.atrasados),
-                rotulo: "atrasados",
-                tom: "orange",
-                hint: "A data já passou e ninguém registrou: registre ou remarque",
-              },
-              {
-                qtd: a.faltamHoje,
-                valor: fmtNum(a.faltamHoje),
-                rotulo: "para hoje",
-                tom: "amber",
-              },
-              {
-                qtd: a.proximos,
-                valor: fmtNum(a.proximos),
-                rotulo: "próximos dias",
-                tom: "gray",
-              },
-            ]}
-          />
-        ) : undefined
-      }
+      frase="agendados de hoje em diante"
+      info="Agendado: visita, ligação ou mensagem marcada para hoje ou depois. Atrasado: a data passou e ninguém registrou. Um não entra no outro."
       pilulas={
         a
           ? [
               {
-                valor: fmtNum(a.periodoTotal),
-                rotulo: `marcados ${quando === "no período" ? "no período" : `para ${quando}`}`,
-                tom: "gray",
-                hint: "Agendamentos com data no período do filtro (qualquer situação)",
+                valor: fmtNum(a.atrasados),
+                rotulo: "atrasados",
+                tom: a.atrasados > 0 ? "red" : "green",
+                hint: "A data já passou e ninguém registrou: registre ou remarque",
               },
               {
-                valor: fmtNum(a.periodoSemRegistro),
-                rotulo: "passaram sem registro",
-                tom: a.periodoSemRegistro > 0 ? "orange" : "green",
-                hint: "Com data no período, até hoje, e ninguém registrou",
+                valor: fmtNum(a.faltamHoje),
+                rotulo: "para hoje",
+                tom: "gray",
               },
             ]
           : []
@@ -916,8 +883,14 @@ export const CardAgenda: React.FC<{
       detalhes={
         a
           ? [
-              { label: "Cumpridos", value: fmtNum(a.periodoFeitos) },
-              { label: "Remarcados", value: fmtNum(a.periodoRemarcados) },
+              { label: "Próximos dias", value: fmtNum(a.proximos) },
+              {
+                label: `Com data ${quando}`,
+                value: fmtNum(a.periodoTotal),
+              },
+              { label: "↪ feitos", value: fmtNum(a.periodoFeitos) },
+              { label: "↪ remarcados", value: fmtNum(a.periodoRemarcados) },
+              { label: "↪ atrasaram", value: fmtNum(a.periodoSemRegistro) },
               { label: "Novos marcados", value: fmtNum(a.periodoNovos) },
             ]
           : []

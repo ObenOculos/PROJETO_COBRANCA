@@ -18,7 +18,7 @@ import SummaryCard, { SummaryCardRow } from "../common/SummaryCard";
 import { valorRecebidoTotal } from "../../filters/sales";
 import { inadimplenciaDe, formatarInadimplencia } from "../../filters/inadimplencia";
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
-import { useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
+import { agendadosDaqui, useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { ritmoDaMeta, StatusRitmo } from "../../filters/ritmoMeta";
 import { resumoEmpresa } from "../../filters/resumoEmpresa";
 import { fimDoMes } from "../../filters/periodo";
@@ -786,9 +786,9 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={CalendarCheck}
             title="Minha agenda"
-            value={agN(ag?.emAberto)}
+            value={agN(ag ? agendadosDaqui(ag) : undefined)}
             valueLoading={agendaCarregando}
-            caption="agendados em aberto"
+            caption="agendados de hoje em diante"
             rows={[
               {
                 label: "Atrasados",
@@ -798,16 +798,10 @@ const MeuDesempenho: React.FC<Props> = ({
                 hint: "A data já passou e não foi registrado: registre ou remarque",
               },
               {
-                label: "Faltam hoje",
+                label: "Para hoje",
                 value: agN(ag?.faltamHoje),
-                tone: (ag?.faltamHoje ?? 0) > 0 ? "amber" : undefined,
                 loading: agendaCarregando,
                 hint: "Marcados para hoje e ainda sem registro",
-              },
-              {
-                label: "Próximos dias",
-                value: agN(ag?.proximos),
-                loading: agendaCarregando,
               },
               {
                 label: "Sem agendamento",
