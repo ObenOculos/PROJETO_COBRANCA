@@ -4,21 +4,24 @@ import PedidosCobradores, { TipoPedido } from "./PedidosCobradores";
 import CasosGestor from "./CasosGestor";
 import PainelCheques from "./PainelCheques";
 import PainelAppSistemaLoja from "./PainelAppSistemaLoja";
+import PainelDescontos from "./PainelDescontos";
 
 // Aba "Correções" do gestor: pedidos dos cobradores (crédito de pago na loja,
 // estorno e desconto -- uma caixa de entrada desde 02/12, antes tres
 // subabas), clientes reincidentes (item 83), App × Sistema da loja
 // (divergências do item 89 + acordos novos, juntas em 02/12) e clientes em
-// condição de cheque (item 87).
+// condição de cheque (item 87). Descontos (03/12): todo desconto do mês
+// com quem deu, para os gestores conferirem.
 // Cada um carrega só quando aparece.
 
-type Visao = "pedidos" | "reincidentes" | "sistema" | "cheques";
+type Visao = "pedidos" | "reincidentes" | "sistema" | "cheques" | "concedidos";
 
 const VISOES: { key: Visao; label: string }[] = [
   { key: "pedidos", label: "Pedidos dos cobradores" },
   { key: "reincidentes", label: "Reincidentes" },
   { key: "sistema", label: "App × Sistema da loja" },
   { key: "cheques", label: "Cheques" },
+  { key: "concedidos", label: "Descontos" },
 ];
 
 /** Divergências e Acordos novos (nomes antigos) -> App × Sistema da loja. */
@@ -47,7 +50,10 @@ const AbaPedidosGestor: React.FC = () => {
     }
   });
   const [visao, setVisao] = useState<Visao>(() =>
-    pedida === "reincidentes" || pedida === "cheques" || pedida === "sistema"
+    pedida === "reincidentes" ||
+    pedida === "cheques" ||
+    pedida === "sistema" ||
+    pedida === "concedidos"
       ? pedida
       : pedida && pedida in SISTEMA_ANTIGO
         ? "sistema"
@@ -80,6 +86,7 @@ const AbaPedidosGestor: React.FC = () => {
     pedidos: <PedidosCobradores tipoInicial={pedida ? TIPO_ANTIGO[pedida] : undefined} />,
     reincidentes: <CasosGestor />,
     cheques: <PainelCheques />,
+    concedidos: <PainelDescontos />,
     sistema: (
       <PainelAppSistemaLoja tipoInicial={pedida ? SISTEMA_ANTIGO[pedida] : undefined} />
     ),
