@@ -1,6 +1,6 @@
 {
-  "name": "Quitto",
-  "short_name": "Quitto",
+  "name": "FV Cobrança",
+  "short_name": "FV Cobrança",
   "description": "Sistema de cobrança para cobradores móveis",
   "start_url": "/",
   "display": "standalone",
