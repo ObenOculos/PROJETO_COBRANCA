@@ -736,6 +736,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={PhoneCall}
             title="O que eu fiz"
+            hint="Conta só o que aconteceu no período escolhido; o que ainda está marcado fica no card Minha agenda"
             value={atendimentosValor(meusAtendimentos?.clientes)}
             valueLoading={atendimentos === null && !atendimentosErro}
             caption={`clientes acionados ${legendaJanela}`}
@@ -752,17 +753,17 @@ const MeuDesempenho: React.FC<Props> = ({
                 loading: atendimentos === null && !atendimentosErro,
               },
               {
-                label: externo ? "Visitas no período" : "Agendados no período",
+                label: externo ? "Visitas cumpridas" : "Agendamentos cumpridos",
                 value: agendaCarregando
                   ? "…"
-                  : `${fmtNum(ag?.periodoTotal ?? 0)} (${fmtNum(ag?.periodoFeitos ?? 0)} feitos)`,
+                  : `${fmtNum(ag?.periodoFeitos ?? 0)} de ${fmtNum(ag?.periodoTotal ?? 0)}`,
                 loading: agendaCarregando,
                 hint: externo
                   ? "Visitas com data no período e quantas já foram feitas"
                   : "Agendamentos com data no período e quantos já foram registrados",
               },
               {
-                label: externo ? "Visitas marcadas" : "Novos agendamentos",
+                label: externo ? "Visitas marcadas" : "Agendamentos marcados",
                 value: agN(ag?.periodoNovos),
                 loading: agendaCarregando,
                 hint: externo
@@ -825,7 +826,9 @@ const MeuDesempenho: React.FC<Props> = ({
             value={agN(ag ? agendadosDaqui(ag) : undefined)}
             valueLoading={agendaCarregando}
             caption={
-              externo ? "visitas de hoje em diante" : "agendados de hoje em diante"
+              externo
+                ? "visitas na agenda agora (hoje em diante)"
+                : "na agenda agora (hoje em diante)"
             }
             rows={[
               {

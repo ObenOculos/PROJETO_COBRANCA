@@ -542,9 +542,9 @@ export const CardClientes: React.FC<{
                 label: `Agendamentos com data ${rotuloPeriodoAgenda(agenda.de, agenda.ate, r.hoje).toLowerCase()}`,
                 value: fmtNum(agenda.a.periodoTotal),
               },
-              { label: "↪ feitos", value: fmtNum(agenda.a.periodoFeitos) },
+              { label: "↪ cumpridos", value: fmtNum(agenda.a.periodoFeitos) },
               {
-                label: "Novos agendamentos",
+                label: "Agendamentos marcados",
                 value: fmtNum(agenda.a.periodoNovos),
               },
             ]
@@ -776,7 +776,7 @@ export const CardAtividade: React.FC<{
     numero={String(acionados.value)}
     numeroLoading={acionados.loading}
     frase={`${acionados.label.toLowerCase()} no período`}
-    info="Cada cliente conta uma vez, mesmo com vários contatos."
+    info="Conta só o que aconteceu no período do filtro; o que ainda está marcado fica no card Agenda. Cada cliente conta uma vez, mesmo com vários contatos."
     pilulas={[
       {
         valor: conversaram,
@@ -792,14 +792,14 @@ export const CardAtividade: React.FC<{
       },
       {
         valor: a ? fmtNum(a.periodoFeitos) : "…",
-        rotulo: "agendados feitos",
+        rotulo: "agendamentos cumpridos",
         tom: "gray",
         loading: !a,
         hint: "Agendamentos com data no período que foram registrados (visitado, contato feito ou não encontrado)",
       },
       {
         valor: a ? fmtNum(a.periodoNovos) : "…",
-        rotulo: "agendados novos",
+        rotulo: "agendamentos marcados",
         tom: "gray",
         loading: !a,
         hint: "Marcados no período, sem contar remarcação",
@@ -825,7 +825,7 @@ export const CardAgenda: React.FC<{
       tema="indigo"
       numero={a ? fmtNum(agendadosDaqui(a)) : "…"}
       numeroLoading={!a}
-      frase="agendados de hoje em diante"
+      frase="na agenda agora (hoje em diante)"
       info="Agendado: visita, ligação ou mensagem marcada para hoje ou depois. Atrasado: a data passou e ninguém registrou. Um não entra no outro."
       pilulas={
         a
