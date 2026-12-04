@@ -35,6 +35,8 @@ import {
   montarCronograma,
   Periodicidade,
   PERIODICIDADES,
+  percentualDoAcordo,
+  limitarDuasCasas,
   primeiraDataSugerida,
   titulosAbertosDoCliente,
 } from "../../filters/acordoCalculo";
@@ -141,7 +143,7 @@ const SimularAcordoModal: React.FC<{
     : externo
       ? 50
       : Math.max(acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0, liberado ?? 0);
-  const desconto = Math.min(lerValor(descontoInput), 100);
+  const desconto = percentualDoAcordo(Math.min(lerValor(descontoInput), 100));
   const descontoExcede = desconto > descontoMax + 0.001;
   // Mesmo desenho para todos (01/12): botoes; quem nao e externo tem ainda
   // "Outro" para digitar (acima do maximo = pedir liberacao ao gestor).
@@ -483,7 +485,7 @@ const SimularAcordoModal: React.FC<{
                   autoComplete="off"
                   aria-label="Desconto em %"
                   value={descontoInput}
-                  onChange={(e) => setDescontoInput(e.target.value)}
+                  onChange={(e) => setDescontoInput(limitarDuasCasas(e.target.value))}
                   className={`${inputClass} pr-8 py-2.5 text-base font-semibold tabular-nums ${descontoExcede ? "border-amber-400" : ""}`}
                 />
                 <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">

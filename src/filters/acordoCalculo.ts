@@ -38,6 +38,17 @@ export const opcoesDeDesconto = (maximo: number): number[] => {
   return lista;
 };
 
+/** Percentual de desconto com 2 casas -- o criar_acordo arredonda assim
+ * antes de conferir o desconto de cada titulo. Com 3+ casas (ex.: 35,1622%
+ * para fechar num total redondo) a tela dava um desconto maior que o do
+ * banco e o acordo era recusado ("O desconto dos titulos nao bate com o
+ * percentual informado", 04/12). */
+export const percentualDoAcordo = (p: number): number => r2(p || 0);
+
+/** Campo de % digitado: no maximo 2 casas depois da virgula/ponto. */
+export const limitarDuasCasas = (txt: string): string =>
+  txt.replace(/^(\d*[.,]\d{0,2}).*$/, "$1");
+
 /** Multa e juros pelo atraso do titulo, e o desconto (%) sobre o total
  * bruto ou so sobre os encargos -- regra congelada em acordo_titulos
  * (migration 20261104000003); o banco confere em criar_acordo. */
@@ -57,7 +68,9 @@ export const encargoDoTituloAcordo = (
   );
   const totalBruto = saldo + multaValor + jurosValor;
   const baseDesconto = base === "encargos" ? multaValor + jurosValor : totalBruto;
-  const descontoValor = r2(baseDesconto * ((descontoPercentual || 0) / 100));
+  const descontoValor = r2(
+    baseDesconto * (percentualDoAcordo(descontoPercentual) / 100),
+  );
   const totalFinal = r2(totalBruto - descontoValor);
   return { multaValor, jurosValor, descontoValor, totalFinal };
 };

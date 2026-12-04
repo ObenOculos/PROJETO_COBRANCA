@@ -42,6 +42,8 @@ import {
   PERIODICIDADE_PLURAL,
   PERIODICIDADES,
   periodicidadeDoIntervalo,
+  percentualDoAcordo,
+  limitarDuasCasas,
   primeiraDataSugerida,
   TituloAberto,
   titulosAbertosDoCliente,
@@ -696,7 +698,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         })),
         multaPercentualAplicado: Number(multaPercentual) || 0,
         jurosPercentualAmAplicado: Number(jurosPercentualAm) || 0,
-        descontoPercentualAplicado: Number(descontoPercentual) || 0,
+        descontoPercentualAplicado: percentualDoAcordo(Number(descontoPercentual)),
         descontoBase,
         formaPagamentoParcelas,
         testemunha1Nome: testemunha1Nome.trim(),
@@ -1420,7 +1422,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       aria-label="Desconto em %"
                       value={descontoPercentual}
                       onChange={(e) =>
-                        setDescontoPercentual(e.target.value.replace(",", "."))
+                        setDescontoPercentual(
+                          limitarDuasCasas(e.target.value.replace(",", ".")),
+                        )
                       }
                       className="w-full pl-3 pr-8 py-2.5 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                     />
