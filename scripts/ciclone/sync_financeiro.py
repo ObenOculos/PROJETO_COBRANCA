@@ -24,6 +24,8 @@ status "renegociado". Ver FORMA_RENEGOCIACAO/FORMA_DESCONTO abaixo.
 Baixa "dinheiro" na conta CAIXA GERAL (2026-11-30) e conta de acerto, nao
 dinheiro: as classificadas como perda/renegociado em
 ciclone_baixas_classificadas seguem a mesma regra. Ver CONTA_CAIXA_GERAL.
+Acordo refeito na outra empresa (2026-12-04) e reconhecido sozinho -- ver
+QUERY_RENEGOCIADO_OUTRA_EMPRESA.
 
 Pagamento do app nunca regride (2026-11-18, caso real cliente Ciclone
 100116): o cobrador pode registrar um pagamento no app antes do Ciclone ter a
@@ -223,6 +225,86 @@ FORMA_DESCONTO = 14
 # 20261130000005): perda -> desconto; renegociado -> como a forma 100.
 # Baixa nao classificada segue como recebido.
 CONTA_CAIXA_GERAL = "110101000001"
+# Acordo refeito na outra empresa (2026-12-04, item 116 do PROGRESSO): a
+# Focco 01 nao gera mais titulos, e a StormSystem orientou o financeiro a
+# (1) baixar o original na Focco 01 em DINHEIRO no CAIXA GERAL, (2) criar na
+# Focco 02 um titulo-ponte com o mesmo valor e (3) renegociar o titulo-ponte
+# com a forma 100. O passo 1 caia como recebido. Reconhecido aqui pela
+# estrutura, nao pela observacao/nome digitados: baixa em dinheiro no CAIXA
+# GERAL + titulo do MESMO cliente na OUTRA empresa, emitido de 3 dias antes a
+# 7 dias depois, com o MESMO valor (folga R$ 0,05) e baixado pela forma 100.
+# O "baixado pela forma 100" e o que separa do pagamento em conta errada
+# (cliente pagou PIX na conta da outra empresa: mesmo desenho, mas o
+# titulo-ponte e baixado por PIX -- 27 casos desde mai/2026, dinheiro de
+# verdade). No historico ate 04/12 a regra acha so as baixas 7425 e 7429.
+# Entre o passo 1 e o 3 a baixa ainda conta como recebida; corrige sozinha
+# na rodada seguinte ao passo 3. Classificacao manual na tabela vale mais.
+QUERY_RENEGOCIADO_OUTRA_EMPRESA = """
+WITH cg AS (
+    SELECT b.pgemp_codigo, b.pgfll_codigo, b.fncrb_numerobaixa, b.fncrb_databaixa,
+           SUM(bfp.fnbfp_valor) AS valor
+    FROM fn_crbaixa b
+    JOIN fn_crbaixaformapagamento bfp
+      ON bfp.pgemp_codigo = b.pgemp_codigo
+     AND bfp.pgfll_codigo = b.pgfll_codigo
+     AND bfp.fncrb_numerobaixa = b.fncrb_numerobaixa
+    WHERE b.fncrb_situacao = 'B'
+      AND b.pgemp_codigo = ANY(%(empresas)s)
+      AND bfp.fnfpt_codigo = %(forma_dinheiro)s
+      AND bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+    GROUP BY 1, 2, 3, 4
+),
+cg_cliente AS (
+    -- So baixa de um cliente so (o titulo-ponte e de um cliente).
+    SELECT cg.*, MIN(tb.pgcln_codigo) AS pgcln_codigo
+    FROM cg
+    JOIN fn_crtitulobaixado tb
+      ON tb.pgemp_codigo = cg.pgemp_codigo
+     AND tb.pgfll_codigo = cg.pgfll_codigo
+     AND tb.fncrb_numerobaixa = cg.fncrb_numerobaixa
+    GROUP BY cg.pgemp_codigo, cg.pgfll_codigo, cg.fncrb_numerobaixa, cg.fncrb_databaixa, cg.valor
+    HAVING COUNT(DISTINCT tb.pgcln_codigo) = 1
+),
+ponte AS (
+    SELECT c.pgemp_codigo, c.fncrb_numerobaixa, c.valor,
+           t.pgemp_codigo AS emp_ponte, t.pgcln_codigo, t.fncrt_numerotitulo,
+           SUM(t.fncrt_valor) AS valor_ponte,
+           ARRAY_AGG(t.fncrt_sequenciatitulo) AS sequencias,
+           MIN(t.pgfll_codigo) AS fll_ponte
+    FROM cg_cliente c
+    JOIN fn_crtitulo t
+      ON t.pgcln_codigo = c.pgcln_codigo
+     AND t.pgemp_codigo <> c.pgemp_codigo
+     AND t.pgemp_codigo = ANY(%(empresas)s)
+     AND t.fncrt_situacao <> 'C'
+     AND t.fncrt_dataemissao BETWEEN c.fncrb_databaixa - 3 AND c.fncrb_databaixa + 7
+    GROUP BY 1, 2, 3, 4, 5, 6
+    HAVING ABS(SUM(t.fncrt_valor) - c.valor) <= 0.05
+)
+SELECT DISTINCT p.pgemp_codigo, p.fncrb_numerobaixa, p.valor,
+       p.emp_ponte, p.pgcln_codigo, p.fncrt_numerotitulo
+FROM ponte p
+WHERE EXISTS (
+    SELECT 1
+    FROM fn_crtitulobaixado tb
+    JOIN fn_crbaixa b
+      ON b.pgemp_codigo = tb.pgemp_codigo
+     AND b.pgfll_codigo = tb.pgfll_codigo
+     AND b.fncrb_numerobaixa = tb.fncrb_numerobaixa
+     AND b.fncrb_situacao = 'B'
+    JOIN fn_crbaixaformapagamento f
+      ON f.pgemp_codigo = b.pgemp_codigo
+     AND f.pgfll_codigo = b.pgfll_codigo
+     AND f.fncrb_numerobaixa = b.fncrb_numerobaixa
+    WHERE tb.pgemp_codigo = p.emp_ponte
+      AND tb.pgfll_codigo = p.fll_ponte
+      AND tb.pgcln_codigo = p.pgcln_codigo
+      AND tb.fncrt_sequenciatitulo = ANY(p.sequencias)
+      AND f.fnfpt_codigo = %(forma_renegociacao)s
+)
+ORDER BY 1, 2
+"""
+FORMA_DINHEIRO = 1
 # Item 87 (2026-11-23): baixa paga em CHEQUE -- so alimenta as sugestoes do
 # painel "Cheques" do gestor (clientes.ultima_baixa_cheque_erp).
 FORMA_CHEQUE = 2
@@ -468,12 +550,14 @@ def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
 
     Falha ao ler (tabela ainda sem db push, rede) = listas vazias: a rodada
     segue como antes (tudo recebido), com aviso no log -- nunca derruba o sync."""
-    classes: dict = {"perda": [], "renegociado": []}
+    # "dinheiro" so serve para a regra automatica respeitar a decisao manual
+    # (ver adicionar_renegociados_outra_empresa); a query dos titulos nao usa.
+    classes: dict = {"perda": [], "renegociado": [], "dinheiro": []}
     try:
         resp = sb.request(
             "GET",
             "ciclone_baixas_classificadas",
-            params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado)"},
+            params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado,dinheiro)"},
         )
     except RuntimeError as exc:
         logger.warning("Baixas classificadas do Caixa Geral nao lidas (seguem como recebido): %s", exc)
@@ -481,6 +565,45 @@ def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
     for r in resp:
         classes[r["categoria"]].append(f'{r["pgemp_codigo"]}-{r["numero_baixa"]}')
     return classes
+
+
+def adicionar_renegociados_outra_empresa(conn, baixas_classificadas: dict) -> None:
+    """Junta em baixas_classificadas["renegociado"] as baixas do acordo refeito
+    na outra empresa (QUERY_RENEGOCIADO_OUTRA_EMPRESA). Baixa ja classificada a
+    mao (qualquer categoria) fica como esta. Falha na consulta = segue so com
+    a tabela, com aviso -- nunca derruba o sync."""
+    manuais = {
+        chave for lista in baixas_classificadas.values() for chave in lista
+    }
+    try:
+        with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(QUERY_RENEGOCIADO_OUTRA_EMPRESA, {
+                "empresas": list(EMPRESAS),
+                "forma_dinheiro": FORMA_DINHEIRO,
+                "forma_renegociacao": FORMA_RENEGOCIACAO,
+                "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            })
+            achados = cur.fetchall()
+    except psycopg2.Error as exc:
+        conn.rollback()
+        logger.warning("Acordos refeitos na outra empresa nao verificados (seguem pela tabela): %s", exc)
+        return
+    novos = 0
+    for r in achados:
+        chave = f'{r["pgemp_codigo"]}-{int(r["fncrb_numerobaixa"])}'
+        if chave in manuais:
+            continue
+        baixas_classificadas["renegociado"].append(chave)
+        manuais.add(chave)
+        novos += 1
+        logger.info(
+            "Acordo refeito na outra empresa: baixa %s (R$ %s, cliente %s) -> renegociado (titulo-ponte %s na empresa %s)",
+            chave, r["valor"], r["pgcln_codigo"], r["fncrt_numerotitulo"], r["emp_ponte"],
+        )
+    logger.info(
+        "Acordos refeitos na outra empresa: %d achados, %d novos (os demais ja classificados)",
+        len(achados), novos,
+    )
 
 
 def extrair_titulos(conn, baixas_classificadas: dict, limit: Optional[int] = None):
@@ -1178,6 +1301,7 @@ def main() -> None:
     logger.info("Conectando ao Ciclone...")
     conn_erp = conectar_ciclone()
     try:
+        adicionar_renegociados_outra_empresa(conn_erp, baixas_classificadas)
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
         linhas_erp = extrair_titulos(conn_erp, baixas_classificadas, limit=args.limit)
         logger.info("Extraindo renegociacoes...")
