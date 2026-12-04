@@ -3176,6 +3176,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
     monthlyGoals,
     getAcordoAtivoDoCliente,
     scheduledVisits,
+    acordoAtivoOverdueMap,
   } = useCollection();
   const collectionTableRef = useRef<CollectionTableRef>(null);
 
@@ -3802,6 +3803,55 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
   );
   const minhaAgendaHoje = user?.id ? agendaHoje?.get(user.id) : undefined;
 
+  // Meu desempenho do externo (04/12, pedido do gestor: o externo nao tinha
+  // onde ver como esta indo). Mesma carteira da Minha Carteira, saldo em
+  // vencido x a vencer (clientBalanceSplit, ja segue acordo ativo). "Sem
+  // visita marcada" = tem vencido e nenhuma visita agendada (atrasada conta
+  // como marcada: aparece em "Atrasados" no card Minha agenda).
+  const carteiraExterno = useMemo(() => {
+    if (isWalletCollector) return null;
+    const comVisita = new Set(
+      myVisits
+        .filter((v) => v.status === "agendada")
+        .map((v) => v.clientDocument),
+    );
+    let vencido = 0,
+      aVencer = 0,
+      comAtraso = 0,
+      semVisita = 0;
+    openClientGroups.forEach((g) => {
+      const saldo = clientBalanceSplit(g, acordoAtivoOverdueMap);
+      vencido += saldo.vencido;
+      aVencer += saldo.aVencer;
+      if (saldo.vencido > 0.01) {
+        comAtraso++;
+        if (!comVisita.has(g.document)) semVisita++;
+      }
+    });
+    return {
+      vencido,
+      aVencer,
+      clientes: openClientGroups.length,
+      comAtraso,
+      semAtendimento: semVisita,
+    };
+  }, [isWalletCollector, myVisits, openClientGroups, acordoAtivoOverdueMap]);
+  const metaExterno = useMemo(
+    () => metaDoMes(monthlyGoals, user?.id, todayLocalStr().slice(0, 7)),
+    [monthlyGoals, user?.id],
+  );
+  // Clique num card do painel do externo: so rola ate a lista (a lista dele
+  // e a CollectionTable, sem os filtros da carteira do interno).
+  const listaExternoRef = useRef<HTMLDivElement>(null);
+  const irParaListaExterno = React.useCallback(() => {
+    requestAnimationFrame(() =>
+      listaExternoRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      }),
+    );
+  }, []);
+
   // Calcular métricas gamificadas
   const { metrics: periodMetrics, goals } = useMemo(
     () => getMetricsByPeriod(salePayments, myVisits),
@@ -4426,7 +4476,23 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
         }
 
         return (
-          <div>
+          <div className="space-y-3 md:space-y-6">
+            {user?.id && carteiraExterno && (
+              <MeuDesempenho
+                userId={user.id}
+                myCollections={myCollections || []}
+                salePayments={salePayments}
+                metaMes={metaExterno?.payments_goal ?? 0}
+                versaoRegistros={versaoRegistros}
+                carteira={carteiraExterno}
+                onFiltrar={irParaListaExterno}
+                externo={{
+                  visitasMes: periodMetrics.monthly.visits,
+                  metaVisitasMes: metaExterno?.visits_goal ?? 0,
+                }}
+              />
+            )}
+            <div ref={listaExternoRef} className="scroll-mt-4">
             {showFilterBar && (
               <FilterBar
                 filters={filters}
@@ -4443,6 +4509,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
               showFilterBar={showFilterBar}
               onToggleFilterBar={() => setShowFilterBar(!showFilterBar)}
             />
+            </div>
           </div>
         );
 

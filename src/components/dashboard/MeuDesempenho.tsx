@@ -119,6 +119,13 @@ interface Props {
     semAtendimento: number;
   };
   onFiltrar: (filtro: FiltroDesempenho) => void;
+  /**
+   * Cobrador externo (04/12, pedido do gestor): o mesmo painel, falando em
+   * visita. Traz as visitas feitas no mes e a meta de visitas do mes
+   * (monthly_goals.visits_goal; 0 = sem meta). Em `carteira.semAtendimento`
+   * vem quem tem vencido e nenhuma visita marcada.
+   */
+  externo?: { visitasMes: number; metaVisitasMes: number };
 }
 
 const MeuDesempenho: React.FC<Props> = ({
@@ -129,6 +136,7 @@ const MeuDesempenho: React.FC<Props> = ({
   versaoRegistros,
   carteira,
   onFiltrar,
+  externo,
 }) => {
   const hoje = todayLocalStr();
   const inicioMes = `${hoje.slice(0, 7)}-01`;
@@ -456,7 +464,31 @@ const MeuDesempenho: React.FC<Props> = ({
   const ag = minhaAgenda;
   const agN = (n: number | undefined): string =>
     agendaCarregando ? "…" : fmtNum(n ?? 0);
-  const linhasMeta = (): SummaryCardRow[] => {
+  // Externo: visitas feitas no mes x meta de visitas, sempre no fim do card.
+  const linhaVisitas = (): SummaryCardRow[] => {
+    if (!externo) return [];
+    const { visitasMes, metaVisitasMes } = externo;
+    return [
+      {
+        label: "Visitas no mês",
+        value:
+          metaVisitasMes > 0
+            ? `${fmtNum(visitasMes)} de ${fmtNum(metaVisitasMes)}`
+            : fmtNum(visitasMes),
+        tone:
+          metaVisitasMes > 0 && visitasMes >= metaVisitasMes ? "green" : undefined,
+        hint:
+          metaVisitasMes > 0
+            ? "Visitas feitas no mês × meta de visitas do mês"
+            : "Visitas feitas no mês (meta de visitas não definida)",
+      },
+    ];
+  };
+  const linhasMeta = (): SummaryCardRow[] => [
+    ...linhasMetaValor(),
+    ...linhaVisitas(),
+  ];
+  const linhasMetaValor = (): SummaryCardRow[] => {
     if (metaMes <= 0) return [{ label: "Meta do mês", value: "não definida" }];
     if (!ritmo) return [{ label: "Meta do mês", value: "…", loading: true }];
     if (ritmo.status === "batida") {
@@ -720,18 +752,22 @@ const MeuDesempenho: React.FC<Props> = ({
                 loading: atendimentos === null && !atendimentosErro,
               },
               {
-                label: "Agendados no período",
+                label: externo ? "Visitas no período" : "Agendados no período",
                 value: agendaCarregando
                   ? "…"
                   : `${fmtNum(ag?.periodoTotal ?? 0)} (${fmtNum(ag?.periodoFeitos ?? 0)} feitos)`,
                 loading: agendaCarregando,
-                hint: "Agendamentos com data no período e quantos já foram registrados",
+                hint: externo
+                  ? "Visitas com data no período e quantas já foram feitas"
+                  : "Agendamentos com data no período e quantos já foram registrados",
               },
               {
-                label: "Novos agendamentos",
+                label: externo ? "Visitas marcadas" : "Novos agendamentos",
                 value: agN(ag?.periodoNovos),
                 loading: agendaCarregando,
-                hint: "Agendamentos que você marcou no período (sem contar remarcação)",
+                hint: externo
+                  ? "Visitas que você marcou no período (sem contar remarcação)"
+                  : "Agendamentos que você marcou no período (sem contar remarcação)",
               },
             ]}
           />
@@ -788,14 +824,18 @@ const MeuDesempenho: React.FC<Props> = ({
             title="Minha agenda"
             value={agN(ag ? agendadosDaqui(ag) : undefined)}
             valueLoading={agendaCarregando}
-            caption="agendados de hoje em diante"
+            caption={
+              externo ? "visitas de hoje em diante" : "agendados de hoje em diante"
+            }
             rows={[
               {
                 label: "Atrasados",
                 value: agN(ag?.atrasados),
                 tone: (ag?.atrasados ?? 0) > 0 ? "red" : undefined,
                 loading: agendaCarregando,
-                hint: "A data já passou e não foi registrado: registre ou remarque",
+                hint: externo
+                  ? "A data da visita já passou e não foi registrada: registre ou remarque"
+                  : "A data já passou e não foi registrado: registre ou remarque",
               },
               {
                 label: "Para hoje",
@@ -804,11 +844,13 @@ const MeuDesempenho: React.FC<Props> = ({
                 hint: "Marcados para hoje e ainda sem registro",
               },
               {
-                label: "Sem agendamento",
+                label: externo ? "Sem visita marcada" : "Sem agendamento",
                 value: fmtNum(carteira.semAtendimento),
                 tone: carteira.semAtendimento > 0 ? "amber" : undefined,
                 onClick: () => onFiltrar("semAtendimento"),
-                hint: "Ver quem está sem atendimento há 7 dias",
+                hint: externo
+                  ? "Clientes com valor vencido e nenhuma visita marcada"
+                  : "Ver quem está sem atendimento há 7 dias",
               },
             ]}
           />
