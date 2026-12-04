@@ -97,7 +97,7 @@ const Header: React.FC<HeaderProps> = ({
           {(showDesktopText || isMobile) && (
             <div className={`flex items-center space-x-3`}>
               <div className="h-8 w-8 bg-blue-600 rounded-2xl flex items-center justify-center flex-shrink-0">
-                <span className="text-white font-semibold text-sm">SC</span>
+                <span className="text-white font-semibold text-sm">FV</span>
               </div>
               <h2 className="text-lg font-semibold text-gray-900 dark:text-dark-text">
                 FV Cobrança
