@@ -1,3 +1,4 @@
+import os
 import time
 import shutil
 import logging
@@ -58,7 +59,7 @@ def calcular_periodo() -> Tuple[str, str]:
     - inicio_periodo: 01/01 do ano corrente
     - fim_periodo:    ultimo dia do mes anterior
     """
-    hoje = datetime.now()
+    hoje = datetime.now() + relativedelta(months=int(os.environ.get("DRE_ATE_HOJE") == "1"))  # DRE_ATE_HOJE=1: mes atual (rodada diaria)
     mes_anterior = hoje - relativedelta(months=1)
 
     inicio = date(mes_anterior.year, 1, 1)
@@ -71,7 +72,7 @@ def calcular_periodo() -> Tuple[str, str]:
 
 def calcular_mes_anterior() -> Tuple[int, int]:
     """Retorna (mes, ano) do mes anterior a data atual."""
-    hoje = datetime.now()
+    hoje = datetime.now() + relativedelta(months=int(os.environ.get("DRE_ATE_HOJE") == "1"))  # DRE_ATE_HOJE=1: mes atual (rodada diaria)
     mes_anterior = hoje - relativedelta(months=1)
     return mes_anterior.month, mes_anterior.year
 

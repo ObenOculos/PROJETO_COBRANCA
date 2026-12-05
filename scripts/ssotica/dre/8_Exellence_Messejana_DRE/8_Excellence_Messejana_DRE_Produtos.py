@@ -54,7 +54,7 @@ DESTINO_FINAL = Path(r"\\ciclone\Power BI - FoccoBrasil\Oticas Luana\DRE")
 
 def calcular_mes_anterior() -> Tuple[int, int]:
     """Retorna (mes, ano) do mes anterior a data atual."""
-    hoje = datetime.now()
+    hoje = datetime.now() + relativedelta(months=int(os.environ.get("DRE_ATE_HOJE") == "1"))  # DRE_ATE_HOJE=1: mes atual (rodada diaria)
     mes_anterior = hoje - relativedelta(months=1)
     return mes_anterior.month, mes_anterior.year
 

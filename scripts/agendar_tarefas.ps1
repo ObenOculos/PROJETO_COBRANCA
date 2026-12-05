@@ -10,7 +10,8 @@
 #                                                 cancelados, parcelas sumidas)
 #   Cobranca_Clientes_SSOtica         14 em 14 d  cadastro de clientes SSOtica -> app
 #   BI_ContasReceber_Focco            19h         planilha da Focco -> Power BI
-#   BI_DRE_Mensal                     dia 6, 10h  DRE Focco (Ciclone) + DRE oticas (SSOtica) -> Power BI
+#   BI_DRE_Diario                     22h         DRE Focco (Ciclone) + DRE oticas (SSOtica) -> Power BI,
+#                                                 mes atual ate hoje (dias 1-6 tambem fecha o mes anterior)
 #
 # Todas: logon interativo (roda com a tela bloqueada; a DRE das oticas abre o
 # Chrome), StartWhenAvailable (PC desligado no horario -> roda quando ligar)
@@ -64,17 +65,14 @@ Registrar 'BI_ContasReceber_Focco' 'focco\contas_receber_bi.py' '' `
   (New-ScheduledTaskTrigger -Daily -At 19:00) 1 `
   'Planilha _CONTAS A RECEBER OBEN (Dropbox) -> Power BI da Focco (PROJETO_COBRANCA/scripts/focco).'
 
-# Mensal (dia 6): New-ScheduledTaskTrigger nao tem gatilho mensal; cria pelo
-# schtasks e aplica as mesmas configuracoes.
-$dre = Join-Path $scripts 'atualizar_dre.py'
-schtasks /Create /F /TN 'BI_DRE_Mensal' /SC MONTHLY /D 6 /ST 10:00 /IT `
-  /TR "`"$python`" `"$dre`"" | Out-Null
-$t = Get-ScheduledTask -TaskName 'BI_DRE_Mensal'
-$t.Actions[0].WorkingDirectory = $scripts
-Set-ScheduledTask -TaskName 'BI_DRE_Mensal' -Action $t.Actions -Settings (Config 4) -Principal $usuario | Out-Null
-"Agendada: BI_DRE_Mensal"
+# DRE diaria (05/12/2026, pedido do usuario: todo dia, fora do horario
+# comercial). Substitui a BI_DRE_Mensal (dia 6, 10h), removida abaixo. Ate 6 h:
+# nos dias 1-6 a DRE das oticas roda duas vezes (mes fechado + mes atual).
+Registrar 'BI_DRE_Diario' 'atualizar_dre.py' '--diario' `
+  (New-ScheduledTaskTrigger -Daily -At 22:00) 6 `
+  'DRE Focco (Ciclone) + DRE oticas (SSOtica) -> Power BI, mes atual ate hoje (PROJETO_COBRANCA/scripts/atualizar_dre.py).'
 
-foreach ($velha in 'Atualizar_BI', 'DRE_Atualização', 'Python Óticas') {
+foreach ($velha in 'Atualizar_BI', 'DRE_Atualização', 'Python Óticas', 'BI_DRE_Mensal') {
   if (Get-ScheduledTask -TaskName $velha -ErrorAction SilentlyContinue) {
     Unregister-ScheduledTask -TaskName $velha -Confirm:$false
     "Removida: $velha"

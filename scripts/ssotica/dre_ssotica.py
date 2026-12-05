@@ -6,8 +6,9 @@ DRE das óticas (SSÓtica) -> Power BI (\\\\ciclone\\Power BI - FoccoBrasil\\Oti
 Roda, para cada loja: Resultados (ano do mês anterior) pelo dre_resultados.py,
 sem navegador; Produtos (mês anterior) e Vendas (ano até o mês anterior) pelos
 scripts de scripts/ssotica/dre/<loja>/ (Chrome). Rodando
-em qualquer dia de um mês, gera até o mês anterior -- por isso a tarefa é
-mensal (dia 2). Os scripts usam navegador (Selenium/Chrome); vieram da pasta
+em qualquer dia de um mês, gera até o mês anterior. Com DRE_ATE_HOJE=1
+(rodada diária de atualizar_dre.py --diario, 05/12/2026) gera o mês ATUAL:
+Produtos do mês atual, Vendas e Resultados do ano até hoje. Os scripts usam navegador (Selenium/Chrome); vieram da pasta
 antiga Empresa_Oben/.../SSÓTICA/Código_Óticas/Script_DRE em 2026-11-12, onde
 eram rodados à mão.
 

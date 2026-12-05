@@ -18,6 +18,7 @@ Uso:
     python scripts/ssotica/dre_resultados.py                # todas as lojas
     python scripts/ssotica/dre_resultados.py --lojas 2,9    # pelo número da pasta em dre/
 """
+import os
 import argparse
 import sys
 from datetime import date
@@ -44,6 +45,9 @@ LOJAS = {
 
 
 def ano_referencia() -> int:
+    # DRE_ATE_HOJE=1 (rodada diaria): ano de hoje; senao, ano do mes anterior.
+    if os.environ.get("DRE_ATE_HOJE") == "1":
+        return date.today().year
     return (date.today() - relativedelta(months=1)).year
 
 
