@@ -1,5 +1,6 @@
 import React, { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
+import InfoDica from "./InfoDica";
 
 export interface SummaryCardRow {
   label: string;
@@ -49,6 +50,9 @@ const SummaryCard: React.FC<{
    * o gestor leigo: o card mostra so o numero e os alertas; o resto aparece
    * quando ele pede (reuniao 25/11, item 92). */
   detalhes?: SummaryCardRow[];
+  /** Explicacao curta no (i) do canto (05/12): o que o card mostra e como
+   * se calcula, em 1-2 frases. */
+  info?: React.ReactNode;
 }> = ({
   icon: Icon,
   title,
@@ -65,6 +69,7 @@ const SummaryCard: React.FC<{
   selecionado = false,
   headerRight,
   detalhes = [],
+  info,
 }) => {
   const [detalhesAbertos, setDetalhesAbertos] = useState(false);
   // Hierarquia visual (26/11, skill design-painel): o numero grande e o
@@ -135,12 +140,14 @@ const SummaryCard: React.FC<{
               <Icon className="h-4 w-4 flex-shrink-0" />
               <span className="truncate">{title}</span>
             </div>
-            {headerRight && (
+            {(headerRight || info) && (
               <div
-                className="flex-shrink-0"
+                className="flex-shrink-0 flex items-center gap-1.5"
                 onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => e.stopPropagation()}
               >
                 {headerRight}
+                {info && <InfoDica>{info}</InfoDica>}
               </div>
             )}
           </div>

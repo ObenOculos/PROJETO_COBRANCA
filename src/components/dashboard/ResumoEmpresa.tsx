@@ -1,11 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
   Building2,
   CalendarCheck,
   CalendarRange,
-  Info,
   RotateCcw,
   Users,
   Wallet,
@@ -18,6 +17,7 @@ import {
   Target,
 } from "lucide-react";
 import { SummaryCardRow } from "../common/SummaryCard";
+import InfoDica from "../common/InfoDica";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { METRICA, TomPilula } from "../common/pilulaEstilo";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -122,40 +122,8 @@ const TEMA: Record<Tema, { faixa: string; numero: string; icone: string }> = {
   },
 };
 
-/** (i) que abre uma explicacao curta (clique; fecha ao clicar fora). */
-export const InfoDica: React.FC<{ children: React.ReactNode }> = ({
-  children,
-}) => {
-  const [aberta, setAberta] = useState(false);
-  const ref = useRef<HTMLSpanElement>(null);
-  useEffect(() => {
-    if (!aberta) return;
-    const fechar = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setAberta(false);
-      }
-    };
-    document.addEventListener("mousedown", fechar);
-    return () => document.removeEventListener("mousedown", fechar);
-  }, [aberta]);
-  return (
-    <span className="relative inline-flex" ref={ref}>
-      <button
-        type="button"
-        onClick={() => setAberta((v) => !v)}
-        aria-label="O que significa"
-        className="text-gray-400 hover:text-blue-600 dark:text-dark-text-secondary dark:hover:text-blue-400"
-      >
-        <Info className="h-4 w-4" />
-      </button>
-      {aberta && (
-        <span className="absolute right-0 top-6 z-20 w-64 rounded-xl border border-blue-100 dark:border-blue-800/40 bg-blue-50 dark:bg-blue-900/30 px-3 py-2 text-xs font-normal leading-snug text-blue-800 dark:text-blue-200 shadow-lg">
-          {children}
-        </span>
-      )}
-    </span>
-  );
-};
+/** (i) agora mora em common/InfoDica; reexportado para os imports antigos. */
+export { InfoDica };
 
 export const CardSimples: React.FC<{
   icon: React.ElementType;

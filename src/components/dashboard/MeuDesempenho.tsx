@@ -733,6 +733,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={Target}
             title="Minha meta"
+            info="Tudo o que você recebeu no período: o que lançou no app, parcelas de acordo e pagamentos feitos na loja que foram atribuídos a você. A meta do mês é definida pelo gestor."
             value={recebidoTexto}
             valueLoading={recebidoPeriodo === null}
             valueTone="green"
@@ -759,6 +760,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={TrendingDown}
             title="Metas contra o atraso"
+            info="Recuperado: o que você recebeu de clientes que já estavam atrasados no começo do mês. A meta é o que a equipe recuperou no mês passado de uma carteira igual à sua, mais 20%. Parcelas do mês: das que venceram no mês, quanto foi pago (meta = média da equipe)."
             hint="Recuperar quem já estava atrasado e não deixar as parcelas do mês atrasarem"
             value={
               metas ? formatCurrency(metas.recuperado, false) : metasErro ? "—" : "…"
@@ -833,6 +835,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={TrendingUp}
             title="Previsão"
+            info="O que deveria entrar no período: as parcelas da sua carteira que vencem nele. Mostra quanto já foi pago e quanto ainda falta."
             value={formatCurrency(previsao.total, false)}
             caption={previsaoFrase}
             rows={[
@@ -886,6 +889,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={PhoneCall}
             title="O que eu fiz"
+            info="Clientes que você contatou ou visitou no período escolhido. O que ainda está marcado aparece no card Minha agenda."
             hint="Conta só o que aconteceu no período escolhido; o que ainda está marcado fica no card Minha agenda"
             value={atendimentosValor(meusAtendimentos?.clientes)}
             valueLoading={atendimentos === null && !atendimentosErro}
@@ -928,6 +932,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={Wallet}
             title="Minha carteira"
+            info="Quanto seus clientes devem hoje, separado em vencido e a vencer. Inadimplência: do que venceu no último ano, quanto está sem pagar (▼ caiu · ▲ subiu desde o fim do mês passado)."
             onClick={() => onFiltrar("todos")}
             hint="Ver a carteira completa"
             value={formatCurrency(valorTotal, false)}
@@ -980,6 +985,7 @@ const MeuDesempenho: React.FC<Props> = ({
             compact
             icon={CalendarCheck}
             title="Minha agenda"
+            info="Visitas e contatos marcados de hoje em diante. Atrasados: a data já passou e não foi registrado — registre ou remarque."
             value={agN(ag ? agendadosDaqui(ag) : undefined)}
             valueLoading={agendaCarregando}
             caption={
