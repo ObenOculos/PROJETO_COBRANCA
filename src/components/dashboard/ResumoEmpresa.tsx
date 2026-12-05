@@ -1702,16 +1702,27 @@ const ResumoEmpresa: React.FC<{
       </div>
 
       {aberta && (
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-          <CardCarteira r={r} empresa />
-          <CardInadimplencia r={r} onVerMesAMes={onVerInadimplencia} />
-          <CardPrevisao r={r} />
-          <CardRecebidoEmpresa
-            r={r}
-            registradoCarregando={registradoCarregando}
-          />
-          <div className="col-span-full">
-            <CardClientes r={r} faixa />
+        // 05/12: no desktop, 3 cards na 1a linha e 2 na 2a (grade de 6:
+        // 2+2+2 / 3+3), como no Resumo da equipe. O wrapper `grid` faz o
+        // card ocupar a celula toda.
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3">
+          <div className="grid min-w-0 xl:col-span-2">
+            <CardCarteira r={r} empresa />
+          </div>
+          <div className="grid min-w-0 xl:col-span-2">
+            <CardInadimplencia r={r} onVerMesAMes={onVerInadimplencia} />
+          </div>
+          <div className="grid min-w-0 xl:col-span-2">
+            <CardPrevisao r={r} />
+          </div>
+          <div className="grid min-w-0 xl:col-span-3">
+            <CardRecebidoEmpresa
+              r={r}
+              registradoCarregando={registradoCarregando}
+            />
+          </div>
+          <div className="grid min-w-0 col-span-full xl:col-span-3">
+            <CardClientes r={r} faixa faixaEmpilhada />
           </div>
         </div>
       )}
