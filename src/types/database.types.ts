@@ -3444,6 +3444,15 @@ export type Database = {
         Returns: Json;
       };
       marcar_acordos_quebrados: { Args: never; Returns: number };
+      metas_cobranca_mes: {
+        Args: { p_mes: string; p_collector?: string | null };
+        Returns: {
+          collector_id: string | null;
+          faixa: number;
+          base: number;
+          valor: number;
+        }[];
+      };
       pagos_na_loja_pediveis: {
         Args: never;
         Returns: {

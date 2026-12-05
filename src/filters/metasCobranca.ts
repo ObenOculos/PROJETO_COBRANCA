@@ -13,6 +13,9 @@
 //     cada faixa de atraso x taxa de recuperacao da equipe na faixa, mais
 //     o desafio (padrao +20%). Carteira com atraso antigo (dificil) ganha
 //     meta menor; atraso recente, maior.
+// A REFERENCIA da equipe (taxas e % das parcelas do mes) vem do MES
+// ANTERIOR, ja fechado: com o mes corrente a meta comecaria quase zero e
+// cresceria ao longo do mes (achado 05/12). Use mesAnteriorDe().
 
 /** Faixas da RPC. 1-4 = idade do atraso mais antigo do cliente no inicio
  * do mes. */
@@ -62,6 +65,12 @@ const num = (v: number | string | null | undefined) => Number(v) || 0;
 
 const ehFaixaAtraso = (f: number): f is FaixaAtraso =>
   (FAIXAS_ATRASO as readonly number[]).includes(f);
+
+/** Mes anterior a `ym` (YYYY-MM), sem Date (sem fuso). */
+export const mesAnteriorDe = (ym: string): string => {
+  const [a, m] = ym.split("-").map(Number);
+  return m === 1 ? `${a - 1}-12` : `${a}-${String(m - 1).padStart(2, "0")}`;
+};
 
 /** Junta as linhas de um cobrador (ou da equipe, com collectorId null). */
 export const numerosDe = (
@@ -132,7 +141,9 @@ export interface MetasSugeridas {
 }
 
 /**
- * Metas sugeridas de um cobrador. `mediaPropria` (opcional) = o que ele
+ * Metas sugeridas de um cobrador. `equipe` = numeros da equipe no MES
+ * ANTERIOR (referencia fixa); `cobrador` = o saldo dele no mes da meta.
+ * `mediaPropria` (opcional) = o que ele
  * recuperou em media nos ultimos meses: quem ja recupera acima do esperado
  * nao recebe meta mais facil do que o proprio historico.
  */

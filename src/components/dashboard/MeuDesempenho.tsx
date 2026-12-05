@@ -9,6 +9,7 @@ import {
   Gauge,
   PhoneCall,
   Target,
+  TrendingDown,
   Wallet,
 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
@@ -16,7 +17,17 @@ import { formatCurrency } from "../../utils/formatters";
 import { addDaysLocalStr, todayLocalStr } from "../../config/visitStatus";
 import SummaryCard, { SummaryCardRow } from "../common/SummaryCard";
 import { valorRecebidoTotal } from "../../filters/sales";
-import { inadimplenciaDe, formatarInadimplencia } from "../../filters/inadimplencia";
+import { inadimplenciaFotoEm, formatarInadimplencia } from "../../filters/inadimplencia";
+import {
+  mesAnteriorDe,
+  metasSugeridas,
+  numerosDe,
+  pctParcelasDoMes,
+  recuperadoTotal,
+  situacaoMeta,
+  SituacaoMeta,
+} from "../../filters/metasCobranca";
+import { useMetasCobranca } from "../../hooks/useMetasCobranca";
 import { useAtendimentosPeriodo } from "../../hooks/useAtendimentosPeriodo";
 import { agendadosDaqui, useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { ritmoDaMeta, StatusRitmo } from "../../filters/ritmoMeta";
@@ -41,6 +52,24 @@ import { Collection } from "../../types";
  */
 
 const fmtNum = (n: number): string => n.toLocaleString("pt-BR");
+
+const MESES_CURTOS = [
+  "jan", "fev", "mar", "abr", "mai", "jun",
+  "jul", "ago", "set", "out", "nov", "dez",
+];
+
+/** Cor da linha conforme a meta (bolinha da proposta de 05/12). */
+const TOM_META: Record<SituacaoMeta, SummaryCardRow["tone"]> = {
+  bateu: "green",
+  perto: "amber",
+  longe: "red",
+  sem_meta: undefined,
+};
+
+const fmtPct = (n: number | null): string =>
+  n === null
+    ? "—"
+    : `${n.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}%`;
 
 /** Atalhos dos cards para a Carteira completa ja filtrada. */
 export type FiltroDesempenho = "todos" | "semAtendimento";
@@ -170,7 +199,7 @@ const MeuDesempenho: React.FC<Props> = ({
     });
 
   // Slides do celular: qual card esta visivel (pontinhos abaixo).
-  const TOTAL_SLIDES = 5;
+  const TOTAL_SLIDES = 6;
   const slidesRef = useRef<HTMLDivElement>(null);
   const [slideAtual, setSlideAtual] = useState(0);
   const aoRolarSlides = () => {
@@ -432,7 +461,53 @@ const MeuDesempenho: React.FC<Props> = ({
       ? `deveria receber, vence em ${fmtDiaBr(previsao.de)}`
       : `deveria receber, vence de ${fmtDiaBr(previsao.de)} a ${fmtDiaBr(previsao.ate)}`;
 
-  const inad = useMemo(() => inadimplenciaDe(myCollections), [myCollections]);
+  // Inadimplencia (12 meses, atraso de 3+ dias): hoje e no fim do mes
+  // passado, para a seta (05/12, item 117). Mesma conta da aba
+  // Inadimplencia (foto do dia).
+  const fimMesPassado = addDaysLocalStr(inicioMes, -1);
+  const inad = useMemo(
+    () => inadimplenciaFotoEm(myCollections, hoje),
+    [myCollections, hoje],
+  );
+  const inadAntes = useMemo(
+    () => inadimplenciaFotoEm(myCollections, fimMesPassado),
+    [myCollections, fimMesPassado],
+  );
+  const inadVariacao =
+    inad.venceu > 0 && inadAntes.venceu > 0 ? inad.pct - inadAntes.pct : null;
+  const inadTexto =
+    formatarInadimplencia(inad.pct, inad.venceu) +
+    (inadVariacao === null || Math.abs(inadVariacao) < 0.05
+      ? ""
+      : ` ${inadVariacao < 0 ? "▼" : "▲"} ${Math.abs(inadVariacao).toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })}`);
+
+  // Metas contra o atraso (item 117): mes do fim do periodo escolhido (no
+  // padrao, o mes atual). Numeros do banco (RPC metas_cobranca_mes); as
+  // contas em filters/metasCobranca.
+  const mesMetas = (fimFiltro > hoje ? hoje : fimFiltro).slice(0, 7);
+  const metasRpc = useMetasCobranca(mesMetas, userId, versaoRegistros);
+  // Referencia da meta: a equipe no mes anterior, ja fechado (meta fixa no
+  // mes inteiro).
+  const metasRef = useMetasCobranca(mesAnteriorDe(mesMetas), userId);
+  const metas = useMemo(() => {
+    if (!metasRpc.dados || !metasRef.dados) return null;
+    const meu = numerosDe(metasRpc.dados, userId);
+    const equipe = numerosDe(metasRef.dados, null);
+    const sugerida = metasSugeridas(meu, equipe);
+    const recuperado = recuperadoTotal(meu);
+    const pctMes = pctParcelasDoMes(meu);
+    return {
+      meu,
+      sugerida,
+      recuperado,
+      pctMes,
+      situacaoRec: situacaoMeta(recuperado, sugerida.recuperacao),
+      situacaoMes: situacaoMeta(pctMes, sugerida.parcelasDoMesPct),
+    };
+  }, [metasRpc.dados, metasRef.dados, userId]);
+  const metasErro = metasRpc.erro || metasRef.erro;
+  const metasCarregando = !metas && !metasErro;
+  const rotuloMesMetas = `${MESES_CURTOS[Number(mesMetas.slice(5, 7)) - 1]}/${mesMetas.slice(2, 4)}`;
   const valorTotal = carteira.vencido + carteira.aVencer;
 
   // Grade de dias do mes navegado no calendario (null = espaco vazio antes
@@ -651,7 +726,7 @@ const MeuDesempenho: React.FC<Props> = ({
         <div
           ref={slidesRef}
           onScroll={aoRolarSlides}
-          className="-mx-4 px-4 flex gap-2 overflow-x-auto snap-x snap-mandatory scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[85%] [&>*]:shrink-0 [&>*]:snap-start sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 sm:overflow-visible sm:[&>*]:w-auto"
+          className="-mx-4 px-4 flex gap-2 overflow-x-auto snap-x snap-mandatory scroll-px-4 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:w-[85%] [&>*]:shrink-0 [&>*]:snap-start sm:mx-0 sm:px-0 sm:grid sm:grid-cols-2 lg:grid-cols-3 sm:overflow-visible sm:[&>*]:w-auto"
         >
           {/* 1. Minha meta: dinheiro -- recebido no periodo e a meta do mes. */}
           <SummaryCard
@@ -672,6 +747,81 @@ const MeuDesempenho: React.FC<Props> = ({
                 <div
                   className="h-full bg-green-500"
                   style={{ width: `${barraMeta}%` }}
+                />
+              </div>
+            )}
+          </SummaryCard>
+
+          {/* Metas contra o atraso (item 117, 05/12): atrasados recuperados
+              (numero grande) e parcelas do mes pagas. Meta sugerida pela
+              equipe -- ver filters/metasCobranca. */}
+          <SummaryCard
+            compact
+            icon={TrendingDown}
+            title="Metas contra o atraso"
+            hint="Recuperar quem já estava atrasado e não deixar as parcelas do mês atrasarem"
+            value={
+              metas ? formatCurrency(metas.recuperado, false) : metasErro ? "—" : "…"
+            }
+            valueLoading={metasCarregando}
+            caption={`atrasados recuperados em ${rotuloMesMetas}`}
+            rows={[
+              {
+                label: "Meta de recuperação",
+                value: metas
+                  ? `${formatCurrency(metas.sugerida.recuperacao, false)}${
+                      metas.sugerida.recuperacao > 0.5
+                        ? ` · ${fmtPct((metas.recuperado / metas.sugerida.recuperacao) * 100)}`
+                        : ""
+                    }`
+                  : "…",
+                tone: metas ? TOM_META[metas.situacaoRec] : undefined,
+                loading: metasCarregando,
+                hint: "O que a equipe recuperou no mês passado de uma carteira com o atraso da sua, mais 20%. Recuperado = recebido de clientes que já estavam atrasados (3+ dias) no começo do mês.",
+              },
+              {
+                label: "Parcelas do mês pagas",
+                value: metas
+                  ? `${fmtPct(metas.pctMes)} · meta ${fmtPct(metas.sugerida.parcelasDoMesPct)}`
+                  : "…",
+                tone: metas ? TOM_META[metas.situacaoMes] : undefined,
+                loading: metasCarregando,
+                hint: "Das parcelas da sua carteira que venceram no mês (até hoje), quanto foi pago. Meta = a média da equipe no mês passado.",
+              },
+            ]}
+            detalhes={
+              metas
+                ? [
+                    {
+                      label: "Venceram no mês",
+                      value: formatCurrency(metas.meu.venceuNoMes, false),
+                    },
+                    {
+                      label: "Foram pagas",
+                      value: formatCurrency(metas.meu.pagoDoMes, false),
+                    },
+                    {
+                      label: "Média da equipe (sem os 20%)",
+                      value: formatCurrency(
+                        metas.sugerida.recuperacaoEsperada,
+                        false,
+                      ),
+                      hint: "Quanto você recuperaria recuperando como a média da equipe, na sua carteira",
+                    },
+                  ]
+                : []
+            }
+          >
+            {metas && metas.sugerida.recuperacao > 0.5 && (
+              <div
+                className="mt-1 h-1.5 bg-gray-200/70 dark:bg-dark-bg-secondary rounded-full overflow-hidden"
+                title="Recuperado × meta de recuperação"
+              >
+                <div
+                  className={`h-full ${metas.situacaoRec === "bateu" ? "bg-green-500" : metas.situacaoRec === "perto" ? "bg-amber-400" : "bg-red-500"}`}
+                  style={{
+                    width: `${Math.min(100, (metas.recuperado / metas.sugerida.recuperacao) * 100)}%`,
+                  }}
                 />
               </div>
             )}
@@ -799,8 +949,15 @@ const MeuDesempenho: React.FC<Props> = ({
                 hint: `${fmtNum(carteira.clientes - carteira.comAtraso)} em dia`,
               },
               {
-                label: "% inadimplente",
-                value: formatarInadimplencia(inad.pct, inad.venceu),
+                label: "Inadimplência",
+                value: inadTexto,
+                tone:
+                  inadVariacao === null || Math.abs(inadVariacao) < 0.05
+                    ? undefined
+                    : inadVariacao < 0
+                      ? "green"
+                      : "red",
+                hint: `Do que venceu no último ano (atraso de 3 dias ou mais), quanto está sem pagar. No fim do mês passado: ${formatarInadimplencia(inadAntes.pct, inadAntes.venceu)}. ▼ caiu · ▲ subiu.`,
               },
             ]}
           >
