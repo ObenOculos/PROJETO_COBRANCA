@@ -1449,7 +1449,13 @@ const CollectorsSummary: React.FC<{
                 />
               </div>
               <div className="grid min-w-0 xl:col-span-2">
-                <CardClientes r={resumoCobradores} cobrador faixa faixaEmpilhada />
+                <CardClientes
+                  r={resumoCobradores}
+                  cobrador
+                  faixa
+                  faixaEmpilhada
+                  compacto
+                />
               </div>
             </div>
           )}
@@ -1591,6 +1597,9 @@ const CollectorsSummary: React.FC<{
                               cobrador={n}
                               equipeRef={equipeRefMetas}
                               mes={rotuloMes(`${mesMeta}-01`)}
+                              mesMeta={mesMeta}
+                              hoje={today}
+                              inad={row.resumo.inadimplencia}
                             />
                           </div>
                         ) : null;

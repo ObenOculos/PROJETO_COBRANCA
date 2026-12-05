@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CalendarRange,
@@ -26,6 +26,7 @@ import { InfoDica, Pilula } from "./ResumoEmpresa";
 import { PERIODO_TUDO_DE } from "../../filters/periodo";
 import { METRICA } from "../common/pilulaEstilo";
 import FiltroMultiplo from "../common/FiltroMultiplo";
+import AtrasouRecuperou from "./AtrasouRecuperou";
 import {
   INADIMPLENCIA_A_PARTIR_DIAS,
   nivelInadimplencia,
@@ -877,10 +878,13 @@ const AcompanhamentoInadimplencia: React.FC<{
     serieTodos.length > 1 ? serieTodos[serieTodos.length - 2] : null;
   const hoje = todayLocalStr();
 
-  const nomeCobrador = (id: string | null) =>
-    id
-      ? (users.find((u) => u.id === id)?.name ?? "Cobrador removido")
-      : "Sem cobrador";
+  const nomeCobrador = useCallback(
+    (id: string | null) =>
+      id
+        ? (users.find((u) => u.id === id)?.name ?? "Cobrador removido")
+        : "Sem cobrador",
+    [users],
+  );
 
   // Linhas da tabela: ultimo ponto (hoje) x penultimo (fim do mes anterior).
   const linhas = useMemo(() => {
@@ -1424,6 +1428,9 @@ const AcompanhamentoInadimplencia: React.FC<{
               </button>
             )}
           </div>
+
+          {/* 5) Atrasou x Recuperou por cobrador no mes (item 117, 05/12). */}
+          <AtrasouRecuperou mes={intervalo.fim} nomeDe={nomeCobrador} />
 
           {/* Resto em "mais graficos": recuperacao e idade do atraso. */}
           {serieGrafico.length > 0 && (

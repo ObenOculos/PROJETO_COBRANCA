@@ -399,6 +399,9 @@ export const CardClientes: React.FC<{
   /** Faixa larga embaixo dos outros cards (gestor, 26/11). */
   faixa?: boolean;
   faixaEmpilhada?: boolean;
+  /** Card estreito (1/3 da linha, 05/12): numeros em 2 colunas -- em 4 o
+   * rotulo cortava ("agendamento a..."). */
+  compacto?: boolean;
 }> = ({
   r,
   cobrador = false,
@@ -406,6 +409,7 @@ export const CardClientes: React.FC<{
   agendaPorCobrador,
   faixa = false,
   faixaEmpilhada = false,
+  compacto = false,
 }) => {
   const c = r.clientes;
   const atrasoComCobrador = c.emAtraso - c.semCobrador;
@@ -495,7 +499,7 @@ export const CardClientes: React.FC<{
       // 03/12: numeros em grade (numero em cima, rotulo embaixo), como na
       // Carteira automatica; a bolinha de cor fica na barra. Zero = cinza.
       pilulas={partes.map((p) => ({ ...p, tom: p.qtd > 0 ? p.tom : "gray" }))}
-      colunas={4}
+      colunas={compacto ? 2 : 4}
       detalhesExtra={
         agendaPorCobrador && agendaPorCobrador.length > 1 ? (
           <TabelaAgendaCobradores linhas={agendaPorCobrador} />

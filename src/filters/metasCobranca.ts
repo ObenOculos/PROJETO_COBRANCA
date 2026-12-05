@@ -104,6 +104,33 @@ export const numerosDe = (
   return n;
 };
 
+/**
+ * Quanto do mes `ym` ja passou em `hoje` (0-1): mes passado = 1, mes atual
+ * = dia de hoje / dias do mes. A meta e do mes inteiro; a COR compara com o
+ * esperado ate hoje (meta x fracao), como o ritmo da meta de recebido --
+ * senao todo mundo fica vermelho no comeco do mes (usuario 05/12).
+ */
+export const fracaoDoMes = (ym: string, hoje: string): number => {
+  const mesHoje = hoje.slice(0, 7);
+  if (ym < mesHoje) return 1;
+  if (ym > mesHoje) return 0;
+  const [a, m] = ym.split("-").map(Number);
+  const dias = new Date(a, m, 0).getDate();
+  return Math.min(1, Number(hoje.slice(8, 10)) / dias);
+};
+
+/**
+ * Inadimplencia (%) se o cobrador bater a meta de recuperacao: o que falta
+ * recuperar sai do "nao pago". Aproximado (parte do atraso tem mais de 1
+ * ano e nao esta na conta de 12 meses) -- por isso a tela mostra "≈".
+ */
+export const inadimplenciaSeBater = (
+  naoPago: number,
+  venceu: number,
+  falta: number,
+): number | null =>
+  venceu > 0 ? (Math.max(0, naoPago - Math.max(0, falta)) / venceu) * 100 : null;
+
 /** Tem algo para mostrar (carteira com atraso ou parcela no mes)? */
 export const temMetasAtraso = (n: NumerosMetas): boolean =>
   n.venceuNoMes > 0.01 ||

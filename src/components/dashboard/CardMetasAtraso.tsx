@@ -6,6 +6,8 @@ import {
   NumerosMetas,
   ROTULO_FAIXA_ATRASO,
   SituacaoMeta,
+  fracaoDoMes,
+  inadimplenciaSeBater,
   metasSugeridas,
   pctParcelasDoMes,
   recuperadoTotal,
@@ -13,6 +15,7 @@ import {
   taxasDaEquipe,
 } from "../../filters/metasCobranca";
 import { formatarPct } from "../../filters/inadimplenciaHistorico";
+import { Inadimplencia } from "../../filters/inadimplencia";
 import {
   formatCurrency,
   formatValorCurto as fmtValorCurto,
@@ -43,14 +46,30 @@ const CardMetasAtraso: React.FC<{
   cobrador: NumerosMetas;
   /** Numeros da equipe no mes ANTERIOR (referencia fixa). */
   equipeRef: NumerosMetas;
-  /** Ex.: "dez/26". */
+  /** Rotulo do mes, ex.: "dez/26". */
   mes: string;
-}> = ({ cobrador, equipeRef, mes }) => {
+  /** Mes da meta (YYYY-MM) e hoje: ritmo esperado ate hoje. */
+  mesMeta: string;
+  hoje: string;
+  /** Inadimplencia atual do cobrador (12 meses): "quanto valeria". */
+  inad?: Inadimplencia;
+}> = ({ cobrador, equipeRef, mes, mesMeta, hoje, inad }) => {
   const meta = metasSugeridas(cobrador, equipeRef);
   const taxas = taxasDaEquipe(equipeRef);
   const recuperado = recuperadoTotal(cobrador);
   const pctMes = pctParcelasDoMes(cobrador);
-  const sitRec = situacaoMeta(recuperado, meta.recuperacao);
+  // Cor pelo ritmo: compara com o esperado ate hoje, nao com o mes todo.
+  const fracao = fracaoDoMes(mesMeta, hoje);
+  const esperadoHoje = meta.recuperacao * fracao;
+  const sitRec = situacaoMeta(recuperado, esperadoHoje);
+  const inadSeBater =
+    inad && inad.venceu > 0
+      ? inadimplenciaSeBater(
+          inad.naoPago,
+          inad.venceu,
+          meta.recuperacao - recuperado,
+        )
+      : null;
   const sitMes = situacaoMeta(pctMes, meta.parcelasDoMesPct);
   const pctMeta =
     meta.recuperacao > 0.5 ? (recuperado / meta.recuperacao) * 100 : null;
@@ -66,7 +85,9 @@ const CardMetasAtraso: React.FC<{
       frase={
         pctMeta === null
           ? "sem atraso no começo do mês"
-          : "da meta de recuperação sugerida"
+          : sitRec === "bateu"
+            ? "da meta de recuperação · no ritmo"
+            : "da meta de recuperação · abaixo do ritmo"
       }
       info={
         <>
@@ -74,7 +95,9 @@ const CardMetasAtraso: React.FC<{
           vê). <strong>Recuperação:</strong> o que ele recebeu de clientes que
           já estavam atrasados (3+ dias) no começo do mês. A meta é o que a
           equipe recuperou no mês passado de uma carteira com o atraso da dele,
-          mais 20% — atraso antigo pesa menos que atraso recente.{" "}
+          mais 20% — atraso antigo pesa menos que atraso recente. A{" "}
+          <strong>cor</strong> compara com o esperado até hoje (o tracinho):
+          no dia 5, um sexto da meta já está no ritmo.{" "}
           <strong>Parcelas do mês:</strong> das que venceram no mês, quanto foi
           pago; a meta é a média da equipe no mês passado.
         </>
@@ -84,8 +107,8 @@ const CardMetasAtraso: React.FC<{
           <BarraReferencia
             pct={pctMeta}
             escala={escala}
-            referencia={100}
-            rotulo="meta"
+            referencia={fracao < 1 ? fracao * 100 : 100}
+            rotulo={fracao < 1 ? "esperado hoje" : "meta"}
             cor={COR_BARRA[sitRec]}
           />
         ) : undefined
@@ -121,6 +144,24 @@ const CardMetasAtraso: React.FC<{
         },
       ]}
       detalhes={[
+        ...(fracao < 1
+          ? [
+              {
+                label: "Esperado até hoje",
+                value: fmtValor(esperadoHoje),
+                hint: "Meta do mês proporcional aos dias que já passaram",
+              },
+            ]
+          : []),
+        ...(inad && inadSeBater !== null
+          ? [
+              {
+                label: "Se bater a meta, inadimplência",
+                value: `${formatarPct(inad.pct)} → ≈ ${formatarPct(inadSeBater)}`,
+                hint: "Quanto a inadimplência dele (12 meses) cairia recuperando o que falta para a meta. Aproximado: atraso de mais de 1 ano não entra na conta dos 12 meses.",
+              },
+            ]
+          : []),
         ...FAIXAS_ATRASO.map((f) => ({
           label: `Atraso de ${ROTULO_FAIXA_ATRASO[f]}`,
           value: `${fmtValor(cobrador.recuperadoPorFaixa[f])} de ${fmtValor(cobrador.atrasadoPorFaixa[f])}`,
