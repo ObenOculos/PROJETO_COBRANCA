@@ -67,13 +67,13 @@ DECLARE
   v_alvo uuid;
 BEGIN
   IF p_mes IS NULL THEN
-    RAISE EXCEPTION 'Informe o mês.';
+    RAISE EXCEPTION 'Informe o mÃªs.';
   END IF;
 
   IF (SELECT app_current_user_type()) IS DISTINCT FROM 'manager' THEN
     IF v_eu IS NULL
        OR (p_collector IS NOT NULL AND p_collector IS DISTINCT FROM v_eu) THEN
-      RAISE EXCEPTION 'Sem permissão para ver as metas de outro cobrador.';
+      RAISE EXCEPTION 'Sem permissÃ£o para ver as metas de outro cobrador.';
     END IF;
     v_alvo := v_eu;
   ELSE
