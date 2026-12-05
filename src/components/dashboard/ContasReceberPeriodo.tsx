@@ -7,7 +7,6 @@ import {
   HandCoins,
   TrendingDown,
   Users,
-  Wallet,
 } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -284,11 +283,6 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
     ],
     [users],
   );
-  const nomeCobrador = (id: string) =>
-    id === ""
-      ? "Sem cobrador"
-      : (users.find((u) => u.id === id)?.name ?? "Cobrador removido");
-
   const lojasFiltro =
     lojasExcluidas.size === 0
       ? null
@@ -311,13 +305,6 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
     lojasFiltro,
     cobFiltro,
     "total",
-  );
-  const porCob = useContasReceber(
-    dateFrom,
-    dateTo,
-    lojasFiltro,
-    cobFiltro,
-    "cobrador",
   );
 
   // Mês -> dias (a RPC devolve por dia; o mês soma aqui).
@@ -351,21 +338,6 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   const tv = t ? daRpc(t) : null;
   const carregando = !total.dados && !total.erro;
 
-  const barras = useMemo(
-    () =>
-      (porCob.dados ?? [])
-        .map((l) => ({
-          id: l.chave ?? "",
-          aReceber: num(l.a_receber),
-          vencido: Math.min(num(l.a_receber_vencido), num(l.a_receber)),
-          clientes: l.clientes,
-        }))
-        .filter((b) => b.aReceber > 0.5)
-        .sort((a, b) => b.aReceber - a.aReceber),
-    [porCob.dados],
-  );
-  const maiorBarra = barras[0]?.aReceber ?? 0;
-
   const alternar = (ym: string) =>
     setAbertos((atual) => {
       const novo = new Set(atual);
@@ -374,7 +346,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
       return novo;
     });
 
-  const erro = dias.erro || total.erro || porCob.erro;
+  const erro = dias.erro || total.erro;
 
   return (
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
@@ -504,73 +476,6 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           }
         />
       </div>
-
-      {/* Gestão por cobrador: a receber de cada um (cobrador atual da parcela) */}
-      <section className="rounded-xl border border-gray-200 dark:border-dark-border bg-gray-100 dark:bg-dark-bg px-4 py-3 space-y-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-600 dark:text-dark-text-secondary">
-          <Wallet className="h-4 w-4 text-gray-500" />
-          Gestão por Cobrador
-          <span className="font-normal text-gray-500">
-            · a receber dos títulos do período
-          </span>
-          {/* Legenda das partes (identidade nunca só pela cor) */}
-          <span className="ml-auto flex items-center gap-3 text-xs font-normal text-gray-600 dark:text-dark-text-secondary">
-            <span className="flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-red-500" />
-              vencido
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="h-2 w-2 rounded-full bg-slate-400" />a vencer
-            </span>
-          </span>
-        </h3>
-        {!porCob.dados && !porCob.erro ? (
-          <div className="py-4 text-center text-sm text-gray-500">
-            Carregando…
-          </div>
-        ) : barras.length === 0 ? (
-          <div className="py-4 text-center text-sm text-gray-500">
-            Nada a receber no período.
-          </div>
-        ) : (
-          <ul className="space-y-1.5">
-            {barras.map((b) => (
-              <li
-                key={b.id}
-                className="grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 text-sm"
-                title={`${nomeCobrador(b.id)}: ${formatCurrency(b.aReceber, false)} (vencido ${formatCurrency(b.vencido, false)} · a vencer ${formatCurrency(b.aReceber - b.vencido, false)}) · ${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"}`}
-              >
-                <span className="truncate text-gray-700 dark:text-dark-text">
-                  {nomeCobrador(b.id)}
-                </span>
-                <span className="h-3 rounded-full bg-gray-200 dark:bg-dark-border overflow-hidden">
-                  {/* Barra única dividida: vencido (vermelho) + a vencer
-                      (cinza), com 2px de respiro entre as partes. */}
-                  <span
-                    className="flex h-full gap-0.5"
-                    style={{
-                      width: `${Math.max(2, (b.aReceber / maiorBarra) * 100)}%`,
-                    }}
-                  >
-                    {b.vencido > 0.5 && (
-                      <span
-                        className="h-full rounded-full bg-red-500"
-                        style={{ width: `${(b.vencido / b.aReceber) * 100}%` }}
-                      />
-                    )}
-                    {b.aReceber - b.vencido > 0.5 && (
-                      <span className="h-full flex-1 rounded-full bg-slate-400" />
-                    )}
-                  </span>
-                </span>
-                <span className="tabular-nums font-semibold text-gray-900 dark:text-dark-text">
-                  {fmtValorCurto(b.aReceber)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
 
       {/* Acompanhamento Contas a Receber por Período (tabela do BI) */}
       <section className="space-y-2">
