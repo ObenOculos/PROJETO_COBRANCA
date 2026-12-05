@@ -1367,52 +1367,62 @@ const CollectorsSummary: React.FC<{
             // 03/12: as mesmas 4 perguntas do painel do cobrador, somadas
             // da equipe (Meta, O que fizeram, Carteira, Agenda) -- antes
             // Carteira/Previsao/Recebido repetiam os titulos da empresa.
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-              <CardDesempenho
-                titulo="Meta da equipe"
-                r={resumoCobradores}
-                recebido={totals.recebidoPeriodo}
-                loading={!atribuicoesProntas || !acordoPagosProntos}
-                origem={recebidoGeral.origem}
-                onPorLoja={() => setPorLojaAlvo("todos")}
-                meta={metaGeral.meta > 0 ? metaGeral : null}
-                mesMeta={rotuloMes(`${mesMeta}-01`)}
-                ritmo={ritmoEquipe}
-                atendimentos={[]}
-              />
-              <CardAtividade
-                r={resumoCobradores}
-                acionados={
-                  linhaAtendimentos(
-                    totals.clientesAtendidos,
-                    totals.clientesConversaram,
-                    rows.length > 0 && rows.every((r) => ehExterno(r.type)),
-                  )[0]
-                }
-                conversaram={atendimentosValor(totals.clientesConversaram)}
-                a={agendaEquipe}
-              />
-              <CardCarteira
-                r={resumoCobradores}
-                equipe={{ onVerMesAMes: () => setAba("inadimplencia") }}
-              />
-              <CardAgenda
-                a={agendaEquipe}
-                de={dateFrom}
-                ate={dateTo}
-                hoje={today}
-                porCobrador={
-                  agenda
-                    ? rows.map((r) => ({
-                        id: r.id,
-                        nome: r.name,
-                        a: agenda.get(r.id) ?? AGENDA_VAZIA,
-                      }))
-                    : undefined
-                }
-              />
-              <div className="col-span-full">
-                <CardClientes r={resumoCobradores} cobrador faixa />
+            // 05/12: no desktop, 3 cards na 1a linha e 2 na 2a (grade de 6:
+            // 2+2+2 / 3+3). O wrapper `grid` faz o card ocupar a celula toda.
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3">
+              <div className="grid min-w-0 xl:col-span-2">
+                <CardDesempenho
+                  titulo="Meta da equipe"
+                  r={resumoCobradores}
+                  recebido={totals.recebidoPeriodo}
+                  loading={!atribuicoesProntas || !acordoPagosProntos}
+                  origem={recebidoGeral.origem}
+                  onPorLoja={() => setPorLojaAlvo("todos")}
+                  meta={metaGeral.meta > 0 ? metaGeral : null}
+                  mesMeta={rotuloMes(`${mesMeta}-01`)}
+                  ritmo={ritmoEquipe}
+                  atendimentos={[]}
+                />
+              </div>
+              <div className="grid min-w-0 xl:col-span-2">
+                <CardAtividade
+                  r={resumoCobradores}
+                  acionados={
+                    linhaAtendimentos(
+                      totals.clientesAtendidos,
+                      totals.clientesConversaram,
+                      rows.length > 0 && rows.every((r) => ehExterno(r.type)),
+                    )[0]
+                  }
+                  conversaram={atendimentosValor(totals.clientesConversaram)}
+                  a={agendaEquipe}
+                />
+              </div>
+              <div className="grid min-w-0 xl:col-span-2">
+                <CardCarteira
+                  r={resumoCobradores}
+                  equipe={{ onVerMesAMes: () => setAba("inadimplencia") }}
+                />
+              </div>
+              <div className="grid min-w-0 xl:col-span-3">
+                <CardAgenda
+                  a={agendaEquipe}
+                  de={dateFrom}
+                  ate={dateTo}
+                  hoje={today}
+                  porCobrador={
+                    agenda
+                      ? rows.map((r) => ({
+                          id: r.id,
+                          nome: r.name,
+                          a: agenda.get(r.id) ?? AGENDA_VAZIA,
+                        }))
+                      : undefined
+                  }
+                />
+              </div>
+              <div className="grid min-w-0 col-span-full xl:col-span-3">
+                <CardClientes r={resumoCobradores} cobrador faixa faixaEmpilhada />
               </div>
             </div>
           )}
