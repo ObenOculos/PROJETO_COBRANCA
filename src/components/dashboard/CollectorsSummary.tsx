@@ -1367,8 +1367,11 @@ const CollectorsSummary: React.FC<{
             // 03/12: as mesmas 4 perguntas do painel do cobrador, somadas
             // da equipe (Meta, O que fizeram, Carteira, Agenda) -- antes
             // Carteira/Previsao/Recebido repetiam os titulos da empresa.
-            // 05/12: no desktop, 3 cards na 1a linha e 2 na 2a (grade de 6:
-            // 2+2+2 / 3+3). O wrapper `grid` faz o card ocupar a celula toda.
+            // 05/12: no desktop, 3 cards por linha (grade de 6, cada card
+            // ocupa 2). O wrapper `grid` faz o card ocupar a celula toda.
+            // 05/12 (pedido): Previsao volta, na mesma ordem do painel do
+            // cobrador (Meta, Previsao, O que fizeram / Carteira, Agenda,
+            // Clientes).
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-6 gap-3">
               <div className="grid min-w-0 xl:col-span-2">
                 <CardDesempenho
@@ -1383,6 +1386,9 @@ const CollectorsSummary: React.FC<{
                   ritmo={ritmoEquipe}
                   atendimentos={[]}
                 />
+              </div>
+              <div className="grid min-w-0 xl:col-span-2">
+                <CardPrevisao r={resumoCobradores} />
               </div>
               <div className="grid min-w-0 xl:col-span-2">
                 <CardAtividade
@@ -1404,7 +1410,7 @@ const CollectorsSummary: React.FC<{
                   equipe={{ onVerMesAMes: () => setAba("inadimplencia") }}
                 />
               </div>
-              <div className="grid min-w-0 xl:col-span-3">
+              <div className="grid min-w-0 xl:col-span-2">
                 <CardAgenda
                   a={agendaEquipe}
                   de={dateFrom}
@@ -1421,7 +1427,7 @@ const CollectorsSummary: React.FC<{
                   }
                 />
               </div>
-              <div className="grid min-w-0 col-span-full xl:col-span-3">
+              <div className="grid min-w-0 xl:col-span-2">
                 <CardClientes r={resumoCobradores} cobrador faixa faixaEmpilhada />
               </div>
             </div>
