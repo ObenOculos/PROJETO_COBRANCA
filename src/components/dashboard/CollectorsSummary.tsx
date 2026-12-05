@@ -85,6 +85,13 @@ import { useSaidasSemAcao } from "../../hooks/useSaidasSemAcao";
 import { useCarteiraMovimentacao } from "../../hooks/useCarteiraMovimentacao";
 import { valorRecebidoTotal } from "../../filters/sales";
 import { metaDoMes } from "../../filters/metas";
+import CardMetasAtraso from "./CardMetasAtraso";
+import { useMetasCobranca } from "../../hooks/useMetasCobranca";
+import {
+  mesAnteriorDe,
+  numerosDe,
+  temMetasAtraso,
+} from "../../filters/metasCobranca";
 
 interface CollectorRow {
   id: string;
@@ -468,6 +475,20 @@ const CollectorsSummary: React.FC<{
   // mostrava o recebido de novembro e a meta de dezembro lado a lado.
   const diaMeta = dateTo && dateTo < today ? dateTo : today;
   const mesMeta = diaMeta.slice(0, 7);
+  // Metas contra o atraso (item 117, etapa 3): numeros do mes da meta e a
+  // referencia da equipe no mes anterior. So na aba Por cobrador.
+  const metasAtraso = useMetasCobranca(mesMeta, null, 0, aba === "cobrador");
+  const metasAtrasoRef = useMetasCobranca(
+    mesAnteriorDe(mesMeta),
+    null,
+    0,
+    aba === "cobrador",
+  );
+  const equipeRefMetas = useMemo(
+    () =>
+      metasAtrasoRef.dados ? numerosDe(metasAtrasoRef.dados, null) : null,
+    [metasAtrasoRef.dados],
+  );
   const buscaAcordoDe = [dateFrom, inicioDoMes(diaMeta), inicioDoMes(today)]
     .filter(Boolean)
     .sort()[0];
@@ -1560,6 +1581,20 @@ const CollectorsSummary: React.FC<{
                         ehExterno(row.type),
                       )}
                     />
+                    {metasAtraso.dados &&
+                      equipeRefMetas &&
+                      (() => {
+                        const n = numerosDe(metasAtraso.dados, row.id);
+                        return temMetasAtraso(n) ? (
+                          <div className="sm:col-span-2">
+                            <CardMetasAtraso
+                              cobrador={n}
+                              equipeRef={equipeRefMetas}
+                              mes={rotuloMes(`${mesMeta}-01`)}
+                            />
+                          </div>
+                        ) : null;
+                      })()}
                     <div className="sm:col-span-2">
                       <CardClientes
                         r={row.resumo}

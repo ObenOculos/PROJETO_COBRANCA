@@ -104,6 +104,11 @@ export const numerosDe = (
   return n;
 };
 
+/** Tem algo para mostrar (carteira com atraso ou parcela no mes)? */
+export const temMetasAtraso = (n: NumerosMetas): boolean =>
+  n.venceuNoMes > 0.01 ||
+  FAIXAS_ATRASO.some((f) => n.atrasadoPorFaixa[f] > 0.01);
+
 /** % pago das parcelas do mes (null quando nada venceu). */
 export const pctParcelasDoMes = (n: NumerosMetas): number | null =>
   n.venceuNoMes > 0.01 ? (n.pagoDoMes / n.venceuNoMes) * 100 : null;

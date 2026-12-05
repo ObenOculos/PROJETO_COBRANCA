@@ -1296,7 +1296,7 @@ const alinharMarcador = (frac: number) =>
 
 /** Barra cinza com o valor e um tracinho de referencia (mes passado) --
  * mesmo visual dos cards da aba Inadimplencia. */
-const BarraReferencia: React.FC<{
+export const BarraReferencia: React.FC<{
   pct: number;
   escala: number;
   referencia: number | null | undefined;
