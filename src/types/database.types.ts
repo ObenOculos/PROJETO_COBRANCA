@@ -3685,6 +3685,10 @@ export type Database = {
         Args: { p_venda_cancelada_id: number; p_motivo: string };
         Returns: number;
       };
+      reorganizar_visitas_roteiro: {
+        Args: { p_itens: Json };
+        Returns: Json;
+      };
       reagendar_visita: {
         Args: {
           p_motivo_chave?: string;

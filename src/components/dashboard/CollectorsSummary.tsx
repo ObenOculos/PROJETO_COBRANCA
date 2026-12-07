@@ -87,6 +87,7 @@ import { valorRecebidoTotal } from "../../filters/sales";
 import { metaDoMes } from "../../filters/metas";
 import CardMetasAtraso from "./CardMetasAtraso";
 import { useMetasCobranca } from "../../hooks/useMetasCobranca";
+import { REASON_REORGANIZACAO_ROTEIRO } from "../../config/rescheduleReasons";
 import {
   mesAnteriorDe,
   numerosDe,
@@ -795,7 +796,9 @@ const CollectorsSummary: React.FC<{
             naoEncontradoQtd++;
             naoEncontradoValor += titleValue;
           }
-          if (v.status === "reagendada") {
+          // Reorganizacao do gestor (Agendar pelo Roteiro) nao e remarcacao
+          // do cobrador.
+          if (v.status === "reagendada" && v.rescheduleReason !== REASON_REORGANIZACAO_ROTEIRO) {
             reagendadasQtd++;
             reagendadasValor += titleValue;
             if (v.clientDocument) {

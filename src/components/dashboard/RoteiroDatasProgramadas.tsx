@@ -2,6 +2,7 @@ import { MarcaSelecao } from "../common/KitListaGestor";
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  CalendarCheck,
   CalendarClock,
   Check,
   ChevronDown,
@@ -62,6 +63,7 @@ import {
 
 // Mapa (Leaflet) so carrega quando abrir a rota.
 const RotaCobradorModal = React.lazy(() => import("./RotaCobradorModal"));
+const AgendarPeloRoteiroModal = React.lazy(() => import("./AgendarPeloRoteiroModal"));
 
 const DIAS = Array.from({ length: 31 }, (_, i) => i + 1);
 const SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
@@ -133,6 +135,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
   // Aviso na hora de marcar (ex.: cidade longe de outra no mesmo dia).
   const [avisoRapido, setAvisoRapido] = useState<string | null>(null);
   const [verRota, setVerRota] = useState(false);
+  const [agendarRoteiro, setAgendarRoteiro] = useState(false);
   const [expandidas, setExpandidas] = useState<Set<string>>(new Set());
   const [foco, setFoco] = useState<string | null>(null); // cidade em destaque
   const [diaFoco, setDiaFoco] = useState<number | null>(null);
@@ -2362,12 +2365,45 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
               >
                 <RouteIcon className="h-4 w-4" /> Ver a rota de {cobradorNome}
               </button>
+              <button
+                type="button"
+                onClick={() => setAgendarRoteiro(true)}
+                disabled={temPendencia || regrasSalvas.length === 0}
+                title={
+                  temPendencia
+                    ? "Salve o roteiro antes: o agendamento usa os dias salvos."
+                    : regrasSalvas.length === 0
+                      ? "Cadastre os dias do roteiro antes."
+                      : "Agenda os clientes com valor vencido (atrasados e sem visita) nos dias do roteiro"
+                }
+                className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CalendarCheck className="h-4 w-4" /> Agendar pelo roteiro
+              </button>
             </div>
           </div>
         </>
       )}
 
       {/* Confirmacao (modal do app, sem dialog nativo) */}
+      {agendarRoteiro && cobradorId && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+              <Loader2 className="h-8 w-8 animate-spin text-white" />
+            </div>
+          }
+        >
+          <AgendarPeloRoteiroModal
+            onFechar={() => setAgendarRoteiro(false)}
+            cobradorId={cobradorId}
+            cobradorNome={cobradorNome}
+            regras={regrasSalvas}
+            clientes={carteira.flatMap((c) => c.lista.map((l) => ({ ...l, cidade: c.cidade })))}
+          />
+        </Suspense>
+      )}
+
       {verRota && cobradorId && (
         <Suspense
           fallback={

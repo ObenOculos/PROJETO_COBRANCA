@@ -124,14 +124,24 @@ export const buildRescheduleNotes = (
 /** Chave usada quando a remarcacao e anterior a captura de motivo. */
 export const REASON_NAO_INFORMADO = "nao_informado";
 
+/**
+ * Agendar pelo Roteiro (07/12/2026): o gestor reorganizou a visita atrasada
+ * para o dia do roteiro (RPC reorganizar_visitas_roteiro). NAO e remarcacao
+ * do cliente: fica no historico, mas nao conta na reincidencia. Fora de
+ * RESCHEDULE_REASONS de proposito (o cobrador nao escolhe este motivo).
+ */
+export const REASON_REORGANIZACAO_ROTEIRO = "reorganizacao_roteiro";
+
 export const rescheduleReasonLabel = (key?: string | null): string => {
   if (!key) return "Motivo não informado";
   if (key === REASON_NAO_INFORMADO) return "Motivo não informado";
+  if (key === REASON_REORGANIZACAO_ROTEIRO) return "Reorganizada pelo gestor (roteiro)";
   return RESCHEDULE_REASONS.find((r) => r.key === key)?.label ?? key;
 };
 
 export const rescheduleReasonShort = (key?: string | null): string => {
   if (!key || key === REASON_NAO_INFORMADO) return "Não informado";
+  if (key === REASON_REORGANIZACAO_ROTEIRO) return "Roteiro (gestor)";
   return RESCHEDULE_REASONS.find((r) => r.key === key)?.short ?? key;
 };
 
@@ -185,13 +195,15 @@ const chainFromIndex = (
     // Elo do ciclo anterior: a sequencia atual termina aqui.
     if (resetAt && previous.scheduledDate <= resetAt) break;
     seen.add(previous.id);
+    current = previous;
+    // Reorganizacao do gestor: segue a cadeia, mas nao conta como remarcacao.
+    if (previous.rescheduleReason === REASON_REORGANIZACAO_ROTEIRO) continue;
     steps.push({
       visitId: previous.id,
       date: previous.scheduledDate,
       reasonKey: previous.rescheduleReason || REASON_NAO_INFORMADO,
       reasonLabel: rescheduleReasonLabel(previous.rescheduleReason),
     });
-    current = previous;
   }
 
   return steps.reverse();
@@ -266,7 +278,9 @@ export const clientesReincidentes = (
     const resetAt = ciclosResetados?.get(document)?.slice(0, 10);
     const remarcadas = doVisitas.filter(
       (v) =>
-        v.status === "reagendada" && (!resetAt || v.scheduledDate > resetAt),
+        v.status === "reagendada" &&
+        v.rescheduleReason !== REASON_REORGANIZACAO_ROTEIRO &&
+        (!resetAt || v.scheduledDate > resetAt),
     );
     if (remarcadas.length < minRemarcacoes) return;
 
