@@ -26,6 +26,9 @@ export interface ParametrosSugestao {
   diasTrabalho: number;
   /** Quantas cidades no maximo no mesmo dia. */
   maxCidadesPorDia: number;
+  /** Dias do mes que nao entram (ex.: sabados e domingos do mes de
+   * referencia, quando ele nao trabalha no fim de semana). */
+  diasFora?: number[];
 }
 
 export const SUGESTAO_PADRAO: ParametrosSugestao = {
@@ -35,11 +38,15 @@ export const SUGESTAO_PADRAO: ParametrosSugestao = {
 
 /** Dias do mes em que o cobrador trabalha: espalhados entre 1 e 28 (todo mes
  * tem esses dias; 29-31 faltam em alguns meses). */
-export const diasDeTrabalho = (n: number): number[] => {
-  const qtd = Math.max(1, Math.min(28, Math.round(n)));
-  if (qtd === 1) return [1];
+export const diasDeTrabalho = (n: number, diasFora: number[] = []): number[] => {
+  const fora = new Set(diasFora);
+  const livres = Array.from({ length: 28 }, (_, i) => i + 1).filter((d) => !fora.has(d));
+  if (livres.length === 0) return [1];
+  const qtd = Math.max(1, Math.min(livres.length, Math.round(n)));
+  if (qtd === 1) return [livres[0]];
   const dias = new Set<number>();
-  for (let i = 0; i < qtd; i++) dias.add(Math.round(1 + (i * 27) / (qtd - 1)));
+  for (let i = 0; i < qtd; i++)
+    dias.add(livres[Math.round((i * (livres.length - 1)) / (qtd - 1))]);
   return [...dias].sort((a, b) => a - b);
 };
 
@@ -78,7 +85,7 @@ export const sugerirRoteiro = (
   historico: VisitaFeita[],
   p: ParametrosSugestao,
 ): Map<string, number[]> => {
-  const dias = diasDeTrabalho(p.diasTrabalho);
+  const dias = diasDeTrabalho(p.diasTrabalho, p.diasFora);
   const n = dias.length;
   const max = Math.max(1, p.maxCidadesPorDia);
   const juntas = visitasJuntas(historico);

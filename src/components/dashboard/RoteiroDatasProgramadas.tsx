@@ -1,3 +1,4 @@
+import { MarcaSelecao } from "../common/KitListaGestor";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -90,6 +91,11 @@ type Filtro = "todas" | "sem_dia" | "com_dia" | "fora_rota" | "bairro" | "sem_cl
 const semAcento = (s: string) =>
   s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 
+// Rascunho guardado fora do componente: trocar de aba no app desmonta a
+// tela e nao pode perder o que nao foi salvo.
+let rascunhoGuardado: { cobradorId: string; edicoes: Map<string, Set<number>> } | null =
+  null;
+
 const RoteiroDatasProgramadas: React.FC = () => {
   const { collections, users, fetchAllowedVisitDates, acordoAtivoOverdueMap } =
     useCollection();
@@ -98,7 +104,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
-  const [cobradorId, setCobradorId] = useState("");
+  const [cobradorId, setCobradorId] = useState(() => rascunhoGuardado?.cobradorId ?? "");
   const [mesRef, setMesRef] = useState(() => todayLocalStr().slice(0, 7));
   const [historico, setHistorico] = useState<VisitaFeita[]>([]);
   const [expandidas, setExpandidas] = useState<Set<string>>(new Set());
@@ -110,13 +116,21 @@ const RoteiroDatasProgramadas: React.FC = () => {
   const [maxPorDia, setMaxPorDia] = useState(SUGESTAO_PADRAO.maxCidadesPorDia);
   // Proposta tambem divide a cidade grande entre os bairros (07/12).
   const [dividirBairros, setDividirBairros] = useState(true);
+  // Nao trabalha sabado/domingo: vale para o mes da grade (dia do mes muda
+  // de dia da semana a cada mes).
+  const [semFimDeSemana, setSemFimDeSemana] = useState(false);
   const [confirmar, setConfirmar] = useState<null | "aplicar" | "limpar">(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
   // Cidades que ficam como estao ao salvar a proposta automatica.
   const [mantidas, setMantidas] = useState<Set<string>>(new Set());
   // Rascunho (07/12, pedido do usuario apos limpar uma cidade sem querer):
   // nada vai ao banco ate "Salvar alteracoes". Linha editada -> dias dela.
-  const [edicoes, setEdicoes] = useState<Map<string, Set<number>>>(new Map());
+  const [edicoes, setEdicoes] = useState<Map<string, Set<number>>>(
+    () => rascunhoGuardado?.edicoes ?? new Map(),
+  );
+  useEffect(() => {
+    rascunhoGuardado = edicoes.size > 0 ? { cobradorId, edicoes } : null;
+  }, [edicoes, cobradorId]);
   const [revisarSalvar, setRevisarSalvar] = useState(false);
   const [trocarPara, setTrocarPara] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
@@ -624,6 +638,15 @@ const RoteiroDatasProgramadas: React.FC = () => {
     }
   };
 
+  // Trocou o mes com "nao trabalha no fim de semana": refaz a proposta.
+  const mesAnterior = useRef(mesRef);
+  useEffect(() => {
+    if (mesAnterior.current === mesRef) return;
+    mesAnterior.current = mesRef;
+    if (sugestao && semFimDeSemana) gerarSugestao();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mesRef]);
+
   /** Reparte os bairros entre os dias que a cidade ja tem (rascunho). */
   const dividirBairrosDaCidade = (c: LinhaCidade) => {
     const dias = [...(diasPorLinha.get(chave(c.cidade, null))?.keys() ?? [])];
@@ -741,7 +764,23 @@ const RoteiroDatasProgramadas: React.FC = () => {
     return { ganham, mudam, iguais, mantidas: mantidas.size };
   }, [mudancas, mantidas]);
 
-  const gerarSugestao = (b: Base = base, dt = diasTrabalho, mx = maxPorDia) => {
+  const fimDeSemanaDoMes = useMemo(
+    () =>
+      Array.from({ length: 28 }, (_, k) => k + 1).filter((d) => {
+        const w = diaSemana(d);
+        return w === 0 || w === 6;
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [ano, mes],
+  );
+  const diasUteisPossiveis = 28 - fimDeSemanaDoMes.length;
+
+  const gerarSugestao = (
+    b: Base = base,
+    dt = diasTrabalho,
+    mx = maxPorDia,
+    fds = semFimDeSemana,
+  ) => {
     setSugestao(
       sugerirRoteiro(
         ordenadas.map((c) => ({
@@ -749,10 +788,15 @@ const RoteiroDatasProgramadas: React.FC = () => {
           peso: b === "vencido" ? c.vencido : c.clientes,
         })),
         historico,
-        { diasTrabalho: dt, maxCidadesPorDia: mx },
+        {
+          diasTrabalho: dt,
+          maxCidadesPorDia: mx,
+          diasFora: fds ? fimDeSemanaDoMes : [],
+        },
       ),
     );
   };
+
 
   // ---------------- celula ----------------
   const celula = (
@@ -1130,7 +1174,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </td>
                 <td />
                 <td className="pl-2 text-right">
-                  {proprio && (
+                  {proprio && !sugestao && (
                     <button
                       type="button"
                       onClick={() => limparLinha(c.cidade, b.bairro)}
@@ -1379,7 +1423,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                       −
                     </button>
                     <span className="min-w-[4.5rem] text-center text-lg font-bold text-gray-900 dark:text-dark-text">
-                      {diasTrabalho} dias
+                      {semFimDeSemana ? Math.min(diasTrabalho, diasUteisPossiveis) : diasTrabalho} dias
                     </span>
                     <button
                       onClick={() => {
@@ -1393,6 +1437,22 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                       +
                     </button>
                   </div>
+                  <label className="mt-2 flex cursor-pointer items-start gap-2 text-xs text-gray-700 dark:text-dark-text">
+                    <MarcaSelecao
+                      marcado={semFimDeSemana}
+                      onChange={() => {
+                        const v = !semFimDeSemana;
+                        setSemFimDeSemana(v);
+                        gerarSugestao(base, diasTrabalho, maxPorDia, v);
+                      }}
+                    />
+                    <span>
+                      <span className="font-semibold">Não trabalha no fim de semana</span>
+                      <span className="block text-[11px] text-gray-500">
+                        Sem sábado e domingo de {MESES[mes - 1]}. O dia da semana muda a cada mês: troque o mês na grade para montar outro.
+                      </span>
+                    </span>
+                  </label>
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
