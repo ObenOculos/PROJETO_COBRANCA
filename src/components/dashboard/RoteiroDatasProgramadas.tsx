@@ -420,6 +420,30 @@ const RoteiroDatasProgramadas: React.FC = () => {
     (a: string, b: string) => (kmCidades(a, b) ?? 0) > LIMITE_KM_MESMO_DIA,
     [kmCidades],
   );
+  /** Cidade que a montagem automatica deixou sem dia: por que (07/12,
+   * pedido do usuario: "por qual motivo nao foi atribuido?"). Hoje o unico
+   * motivo e a regra dos km: todo dia de trabalho ja tem cidade longe. */
+  const motivoForaDaRota = useMemo(() => {
+    const m = new Map<string, string>();
+    if (!sugestao) return m;
+    const naRota = [...sugestao.entries()].filter(([, d]) => d.length > 0).map(([c]) => c);
+    sugestao.forEach((dias, cidade) => {
+      if (dias.length > 0) return;
+      let perto: { cidade: string; km: number } | null = null;
+      naRota.forEach((o) => {
+        const km = kmCidades(cidade, o);
+        if (km !== null && (!perto || km < perto.km)) perto = { cidade: o, km };
+      });
+      const p = perto as { cidade: string; km: number } | null;
+      m.set(
+        cidade,
+        `Ficou fora da montagem automática: todos os dias de trabalho já têm uma cidade a mais de ${LIMITE_KM_MESMO_DIA} km.` +
+          (p ? `\nA cidade do roteiro mais perto é ${p.cidade}, a ${Math.round(p.km)} km.` : "") +
+          `\nSe quiser visitá-la, marque um dia à mão (o aviso de distância vai aparecer) ou passe os clientes para outro cobrador.`,
+      );
+    });
+    return m;
+  }, [sugestao, kmCidades]);
   /** Dias do mes com visita agendada, por cidade (preferidos na proposta). */
   const diasAgendados = useMemo(() => {
     const m: Record<string, number[]> = {};
@@ -1224,10 +1248,19 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
               <span className="truncate text-sm font-semibold text-gray-800 dark:text-dark-text" title={c.cidade}>
                 {c.cidade}
               </span>
-              {sem && (
-                <span className="flex-shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-900/30 dark:text-red-300">
-                  sem dia
+              {!mantidas.has(c.cidade) && motivoForaDaRota.has(c.cidade) ? (
+                <span
+                  title={motivoForaDaRota.get(c.cidade)}
+                  className="flex-shrink-0 cursor-help rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                >
+                  longe da rota
                 </span>
+              ) : (
+                sem && (
+                  <span className="flex-shrink-0 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-bold text-red-700 dark:bg-red-900/30 dark:text-red-300">
+                    sem dia
+                  </span>
+                )
               )}
               {!sugestao && (conflitosPorCidade.get(c.cidade)?.length ?? 0) > 0 && (
                 <span
