@@ -262,6 +262,10 @@ export interface VisitaAgendada {
   data: string; // YYYY-MM-DD
   cidade: string | null;
   bairro: string | null;
+  nome?: string | null;
+  documento?: string | null;
+  /** Valor congelado no agendamento (total_pending_value). */
+  valor?: number | null;
 }
 
 export type TipoConflito =

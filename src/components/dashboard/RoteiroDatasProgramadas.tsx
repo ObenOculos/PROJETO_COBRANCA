@@ -1,5 +1,5 @@
 import { MarcaSelecao } from "../common/KitListaGestor";
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CalendarClock,
@@ -17,6 +17,7 @@ import {
   Sparkles,
   Target,
   X,
+  Route as RouteIcon,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { supabase } from "../../lib/supabase";
@@ -57,6 +58,9 @@ import {
 // (+ bairro opcional, que vale no lugar da cidade). So cobrador externo
 // ('collector') ativo: e o unico perfil cuja agenda le estas datas.
 
+// Mapa (Leaflet) so carrega quando abrir a rota.
+const RotaCobradorModal = React.lazy(() => import("./RotaCobradorModal"));
+
 const DIAS = Array.from({ length: 31 }, (_, i) => i + 1);
 const SEMANA = ["D", "S", "T", "Q", "Q", "S", "S"];
 const MESES = [
@@ -96,6 +100,8 @@ interface LinhaCidade {
   clientes: number;
   vencido: number;
   bairros: LinhaBairro[];
+  /** Clientes da cidade (para a rota mostrar quem visitar). */
+  lista: { documento: string; nome: string; bairro: string; vencido: number; aVencer: number }[];
 }
 
 type Base = "vencido" | "clientes";
@@ -124,6 +130,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
   const [municipios, setMunicipios] = useState<IndiceMunicipios | null>(null);
   // Aviso na hora de marcar (ex.: cidade longe de outra no mesmo dia).
   const [avisoRapido, setAvisoRapido] = useState<string | null>(null);
+  const [verRota, setVerRota] = useState(false);
   const [expandidas, setExpandidas] = useState<Set<string>>(new Set());
   const [foco, setFoco] = useState<string | null>(null); // cidade em destaque
   const [diaFoco, setDiaFoco] = useState<number | null>(null);
@@ -262,11 +269,16 @@ const RoteiroDatasProgramadas: React.FC = () => {
       scheduled_date: string;
       client_city: string | null;
       client_neighborhood: string | null;
+      client_name: string | null;
+      client_document: string | null;
+      total_pending_value: number | null;
     }>(
       (from, to) =>
         supabase
           .from("scheduled_visits")
-          .select("scheduled_date, client_city, client_neighborhood")
+          .select(
+            "scheduled_date, client_city, client_neighborhood, client_name, client_document, total_pending_value",
+          )
           .eq("collector_id", cobradorId)
           .eq("status", "agendada")
           .gte("scheduled_date", todayLocalStr())
@@ -281,6 +293,9 @@ const RoteiroDatasProgramadas: React.FC = () => {
             data: r.scheduled_date,
             cidade: r.client_city,
             bairro: r.client_neighborhood,
+            nome: r.client_name,
+            documento: r.client_document,
+            valor: r.total_pending_value,
           })),
         );
       })
@@ -323,15 +338,22 @@ const RoteiroDatasProgramadas: React.FC = () => {
       const cidade = titulos.find((t) => t.cidade)?.cidade?.trim();
       if (!cidade) return;
       const bairro = titulos.find((t) => t.bairro)?.bairro?.trim() || "";
-      const { vencido } = collectionsBalanceSplit(
+      const { vencido, aVencer } = collectionsBalanceSplit(
         doc,
         titulos,
         acordoAtivoOverdueMap,
         atraso,
       );
-      const c = cidades.get(cidade) ?? { cidade, clientes: 0, vencido: 0, bairros: [] };
+      const c = cidades.get(cidade) ?? { cidade, clientes: 0, vencido: 0, bairros: [], lista: [] };
       c.clientes += 1;
       c.vencido += vencido;
+      c.lista.push({
+        documento: doc,
+        nome: titulos.find((t) => t.cliente)?.cliente?.trim() || doc,
+        bairro,
+        vencido,
+        aVencer,
+      });
       cidades.set(cidade, c);
       if (bairro) {
         const k = chave(cidade, bairro);
@@ -360,8 +382,8 @@ const RoteiroDatasProgramadas: React.FC = () => {
     return m;
   }, [carteira]);
 
-  /** km entre duas cidades (null = cidade sem coordenada). */
-  const kmCidades = useMemo(() => {
+  /** Coordenada da sede da cidade (null = nao achada no IBGE). */
+  const coordCidade = useMemo(() => {
     const ufPorCidade = new Map<string, Map<string, number>>();
     collections.forEach((t) => {
       if (t.user_id !== cobradorId || !t.cidade || !t.estado) return;
@@ -374,7 +396,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
       ...new Set([...ufPorCidade.values()].flatMap((m) => [...m.keys()].map((u) => u.toUpperCase().trim()))),
     ];
     const cache = new Map<string, Coord | null>();
-    const coord = (c: string): Coord | null => {
+    return (c: string): Coord | null => {
       if (!municipios) return null;
       if (!cache.has(c)) {
         const m = ufPorCidade.get(c);
@@ -383,13 +405,17 @@ const RoteiroDatasProgramadas: React.FC = () => {
       }
       return cache.get(c) ?? null;
     };
-    return (a: string, b: string): number | null => {
-      if (a === b) return 0;
-      const ca = coord(a);
-      const cb = coord(b);
-      return ca && cb ? kmEntre(ca, cb) : null;
-    };
   }, [collections, cobradorId, municipios]);
+  const kmCidades = useMemo(
+    () =>
+      (a: string, b: string): number | null => {
+        if (a === b) return 0;
+        const ca = coordCidade(a);
+        const cb = coordCidade(b);
+        return ca && cb ? kmEntre(ca, cb) : null;
+      },
+    [coordCidade],
+  );
   const longe = useCallback(
     (a: string, b: string) => (kmCidades(a, b) ?? 0) > LIMITE_KM_MESMO_DIA,
     [kmCidades],
@@ -2175,12 +2201,41 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   </div>
                 )}
               </div>
+              <button
+                type="button"
+                onClick={() => setVerRota(true)}
+                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-900/30 dark:text-indigo-300"
+              >
+                <RouteIcon className="h-4 w-4" /> Ver a rota de {cobradorNome}
+              </button>
             </div>
           </div>
         </>
       )}
 
       {/* Confirmacao (modal do app, sem dialog nativo) */}
+      {verRota && cobradorId && (
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
+              <Loader2 className="h-8 w-8 animate-spin text-white" />
+            </div>
+          }
+        >
+          <RotaCobradorModal
+            onFechar={() => setVerRota(false)}
+            cobradorId={cobradorId}
+            cobradorNome={cobradorNome}
+            regras={regrasCobrador}
+            carteira={carteira}
+            visitasFuturas={visitasFuturas}
+            coordDe={coordCidade}
+            corDe={corDe}
+            mesInicial={mesRef}
+          />
+        </Suspense>
+      )}
+
       {avisoRapido && (
         <div className="sticky bottom-24 z-30 mx-auto flex max-w-2xl items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800 shadow-lg dark:border-red-800 dark:bg-red-900/40 dark:text-red-200">
           <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />

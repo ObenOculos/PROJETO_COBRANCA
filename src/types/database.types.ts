@@ -1439,6 +1439,30 @@ export type Database = {
         };
         Relationships: [];
       };
+      rota_saida_cobrador: {
+        Row: {
+          atualizado_em: string;
+          atualizado_por: string | null;
+          cidade: string;
+          collector_id: string;
+          uf: string | null;
+        };
+        Insert: {
+          atualizado_em?: string;
+          atualizado_por?: string | null;
+          cidade: string;
+          collector_id: string;
+          uf?: string | null;
+        };
+        Update: {
+          atualizado_em?: string;
+          atualizado_por?: string | null;
+          cidade?: string;
+          collector_id?: string;
+          uf?: string | null;
+        };
+        Relationships: [];
+      };
       distribuicao_config: {
         Row: {
           atualizado_em: string;
@@ -3108,6 +3132,10 @@ export type Database = {
           p_type: string;
         };
         Returns: string;
+      };
+      definir_saida_rota: {
+        Args: { p_collector_id: string; p_cidade: string; p_uf?: string };
+        Returns: Database["public"]["Tables"]["rota_saida_cobrador"]["Row"];
       };
       definir_configuracao_sistema: {
         Args: { p_chave: string; p_valor: Json };
