@@ -29,6 +29,8 @@ export interface ParametrosSugestao {
   /** Dias do mes que nao entram (ex.: sabados e domingos do mes de
    * referencia, quando ele nao trabalha no fim de semana). */
   diasFora?: number[];
+  /** Quantos dias o gestor quer em cada cidade (ajuste na proposta). */
+  diasPorCidade?: Record<string, number>;
 }
 
 export const SUGESTAO_PADRAO: ParametrosSugestao = {
@@ -92,6 +94,8 @@ export const sugerirRoteiro = (
   const total = cidades.reduce((s, c) => s + Math.max(0, c.peso), 0);
 
   const qtdDias = (c: CidadePeso) => {
+    const fixo = p.diasPorCidade?.[c.cidade];
+    if (fixo) return Math.max(1, Math.min(n, fixo));
     if (total <= 0 || c.peso <= 0) return 1;
     return Math.max(1, Math.min(8, n, Math.round((c.peso / total) * n)));
   };

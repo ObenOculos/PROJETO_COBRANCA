@@ -119,6 +119,8 @@ const RoteiroDatasProgramadas: React.FC = () => {
   // Nao trabalha sabado/domingo: vale para o mes da grade (dia do mes muda
   // de dia da semana a cada mes).
   const [semFimDeSemana, setSemFimDeSemana] = useState(false);
+  // Dias por cidade escolhidos pelo gestor na proposta (- 1 dia +).
+  const [diasFixos, setDiasFixos] = useState<Map<string, number>>(new Map());
   const [confirmar, setConfirmar] = useState<null | "aplicar" | "limpar">(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
   // Cidades que ficam como estao ao salvar a proposta automatica.
@@ -615,6 +617,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     setEdicoes(new Map());
     setSugestao(null);
     setMantidas(new Set());
+    setDiasFixos(new Map());
     setExpandidas(new Set());
     setDiaFoco(null);
   };
@@ -697,6 +700,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     setConfirmar(null);
     setSugestao(null);
     setMantidas(new Set());
+    setDiasFixos(new Map());
   };
 
   /** O que muda em cada cidade com a proposta (so cidade inteira). */
@@ -782,6 +786,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     dt = diasTrabalho,
     mx = maxPorDia,
     fds = semFimDeSemana,
+    fx = diasFixos,
   ) => {
     setSugestao(
       sugerirRoteiro(
@@ -794,6 +799,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
           diasTrabalho: dt,
           maxCidadesPorDia: mx,
           diasFora: fds ? fimDeSemanaDoMes : [],
+          diasPorCidade: Object.fromEntries(fx),
         },
       ),
     );
@@ -1030,8 +1036,53 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 const x = mudancas.get(c.cidade);
                 const manter = mantidas.has(c.cidade);
                 const igual = !!x && x.entram.length === 0 && x.saem.length === 0;
+                const qtd = sugestao.get(c.cidade)?.length ?? 0;
+                const fixo = diasFixos.has(c.cidade);
+                const mudarQtd = (delta: number) => {
+                  const v = Math.max(1, Math.min(10, qtd + delta));
+                  if (v === qtd) return;
+                  const fx = new Map(diasFixos).set(c.cidade, v);
+                  setDiasFixos(fx);
+                  gerarSugestao(base, diasTrabalho, maxPorDia, semFimDeSemana, fx);
+                };
                 return (
                   <div className="flex items-center gap-1.5">
+                    {!manter && (
+                      <span
+                        className={`inline-flex items-center rounded-md border text-[10px] font-bold ${
+                          fixo
+                            ? "border-violet-300 bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
+                            : "border-gray-200 text-gray-600 dark:border-dark-border dark:text-dark-text"
+                        }`}
+                        title={
+                          fixo
+                            ? `Você escolheu ${qtd} ${qtd === 1 ? "dia" : "dias"} para ${c.cidade}. A proposta refaz as outras cidades em volta.`
+                            : "Mais ou menos dias para esta cidade: a proposta refaz o mês respeitando isso."
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => mudarQtd(-1)}
+                          disabled={qtd <= 1}
+                          className="px-1 py-0.5 hover:text-violet-700 disabled:opacity-30"
+                          aria-label={`Menos dias em ${c.cidade}`}
+                        >
+                          −
+                        </button>
+                        <span className="min-w-[2.6rem] text-center">
+                          {qtd} {qtd === 1 ? "dia" : "dias"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => mudarQtd(1)}
+                          disabled={qtd >= 10}
+                          className="px-1 py-0.5 hover:text-violet-700 disabled:opacity-30"
+                          aria-label={`Mais dias em ${c.cidade}`}
+                        >
+                          +
+                        </button>
+                      </span>
+                    )}
                     {manter ? (
                       <span className="rounded-full bg-gray-100 px-1.5 py-0.5 text-[10px] font-bold text-gray-500 dark:bg-dark-bg-tertiary">
                         como está
@@ -1529,6 +1580,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                     onClick={() => {
                       setSugestao(null);
                       setMantidas(new Set());
+                      setDiasFixos(new Map());
                     }}
                     className="rounded-lg border border-gray-200 bg-white px-4 py-2 font-semibold text-gray-700 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text"
                   >
@@ -1549,6 +1601,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
               <button
                 onClick={() => {
                   setMantidas(new Set());
+                  setDiasFixos(new Map());
                   gerarSugestao();
                 }}
                 disabled={ordenadas.length === 0 || salvando}
