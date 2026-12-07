@@ -34,7 +34,19 @@ import {
   exportarDatasProgramadasExcel,
   sugerirRoteiro,
   dividirPorBairros,
+  conflitosRoteiro,
+  CLIENTES_MINIMO_2_DIAS,
+  VisitaAgendada,
+  Conflito,
 } from "../../utils/roteiroDatasProgramadas";
+import {
+  Coord,
+  IndiceMunicipios,
+  LIMITE_KM_MESMO_DIA,
+  indexarMunicipios,
+  kmEntre,
+  localizarCidade,
+} from "../../utils/distanciaCidades";
 
 // Roteiro do cobrador externo (Acompanhamento de Visitas > Datas Programadas,
 // 07/12/2026). Substitui o formulario cidade a cidade por uma grade
@@ -107,13 +119,19 @@ const RoteiroDatasProgramadas: React.FC = () => {
   const [cobradorId, setCobradorId] = useState(() => rascunhoGuardado?.cobradorId ?? "");
   const [mesRef, setMesRef] = useState(() => todayLocalStr().slice(0, 7));
   const [historico, setHistorico] = useState<VisitaFeita[]>([]);
+  const [visitasFuturas, setVisitasFuturas] = useState<VisitaAgendada[]>([]);
+  const [municipios, setMunicipios] = useState<IndiceMunicipios | null>(null);
+  // Aviso na hora de marcar (ex.: cidade longe de outra no mesmo dia).
+  const [avisoRapido, setAvisoRapido] = useState<string | null>(null);
   const [expandidas, setExpandidas] = useState<Set<string>>(new Set());
   const [foco, setFoco] = useState<string | null>(null); // cidade em destaque
   const [diaFoco, setDiaFoco] = useState<number | null>(null);
   const [sugestao, setSugestao] = useState<Map<string, number[]> | null>(null);
   const [base, setBase] = useState<Base>("vencido");
   const [diasTrabalho, setDiasTrabalho] = useState(SUGESTAO_PADRAO.diasTrabalho);
-  const [maxPorDia, setMaxPorDia] = useState(SUGESTAO_PADRAO.maxCidadesPorDia);
+  // Sem limite de cidades por dia (07/12, regra do gestor): a regra e a
+  // distancia -- ate LIMITE_KM_MESMO_DIA, quantas cidades quiser.
+  const maxPorDia = 99;
   // Proposta tambem divide a cidade grande entre os bairros (07/12).
   const [dividirBairros, setDividirBairros] = useState(true);
   // Nao trabalha sabado/domingo: vale para o mes da grade (dia do mes muda
@@ -225,6 +243,59 @@ const RoteiroDatasProgramadas: React.FC = () => {
     };
   }, [cobradorId]);
 
+  // Visitas agendadas daqui para frente (avisos e preferencia da proposta).
+  useEffect(() => {
+    if (!cobradorId) return;
+    let cancelado = false;
+    fetchAllRows<{
+      scheduled_date: string;
+      client_city: string | null;
+      client_neighborhood: string | null;
+    }>(
+      (from, to) =>
+        supabase
+          .from("scheduled_visits")
+          .select("scheduled_date, client_city, client_neighborhood")
+          .eq("collector_id", cobradorId)
+          .eq("status", "agendada")
+          .gte("scheduled_date", todayLocalStr())
+          .order("id")
+          .range(from, to),
+      () => cancelado,
+    )
+      .then((rows) => {
+        if (cancelado) return;
+        setVisitasFuturas(
+          rows.map((r) => ({
+            data: r.scheduled_date,
+            cidade: r.client_city,
+            bairro: r.client_neighborhood,
+          })),
+        );
+      })
+      .catch(() => !cancelado && setVisitasFuturas([]));
+    return () => {
+      cancelado = true;
+    };
+  }, [cobradorId]);
+
+  // Coordenadas dos municipios (arquivo grande: carrega so nesta tela).
+  useEffect(() => {
+    let vivo = true;
+    void import("../../data/municipiosCoord").then((m) => {
+      if (vivo) setMunicipios(indexarMunicipios(m.MUNICIPIOS_COORD));
+    });
+    return () => {
+      vivo = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!avisoRapido) return;
+    const t = setTimeout(() => setAvisoRapido(null), 7000);
+    return () => clearTimeout(t);
+  }, [avisoRapido]);
+
   // Carteira do cobrador por cidade e bairro (clientes e vencido).
   const carteira = useMemo<LinhaCidade[]>(() => {
     if (!cobradorId) return [];
@@ -267,6 +338,60 @@ const RoteiroDatasProgramadas: React.FC = () => {
     lista.forEach((c) => c.bairros.sort((a, b) => b.clientes - a.clientes));
     return lista;
   }, [collections, cobradorId, acordoAtivoOverdueMap]);
+
+  /** Clientes por linha (cidade e cidade|bairro). */
+  const clientesPorLinha = useMemo(() => {
+    const m = new Map<string, number>();
+    carteira.forEach((c) => {
+      m.set(c.cidade, c.clientes);
+      c.bairros.forEach((b) => m.set(chave(c.cidade, b.bairro), b.clientes));
+    });
+    return m;
+  }, [carteira]);
+
+  /** km entre duas cidades (null = cidade sem coordenada). */
+  const kmCidades = useMemo(() => {
+    const ufPorCidade = new Map<string, Map<string, number>>();
+    collections.forEach((t) => {
+      if (t.user_id !== cobradorId || !t.cidade || !t.estado) return;
+      const c = t.cidade.trim();
+      const m = ufPorCidade.get(c) ?? new Map<string, number>();
+      m.set(t.estado, (m.get(t.estado) ?? 0) + 1);
+      ufPorCidade.set(c, m);
+    });
+    const ufs = [
+      ...new Set([...ufPorCidade.values()].flatMap((m) => [...m.keys()].map((u) => u.toUpperCase().trim()))),
+    ];
+    const cache = new Map<string, Coord | null>();
+    const coord = (c: string): Coord | null => {
+      if (!municipios) return null;
+      if (!cache.has(c)) {
+        const m = ufPorCidade.get(c);
+        const uf = m ? [...m.entries()].sort((a, b) => b[1] - a[1])[0][0] : null;
+        cache.set(c, localizarCidade(municipios, c, uf, ufs));
+      }
+      return cache.get(c) ?? null;
+    };
+    return (a: string, b: string): number | null => {
+      if (a === b) return 0;
+      const ca = coord(a);
+      const cb = coord(b);
+      return ca && cb ? kmEntre(ca, cb) : null;
+    };
+  }, [collections, cobradorId, municipios]);
+  const longe = useCallback(
+    (a: string, b: string) => (kmCidades(a, b) ?? 0) > LIMITE_KM_MESMO_DIA,
+    [kmCidades],
+  );
+  /** Dias do mes com visita agendada, por cidade (preferidos na proposta). */
+  const diasAgendados = useMemo(() => {
+    const m: Record<string, number[]> = {};
+    visitasFuturas.forEach((v) => {
+      if (!v.cidade) return;
+      (m[v.cidade] ??= []).push(Number(v.data.slice(8, 10)));
+    });
+    return m;
+  }, [visitasFuturas]);
 
   /** O que esta gravado no banco para o cobrador. */
   const regrasSalvas = useMemo(
@@ -328,6 +453,49 @@ const RoteiroDatasProgramadas: React.FC = () => {
     return lista.sort((a, b) => a.rotulo.localeCompare(b.rotulo, "pt-BR"));
   }, [edicoes, salvoPorLinha]);
   const temPendencia = pendencias.length > 0;
+
+  // Conflitos (07/12): so avisam; o gestor decide.
+  const conflitos = useMemo(
+    () =>
+      conflitosRoteiro(
+        regrasCobrador,
+        regrasSalvas,
+        visitasFuturas,
+        kmCidades,
+        LIMITE_KM_MESMO_DIA,
+        cobradorId,
+        clientesPorLinha,
+      ),
+    [regrasCobrador, regrasSalvas, visitasFuturas, kmCidades, cobradorId, clientesPorLinha],
+  );
+  const conflitosPorCidade = useMemo(() => {
+    const m = new Map<string, Conflito[]>();
+    conflitos.forEach((c) =>
+      c.cidades.forEach((cid) => {
+        if (!m.has(cid)) m.set(cid, []);
+        m.get(cid)!.push(c);
+      }),
+    );
+    return m;
+  }, [conflitos]);
+  const diasComCidadeLonge = useMemo(() => {
+    const m = new Map<number, string[]>();
+    conflitos.forEach((c) => {
+      if (c.tipo !== "cidades_longe" || c.dia == null) return;
+      if (!m.has(c.dia)) m.set(c.dia, []);
+      m.get(c.dia)!.push(c.texto);
+    });
+    return m;
+  }, [conflitos]);
+  /** Conflitos que tem a ver com o que vai ser salvo. */
+  const conflitosDaMudanca = useMemo(() => {
+    const cs = new Set(pendencias.map((x) => x.linha.split("|")[0]));
+    return conflitos.filter(
+      (c) =>
+        c.cidades.some((x) => cs.has(x)) &&
+        (c.tipo !== "agendadas_fora" || (c.novas ?? 0) > 0),
+    );
+  }, [conflitos, pendencias]);
 
   // Fechar/recarregar a pagina com alteracao pendente: o navegador avisa.
   useEffect(() => {
@@ -523,14 +691,30 @@ const RoteiroDatasProgramadas: React.FC = () => {
     valor: boolean,
   ) => {
     const linha = chave(cidade, bairro);
+    const lista = [...dias];
     editar((atual) => {
       const s = atual(linha);
-      for (const d of dias) {
+      for (const d of lista) {
         if (valor) s.add(d);
         else s.delete(d);
       }
       return new Map([[linha, s]]);
     });
+    if (valor) {
+      // Aviso na hora: cidade longe de outra que ja esta no mesmo dia.
+      const avisos: string[] = [];
+      lista.forEach((d) => {
+        (cidadesNoDia.get(d) ?? new Set<string>()).forEach((o) => {
+          const km = o !== cidade ? kmCidades(cidade, o) : null;
+          if (km !== null && km > LIMITE_KM_MESMO_DIA)
+            avisos.push(`dia ${d}: ${cidade} fica a ${Math.round(km)} km de ${o}`);
+        });
+      });
+      if (avisos.length)
+        setAvisoRapido(
+          `${[...new Set(avisos)].slice(0, 3).join("; ")}${avisos.length > 3 ? "…" : ""}. Passa do limite de ${LIMITE_KM_MESMO_DIA} km no mesmo dia.`,
+        );
+    }
   };
 
   // Soltar o mouse em qualquer lugar grava o arraste.
@@ -793,6 +977,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
         ordenadas.map((c) => ({
           cidade: c.cidade,
           peso: b === "vencido" ? c.vencido : c.clientes,
+          clientes: c.clientes,
         })),
         historico,
         {
@@ -800,6 +985,8 @@ const RoteiroDatasProgramadas: React.FC = () => {
           maxCidadesPorDia: mx,
           diasFora: fds ? fimDeSemanaDoMes : [],
           diasPorCidade: Object.fromEntries(fx),
+          diasAgendados,
+          longe,
         },
       ),
     );
@@ -994,6 +1181,14 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   sem dia
                 </span>
               )}
+              {!sugestao && (conflitosPorCidade.get(c.cidade)?.length ?? 0) > 0 && (
+                <span
+                  className="flex-shrink-0 text-amber-500"
+                  title={conflitosPorCidade.get(c.cidade)!.map((x) => x.texto).join("\n")}
+                >
+                  <AlertTriangle className="h-3.5 w-3.5" />
+                </span>
+              )}
               {c.bairros.length > 0 && (
                 <button
                   type="button"
@@ -1037,9 +1232,11 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 const manter = mantidas.has(c.cidade);
                 const igual = !!x && x.entram.length === 0 && x.saem.length === 0;
                 const qtd = sugestao.get(c.cidade)?.length ?? 0;
+                // Mais de 30 clientes: nunca menos de 2 dias (regra do gestor).
+                const minimo = c.clientes > CLIENTES_MINIMO_2_DIAS ? 2 : 1;
                 const fixo = diasFixos.has(c.cidade);
                 const mudarQtd = (delta: number) => {
-                  const v = Math.max(1, Math.min(10, qtd + delta));
+                  const v = Math.max(minimo, Math.min(10, qtd + delta));
                   if (v === qtd) return;
                   const fx = new Map(diasFixos).set(c.cidade, v);
                   setDiasFixos(fx);
@@ -1063,7 +1260,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                         <button
                           type="button"
                           onClick={() => mudarQtd(-1)}
-                          disabled={qtd <= 1}
+                          disabled={qtd <= minimo}
                           className="px-1 py-0.5 hover:text-violet-700 disabled:opacity-30"
                           aria-label={`Menos dias em ${c.cidade}`}
                         >
@@ -1421,7 +1618,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
                     1. Quem ganha mais dias?
@@ -1495,30 +1692,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
-                    3. Quantas cidades ele visita no mesmo dia, no máximo?
-                  </div>
-                  <div className="flex gap-1.5">
-                    {[1, 2, 3, 4, 5, 6].map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => {
-                          setMaxPorDia(v);
-                          gerarSugestao(base, diasTrabalho, v);
-                        }}
-                        className={`h-8 w-8 rounded-lg border text-sm font-bold ${
-                          maxPorDia === v
-                            ? "border-violet-600 bg-violet-600 text-white"
-                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
-                        }`}
-                      >
-                        {v}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
-                  <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
-                    4. Dividir cidade grande por bairro?
+                    3. Dividir cidade grande por bairro?
                   </div>
                   <div className="flex gap-1.5">
                     {([true, false] as const).map((v) => (
@@ -1571,7 +1745,9 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   As cidades com mais {base === "vencido" ? "dinheiro vencido" : "clientes"} ganham
                   mais dias. Os dias ficam espalhados pelo mês (do 1 ao 28, que
                   existem em todo mês). Cidades que {cobradorNome} costuma visitar
-                  juntas ficam no mesmo dia.{" "}
+                  juntas ficam no mesmo dia. Cidades a mais de {LIMITE_KM_MESMO_DIA} km uma da
+                  outra nunca ficam no mesmo dia; dentro disso, sem limite de cidades.
+                  Cidade ou bairro com mais de {CLIENTES_MINIMO_2_DIAS} clientes tem 2 dias ou mais.{" "}
                   {dividirBairros
                     ? "Cidade com 2 dias ou mais é dividida: cada bairro vai para um dia (bairro muito grande pode ficar com mais de um), com número parecido de clientes por dia; bairros que ele costuma visitar juntos ficam no mesmo dia. Cliente sem bairro segue os dias da cidade."
                     : "Bairros com dia separado não mudam."}
@@ -1814,16 +1990,26 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                         ? [...sugestao.values()].filter((ds) => ds.includes(d)).length
                         : cidadesNoDia.get(d)?.size) ?? 0;
                       return (
-                        <td key={d} className="py-2 text-center">
+                        <td
+                          key={d}
+                          className="py-2 text-center"
+                          title={
+                            !sugestao && diasComCidadeLonge.has(d)
+                              ? diasComCidadeLonge.get(d)!.join("\n")
+                              : undefined
+                          }
+                        >
                           <span
                             className={`inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold ${
-                              n === 0
-                                ? "text-gray-300"
-                                : n <= 2
-                                  ? "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300"
-                                  : n <= 3
-                                    ? "bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
-                                    : "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                              !sugestao && diasComCidadeLonge.has(d)
+
+                                ? "bg-red-100 text-red-700 ring-1 ring-red-300 dark:bg-red-900/30 dark:text-red-300"
+
+                                : n === 0
+
+                                  ? "text-gray-300"
+
+                                  : "bg-green-100 text-green-700 dark:bg-green-900/30 dark:text-green-300"
                             }`}
                             title={`${n} ${n === 1 ? "cidade" : "cidades"} no dia ${d}`}
                           >
@@ -1947,6 +2133,16 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
       )}
 
       {/* Confirmacao (modal do app, sem dialog nativo) */}
+      {avisoRapido && (
+        <div className="sticky bottom-24 z-30 mx-auto flex max-w-2xl items-start gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-800 shadow-lg dark:border-red-800 dark:bg-red-900/40 dark:text-red-200">
+          <AlertTriangle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+          <span className="flex-1">{avisoRapido}</span>
+          <button type="button" onClick={() => setAvisoRapido(null)} aria-label="Fechar aviso">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* Barra fixa: alteracoes nao salvas */}
       {temPendencia && !sugestao && (
         <div className="sticky bottom-3 z-30 mx-auto flex max-w-3xl flex-wrap items-center gap-3 rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 shadow-lg dark:border-amber-700 dark:bg-amber-900/40">
@@ -1993,6 +2189,21 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
               </p>
             </div>
             <div className="flex-1 space-y-2 overflow-y-auto p-5">
+              {conflitosDaMudanca.length > 0 && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 p-3 dark:border-amber-700 dark:bg-amber-900/30">
+                  <div className="mb-1.5 flex items-center gap-1.5 text-sm font-bold text-amber-900 dark:text-amber-200">
+                    <AlertTriangle className="h-4 w-4" /> Atenção antes de salvar
+                  </div>
+                  <ul className="space-y-1 text-xs text-amber-900 dark:text-amber-200">
+                    {conflitosDaMudanca.map((c, i) => (
+                      <li key={i} className="flex gap-1.5">
+                        <span className="mt-0.5 flex-shrink-0">•</span>
+                        <span>{c.texto}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
               {pendencias.map((x) => (
                 <div key={x.linha} className="rounded-xl border border-gray-100 p-3 dark:border-dark-border">
                   <div className="flex items-center gap-2 text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -2027,7 +2238,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 onClick={() => setRevisarSalvar(false)}
                 className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-semibold text-gray-700 dark:border-dark-border dark:text-dark-text"
               >
-                Voltar
+                {conflitosDaMudanca.length > 0 ? "Voltar e ajustar" : "Voltar"}
               </button>
               <button
                 onClick={() => void salvarAlteracoes()}
@@ -2035,7 +2246,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 className="inline-flex items-center gap-1 rounded-lg bg-green-600 px-4 py-2 text-sm font-semibold text-white hover:bg-green-700 disabled:opacity-50"
               >
                 {salvando ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
-                Salvar
+                {conflitosDaMudanca.length > 0 ? "Salvar assim mesmo" : "Salvar"}
               </button>
             </div>
           </div>

@@ -19,7 +19,15 @@ export interface CidadePeso {
   cidade: string;
   /** Vencido ou clientes, conforme a base escolhida. */
   peso: number;
+  /** Clientes na carteira (regra dos 2 dias minimos). */
+  clientes?: number;
 }
+
+/** Cidade ou bairro com mais clientes que isto tem 2 dias ou mais (07/12,
+ * regra do gestor). */
+export const CLIENTES_MINIMO_2_DIAS = 30;
+const minimoDias = (clientes: number | undefined) =>
+  (clientes ?? 0) > CLIENTES_MINIMO_2_DIAS ? 2 : 1;
 
 export interface ParametrosSugestao {
   /** Quantos dias do mes o cobrador trabalha na rua. */
@@ -31,6 +39,13 @@ export interface ParametrosSugestao {
   diasFora?: number[];
   /** Quantos dias o gestor quer em cada cidade (ajuste na proposta). */
   diasPorCidade?: Record<string, number>;
+  /** Dias do mes em que a cidade ja tem visita agendada (preferidos, para
+   * nao deixar agendamento fora do dia). */
+  diasAgendados?: Record<string, number[]>;
+  /** true = as duas cidades sao longe demais para o mesmo dia. Regra
+   * rigida da montagem automatica (07/12: "e ilogico visitar Fortaleza e
+   * Crateus no mesmo dia"). */
+  longe?: (a: string, b: string) => boolean;
 }
 
 export const SUGESTAO_PADRAO: ParametrosSugestao = {
@@ -94,10 +109,11 @@ export const sugerirRoteiro = (
   const total = cidades.reduce((s, c) => s + Math.max(0, c.peso), 0);
 
   const qtdDias = (c: CidadePeso) => {
+    const minimo = Math.min(n, minimoDias(c.clientes));
     const fixo = p.diasPorCidade?.[c.cidade];
-    if (fixo) return Math.max(1, Math.min(n, fixo));
-    if (total <= 0 || c.peso <= 0) return 1;
-    return Math.max(1, Math.min(8, n, Math.round((c.peso / total) * n)));
+    if (fixo) return Math.max(minimo, Math.min(n, fixo));
+    if (total <= 0 || c.peso <= 0) return minimo;
+    return Math.max(minimo, Math.min(8, n, Math.round((c.peso / total) * n)));
   };
 
   const ordem = [...cidades].sort(
@@ -113,27 +129,37 @@ export const sugerirRoteiro = (
     // cidades pequenas nao cairem todas no mesmo dia.
     const deslocamento = (rank * 0.618 * passo) % passo;
     const janela = Math.max(2, Math.floor(passo / 2));
+    const agendados = new Set(p.diasAgendados?.[c.cidade] ?? []);
     const escolhidos = new Set<number>();
     for (let j = 0; j < k; j++) {
       const alvo = Math.floor(j * passo + deslocamento) % n;
       let melhor = -1;
       let melhorNota = Infinity;
-      for (let off = -janela; off <= janela; off++) {
-        const i = (alvo + off + n) % n;
-        const dia = dias[i];
-        if (escolhidos.has(dia)) continue;
-        const noDia = carga.get(dia)!;
-        const afinidade = noDia.reduce((s, o) => s + juntas(c.cidade, o), 0);
-        // Primeiro espalhar (dia vazio > dia com gente), depois ficar perto do
-        // alvo; cidades visitadas juntas so desempatam.
-        const nota =
-          (noDia.length >= max ? 1000 : noDia.length * 20) +
-          Math.abs(off) * 3 -
-          Math.min(afinidade, 3) * 5;
-        if (nota < melhorNota) {
-          melhorNota = nota;
-          melhor = dia;
+      // Procura perto do alvo; se tudo ali estiver cheio, no mes todo.
+      // Dia cheio ou com cidade longe NUNCA entra: a cidade fica com menos
+      // dias.
+      for (const alcance of [janela, Math.ceil(n / 2)]) {
+        for (let off = -alcance; off <= alcance; off++) {
+          const i = (alvo + off + n) % n;
+          const dia = dias[i];
+          if (escolhidos.has(dia)) continue;
+          const noDia = carga.get(dia)!;
+          if (noDia.length >= max) continue;
+          if (p.longe && noDia.some((o) => p.longe!(c.cidade, o))) continue;
+          const afinidade = noDia.reduce((s, o) => s + juntas(c.cidade, o), 0);
+          // Primeiro espalhar (dia vazio > dia com gente), depois ficar perto
+          // do alvo; visita ja agendada e cidades visitadas juntas desempatam.
+          const nota =
+            noDia.length * 20 +
+            Math.abs(off) * 3 -
+            Math.min(afinidade, 3) * 5 -
+            (agendados.has(dia) ? 8 : 0);
+          if (nota < melhorNota) {
+            melhorNota = nota;
+            melhor = dia;
+          }
         }
+        if (melhor >= 0) break;
       }
       if (melhor < 0) continue;
       escolhidos.add(melhor);
@@ -193,7 +219,13 @@ export const dividirPorBairros = (
   const carga = dias.map(() => 0);
   const noDia: string[][] = dias.map(() => []);
   lista.forEach((b) => {
-    const q = Math.max(1, Math.min(k - 1, Math.round(b.clientes / media)));
+    // Bairro com mais de 30 clientes: 2 dias ou mais (com 2 dias na cidade,
+    // fica com os dois).
+    const q = Math.max(
+      Math.min(k, minimoDias(b.clientes)),
+      Math.min(k - 1, Math.round(b.clientes / media)),
+      1,
+    );
     const usados = new Set<number>();
     for (let j = 0; j < q; j++) {
       let melhor = -1;
@@ -215,6 +247,202 @@ export const dividirPorBairros = (
     }
     out.set(b.bairro, [...usados].map((i) => dias[i]).sort((x, y) => x - y));
   });
+  return out;
+};
+
+/** Visita agendada (futura) do cobrador. */
+export interface VisitaAgendada {
+  data: string; // YYYY-MM-DD
+  cidade: string | null;
+  bairro: string | null;
+}
+
+export type TipoConflito =
+  | "cidades_longe"
+  | "agendadas_fora"
+  | "bairro_fora"
+  | "fim_do_mes"
+  | "poucos_dias";
+
+export interface Conflito {
+  tipo: TipoConflito;
+  /** Cidades envolvidas (para saber se tem a ver com o que foi alterado). */
+  cidades: string[];
+  texto: string;
+  /** Agendadas fora: quantas passam a ficar fora com a mudanca. */
+  novas?: number;
+  /** Cidades longe: o dia do mes. */
+  dia?: number;
+}
+
+const MESES_SEM_DIA: Record<number, string> = {
+  29: "fevereiro (fora do ano bissexto)",
+  30: "fevereiro",
+  31: "fevereiro, abril, junho, setembro e novembro",
+};
+
+/**
+ * Conflitos de um roteiro (07/12/2026). So avisa, nunca bloqueia:
+ *  - cidades longe uma da outra no mesmo dia (mais que o limite em km);
+ *  - visitas ja agendadas que caem fora dos dias (e quantas passam a cair
+ *    fora em relacao ao que esta salvo);
+ *  - bairro com dia fora dos dias da cidade;
+ *  - dias 29, 30 e 31, que faltam em alguns meses.
+ */
+export const conflitosRoteiro = (
+  regras: AllowedVisitDate[],
+  salvas: AllowedVisitDate[],
+  visitas: VisitaAgendada[],
+  /** km entre duas cidades (null = sem coordenada). */
+  km: (a: string, b: string) => number | null,
+  limiteKm: number,
+  collectorId: string,
+  /** Clientes por linha ("cidade" ou "cidade|bairro"). */
+  clientesPorLinha: Map<string, number> = new Map(),
+): Conflito[] => {
+  const out: Conflito[] = [];
+
+  // 1. Cidades longe no mesmo dia.
+  const porDia = new Map<number, Set<string>>();
+  regras.forEach((r) => {
+    const d = Number(r.allowed_date);
+    if (!porDia.has(d)) porDia.set(d, new Set());
+    porDia.get(d)!.add(r.city);
+  });
+  [...porDia.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .forEach(([d, cs]) => {
+      const lista = [...cs].sort((a, b) => a.localeCompare(b, "pt-BR"));
+      for (let x = 0; x < lista.length; x++)
+        for (let y = x + 1; y < lista.length; y++) {
+          const dist = km(lista[x], lista[y]);
+          if (dist !== null && dist > limiteKm)
+            out.push({
+              tipo: "cidades_longe",
+              cidades: [lista[x], lista[y]],
+              dia: d,
+              texto: `Dia ${d}: ${lista[x]} e ${lista[y]} ficam a ${Math.round(dist)} km (limite ${limiteKm} km).`,
+            });
+        }
+    });
+
+  // 2. Agendadas fora dos dias.
+  const grupos = new Map<string, { cidade: string; bairro: string | null; total: number; novas: number }>();
+  visitas.forEach((v) => {
+    if (!v.cidade) return;
+    const dia = Number(v.data.slice(8, 10));
+    const novos = resolveAllowedConfigs(regras, v.cidade, v.bairro, collectorId).map((r) =>
+      Number(r.allowed_date),
+    );
+    if (novos.length === 0 || novos.includes(dia)) return;
+    const antigos = resolveAllowedConfigs(salvas, v.cidade, v.bairro, collectorId).map((r) =>
+      Number(r.allowed_date),
+    );
+    const temRegraPropria = regras.some(
+      (r) => r.city === v.cidade && r.neighborhood && r.neighborhood === v.bairro,
+    );
+    const bairro = temRegraPropria ? v.bairro : null;
+    const k = `${v.cidade}|${bairro ?? ""}`;
+    const g = grupos.get(k) ?? { cidade: v.cidade, bairro, total: 0, novas: 0 };
+    g.total += 1;
+    if (antigos.length === 0 || antigos.includes(dia)) g.novas += 1;
+    grupos.set(k, g);
+  });
+  [...grupos.values()]
+    .sort((a, b) => b.total - a.total)
+    .forEach((g) => {
+      const local = g.bairro ? `${g.cidade} — ${g.bairro}` : g.cidade;
+      out.push({
+        tipo: "agendadas_fora",
+        cidades: [g.cidade],
+        novas: g.novas,
+        texto: `${local}: ${g.total} ${g.total === 1 ? "visita agendada cai" : "visitas agendadas caem"} fora dos dias${
+          g.novas > 0 && g.novas < g.total ? ` (${g.novas} por esta mudança)` : ""
+        }.`,
+      });
+    });
+
+  // 3. Bairro fora dos dias da cidade.
+  const diasCidade = new Map<string, Set<number>>();
+  regras.forEach((r) => {
+    if (r.neighborhood) return;
+    if (!diasCidade.has(r.city)) diasCidade.set(r.city, new Set());
+    diasCidade.get(r.city)!.add(Number(r.allowed_date));
+  });
+  const foraBairro = new Map<string, { cidade: string; bairro: string; dias: Set<number> }>();
+  regras.forEach((r) => {
+    if (!r.neighborhood) return;
+    const dc = diasCidade.get(r.city);
+    const d = Number(r.allowed_date);
+    if (!dc || dc.size === 0 || dc.has(d)) return;
+    const k = `${r.city}|${r.neighborhood}`;
+    const g = foraBairro.get(k) ?? { cidade: r.city, bairro: r.neighborhood, dias: new Set() };
+    g.dias.add(d);
+    foraBairro.set(k, g);
+  });
+  foraBairro.forEach((g) => {
+    const ds = [...g.dias].sort((a, b) => a - b);
+    const dc = [...(diasCidade.get(g.cidade) ?? [])].sort((a, b) => a - b);
+    out.push({
+      tipo: "bairro_fora",
+      cidades: [g.cidade],
+      texto: `${g.cidade} — ${g.bairro}: dia ${ds.join(", ")} fora dos dias da cidade (${dc.join(", ")}).`,
+    });
+  });
+
+  // 4. Dias 29-31.
+  const fimMes = new Map<string, { cidade: string; local: string; dias: Set<number>; todos: boolean }>();
+  const diasLinha = new Map<string, number[]>();
+  regras.forEach((r) => {
+    const k = `${r.city}|${r.neighborhood ?? ""}`;
+    if (!diasLinha.has(k)) diasLinha.set(k, []);
+    diasLinha.get(k)!.push(Number(r.allowed_date));
+  });
+  diasLinha.forEach((ds, k) => {
+    const altos = ds.filter((d) => d > 28);
+    if (altos.length === 0) return;
+    const [cidade, bairro] = k.split("|");
+    fimMes.set(k, {
+      cidade,
+      local: bairro ? `${cidade} — ${bairro}` : cidade,
+      dias: new Set(altos),
+      todos: altos.length === ds.length,
+    });
+  });
+  fimMes.forEach((g) => {
+    const ds = [...g.dias].sort((a, b) => a - b);
+    const maior = ds[0];
+    out.push({
+      tipo: "fim_do_mes",
+      cidades: [g.cidade],
+      texto: g.todos
+        ? `${g.local}: só ${ds.length === 1 ? "o dia" : "os dias"} ${ds.join(", ")} — fica sem visita em ${MESES_SEM_DIA[maior]}.`
+        : `${g.local}: ${ds.length === 1 ? "o dia" : "os dias"} ${ds.join(", ")} faltam em ${MESES_SEM_DIA[maior]}.`,
+    });
+  });
+
+  // 5. Mais de 30 clientes com 1 dia so.
+  const diasDe = new Map<string, Set<number>>();
+  regras.forEach((r) => {
+    const k = r.neighborhood ? `${r.city}|${r.neighborhood}` : r.city;
+    if (!diasDe.has(k)) diasDe.set(k, new Set());
+    diasDe.get(k)!.add(Number(r.allowed_date));
+  });
+  clientesPorLinha.forEach((qtd, linha) => {
+    if (qtd <= CLIENTES_MINIMO_2_DIAS) return;
+    const [cidade, bairro] = linha.split("|");
+    // Bairro sem dia proprio segue a cidade (avisado na linha da cidade).
+    const dias = diasDe.get(linha);
+    if (bairro && !dias) return;
+    const n = dias?.size ?? 0;
+    if (n !== 1) return; // sem dia nenhum ja aparece como "sem dia"
+    out.push({
+      tipo: "poucos_dias",
+      cidades: [cidade],
+      texto: `${bairro ? `${cidade} — ${bairro}` : cidade}: ${qtd} clientes com 1 dia só — acima de ${CLIENTES_MINIMO_2_DIAS} clientes, 2 dias ou mais.`,
+    });
+  });
+
   return out;
 };
 
