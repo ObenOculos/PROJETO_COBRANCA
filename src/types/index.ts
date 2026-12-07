@@ -1007,8 +1007,8 @@ export interface AcordoConfiguracaoPadrao {
   empresaChavePix: string | null;
   /** WhatsApp do financeiro: o cobrador manda o acordo novo para ele. */
   whatsappFinanceiro: string | null;
-  /** Acrescimo de parcelamento (07/12): da parcela N em diante (contada
-   * depois da entrada) multa % + juros % a.m. a mais. */
+  /** Acrescimo de parcelamento (07/12): plano com N parcelas ou mais (fora
+   * a entrada) paga multa % + juros % a.m. a mais em todas as parcelas. */
   acrescimoAPartirParcela: number;
   acrescimoMultaPercentual: number;
   acrescimoJurosPercentualAm: number;

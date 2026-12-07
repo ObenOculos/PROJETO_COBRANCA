@@ -243,10 +243,10 @@ export const lojasDosTitulos = (
 };
 
 /** Acrescimo de parcelamento longo (07/12, migration 20261207000005).
- * Da parcela `aPartirParcela` em diante -- contada DEPOIS da entrada, como
- * o cliente ouve ("a 7a parcela") -- cada parcela paga multa % sobre o valor
- * dela + juros simples % a.m. pelos dias desde a ultima parcela sem
- * acrescimo. O gestor controla tudo na Configuracao padrao; o desconto do
+ * Regra revista pelo usuario (07/12, migration 20261207000006): plano com
+ * `aPartirParcela` parcelas ou mais (fora a entrada) paga a mais em TODAS as
+ * parcelas, menos a entrada -- multa % sobre o valor dela + juros simples
+ * % a.m. pelos dias desde a entrada. Plano menor: nada a mais. O gestor controla tudo na Configuracao padrao; o desconto do
  * acordo nao incide aqui. O criar_acordo refaz esta conta e recusa se nao
  * bater. */
 export interface RegraAcrescimo {
@@ -301,12 +301,16 @@ export const aplicarAcrescimo = (
   parcelas: { numero: number; valor: number; data: string }[],
   regra: RegraAcrescimo,
 ): ParcelaComAcrescimo[] => {
-  // Ultima parcela sem acrescimo: a (aPartirParcela - 1)a depois da entrada,
-  // isto e numero == aPartirParcela (a entrada e o numero 1).
-  const ref = parcelas.find((p) => p.numero === regra.aPartirParcela)?.data;
+  // Plano com aPartirParcela parcelas ou mais (fora a entrada, numero 1):
+  // juros contados da data da entrada.
+  const nDemais = parcelas.filter((p) => p.numero > 1).length;
+  const ref =
+    nDemais >= regra.aPartirParcela
+      ? parcelas.find((p) => p.numero === 1)?.data
+      : undefined;
   return parcelas.map((p) => {
     const base = r2(p.valor);
-    if (!ref || p.numero <= regra.aPartirParcela || !p.data) {
+    if (!ref || p.numero <= 1 || !p.data) {
       return { numero: p.numero, data: p.data, base, multa: 0, juros: 0, valor: base };
     }
     const dias = Math.max(0, diasEntre(ref, p.data));

@@ -619,7 +619,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const totalBate = Math.abs(totalParcelas - totalNegociado) <= 0.01;
 
   // O que o cliente paga (07/12): os valores editados acima sao a BASE (a
-  // soma bate com o total negociado); da parcela de corte em diante entra o
+  // soma bate com o total negociado); plano longo (corte do gestor) tem o
   // acrescimo de parcelamento. O criar_acordo refaz esta conta.
   const parcelasFinais = useMemo(
     () =>
@@ -655,7 +655,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       `Proposta de acordo – ${client.client}`,
       `Total: ${formatCurrency(totalComAcrescimo)}`,
       acrescimoTotal > 0
-        ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (da ${regraAcrescimo.aPartirParcela}ª parcela em diante).`
+        ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais).`
         : "",
       `Entrada hoje: ${formatCurrency(valorEntrada)}`,
       iguais
@@ -667,6 +667,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     return linhas.filter(Boolean).join("\n");
   }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje]);
   const [propostaCopiada, setPropostaCopiada] = useState(false);
+  const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
   const copiarProposta = async () => {
     try {
       await navigator.clipboard.writeText(textoProposta);
@@ -836,7 +837,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           ? `Desconto: ${Number(descontoPercentual)}% na multa e juros`
           : "",
         acrescimoTotal > 0
-          ? `Multa e juros do parcelamento (da ${regraAcrescimo.aPartirParcela}ª em diante): ${formatCurrency(acrescimoTotal)}`
+          ? `Multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela}+ parcelas): ${formatCurrency(acrescimoTotal)}`
           : "",
         `Entrada paga hoje (Pix): ${formatCurrency(valorEntrada)}`,
         `${demaisCriadas.length} parcela(s) – ${formaPagamentoParcelas}:`,
@@ -1658,17 +1659,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                             <span
                               className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-indigo-600 bg-indigo-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
                             />
-                            <strong className="flex-1 tabular-nums text-gray-900 dark:text-dark-text">
-                              {pl.n}× {formatCurrency(pl.valor)}
+                            <span className="flex-1 min-w-0">
+                              <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
+                                {pl.n}× {formatCurrency(pl.valor)}
+                              </strong>
+                              {/* Acrescimo do parcelamento embaixo do valor (07/12). */}
                               {pl.acrescimo > 0 && (
-                                <span
-                                  className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400"
-                                  title={`Multa e juros do parcelamento, da ${regraAcrescimo.aPartirParcela}ª parcela em diante`}
-                                >
-                                  + {formatCurrency(pl.acrescimo)}
+                                <span className="block text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                                  + {formatCurrency(pl.acrescimo)} de multa e juros do parcelamento
                                 </span>
                               )}
-                            </strong>
+                            </span>
                             <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
                               até {formatDate(pl.ultima)}
                             </span>
@@ -1681,7 +1682,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · até {maxParcelasCfg} parcelas.
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
-                    ` Da ${regraAcrescimo.aPartirParcela}ª em diante a parcela tem multa e juros do parcelamento.`}
+                    ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
                 {acrescimoTotal > 0 && (
                   <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
@@ -1894,8 +1895,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     </span>
                     {acrescimoTotal > 0 && (
                       <span className="block text-xs text-amber-700 dark:text-amber-400">
-                        + {formatCurrency(acrescimoTotal)} de multa e juros da{" "}
-                        {regraAcrescimo.aPartirParcela}ª em diante · total{" "}
+                        + {formatCurrency(acrescimoTotal)} de multa e juros do parcelamento · total{" "}
                         {formatCurrency(totalComAcrescimo)}
                       </span>
                     )}
@@ -1915,6 +1915,23 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     <Copy className="h-3.5 w-3.5" />
                   )}
                   {propostaCopiada ? "Copiado" : "Copiar proposta"}
+                </button>
+              )}
+              {/* Proposta direto no WhatsApp do cliente (07/12). */}
+              {step >= 3 && textoProposta && (
+                <button
+                  type="button"
+                  onClick={() => abrirWhatsApp(telefoneCliente, textoProposta)}
+                  disabled={!telefoneCliente}
+                  title={
+                    telefoneCliente
+                      ? "Abre o WhatsApp do cliente com a proposta escrita"
+                      : "Cliente sem telefone cadastrado"
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-40"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  WhatsApp
                 </button>
               )}
             </div>

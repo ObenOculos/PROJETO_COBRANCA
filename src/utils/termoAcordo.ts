@@ -425,10 +425,10 @@ export const gerarTermoAcordoPdf = async ({
   if (acrescimoParcelamento > 0) {
     const corte = acordo.acrescimoAPartirParcelaAplicado ?? 7;
     const linhasAcrescimo = doc.splitTextToSize(
-      `Parcelamento: da ${corte}ª parcela em diante (contada após a entrada), cada parcela inclui multa de ` +
+      `Parcelamento em ${corte} parcelas ou mais: cada parcela (exceto a entrada) inclui multa de ` +
         `${(acordo.acrescimoMultaPercentualAplicado ?? 0).toFixed(2)}% e juros simples de ` +
         `${(acordo.acrescimoJurosPercentualAmAplicado ?? 0).toFixed(2)}% a.m. sobre o seu valor, ` +
-        `contados desde o vencimento da ${corte - 1 > 0 ? `${corte - 1}ª parcela` : "entrada"}, ` +
+        `contados desde a entrada, ` +
         `num total de ${formatMoneyPdf(acrescimoParcelamento)} (sem desconto).`,
       contentWidth,
     );

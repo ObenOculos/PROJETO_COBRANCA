@@ -303,9 +303,9 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
           >
             <div className="grid grid-cols-2 gap-x-4 gap-y-3">
               <CampoNumero
-                label="Cobrar a mais a partir da"
-                unidade="ª parcela"
-                dica="Contada depois da entrada. Antes dela, nada a mais."
+                label="Cobrar a mais em plano de"
+                unidade="parcelas ou +"
+                dica="Fora a entrada. Plano menor, nada a mais; daí para cima, todas as parcelas pagam."
                 step="1"
                 min={1}
                 value={form.acrescimoAPartirParcela}
@@ -323,14 +323,14 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
               <CampoNumero
                 label="Multa do parcelamento"
                 unidade="%"
-                dica="Uma vez sobre cada parcela daí em diante."
+                dica="Uma vez sobre cada parcela (a entrada não)."
                 value={form.acrescimoMultaPercentual}
                 onChange={set("acrescimoMultaPercentual")}
               />
               <CampoNumero
                 label="Juros do parcelamento"
                 unidade="% a.m."
-                dica="Simples, pelos dias desde a última parcela sem acréscimo."
+                dica="Simples, pelos dias desde a entrada até cada parcela."
                 value={form.acrescimoJurosPercentualAm}
                 onChange={set("acrescimoJurosPercentualAm")}
               />

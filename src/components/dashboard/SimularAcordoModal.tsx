@@ -9,6 +9,7 @@ import {
   ChevronRight,
   Copy,
   Handshake,
+  MessageCircle,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -49,6 +50,7 @@ import {
 } from "../../services/pedidosDesconto";
 import type { SimulacaoAcordo } from "./AcordoModal";
 import SeletorData from "../common/SeletorData";
+import { abrirWhatsApp } from "../../utils/whatsapp";
 
 /**
  * Simular acordo (01/12): tela unica para o cobrador mostrar ao cliente
@@ -225,7 +227,7 @@ const SimularAcordoModal: React.FC<{
     return Array.from({ length: maxPlanos }, (_, i) => {
       const n = i + 1;
       const valores = dividirEmParcelas(restoPlanos, n);
-      // Acrescimo do plano (da parcela de corte em diante), so para mostrar.
+      // Acrescimo do plano (plano longo: todas as parcelas), so para mostrar.
       const comAcrescimo = aplicarAcrescimo(
         [
           { numero: 1, valor: 0, data: hoje },
@@ -299,7 +301,7 @@ const SimularAcordoModal: React.FC<{
       `Proposta de acordo – ${client.client}`,
       `Total: ${formatCurrency(totalComAcrescimo)}${conta.descontoValor > 0 ? ` (com ${formatCurrency(conta.descontoValor)} de desconto na multa e juros)` : ""}`,
       acrescimoTotal > 0
-        ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (da ${regraAcrescimo.aPartirParcela}ª parcela em diante).`
+        ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais).`
         : "",
       `Entrada hoje: ${formatCurrency(entrada)}`,
       `+ ${nParcelas > 1 ? `${nParcelas} parcelas ${PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(demais[0]?.valor ?? 0)}${valoresDemais.length > 1 ? ` (a última de ${formatCurrency(ultima.valor)})` : ""}`,
@@ -310,6 +312,7 @@ const SimularAcordoModal: React.FC<{
   }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nParcelas, periodicidade, primeiraData, hoje, acrescimoTotal, totalComAcrescimo, regraAcrescimo.aPartirParcela]);
 
   const [copiado, setCopiado] = useState(false);
+  const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
   const copiar = async () => {
     try {
       await navigator.clipboard.writeText(textoCliente);
@@ -630,17 +633,17 @@ const SimularAcordoModal: React.FC<{
                             <span
                               className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-amber-600 bg-amber-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
                             />
-                            <strong className="flex-1 tabular-nums text-gray-900 dark:text-dark-text">
-                              {pl.n}× {formatCurrency(pl.valor)}
+                            <span className="flex-1 min-w-0">
+                              <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
+                                {pl.n}× {formatCurrency(pl.valor)}
+                              </strong>
+                              {/* Acrescimo do parcelamento embaixo do valor (07/12). */}
                               {pl.acrescimo > 0 && (
-                                <span
-                                  className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400"
-                                  title={`Multa e juros do parcelamento, da ${regraAcrescimo.aPartirParcela}ª parcela em diante`}
-                                >
-                                  + {formatCurrency(pl.acrescimo)}
+                                <span className="block text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                                  + {formatCurrency(pl.acrescimo)} de multa e juros do parcelamento
                                 </span>
                               )}
-                            </strong>
+                            </span>
                             <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
                               até {formatDate(pl.ultima)}
                             </span>
@@ -653,7 +656,7 @@ const SimularAcordoModal: React.FC<{
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · até {maxParcelasCfg} parcelas.
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
-                    ` Da ${regraAcrescimo.aPartirParcela}ª em diante a parcela tem multa e juros do parcelamento.`}
+                    ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
               </div>
             )}
@@ -721,8 +724,7 @@ const SimularAcordoModal: React.FC<{
                     </span>
                     {acrescimoTotal > 0 && (
                       <span className="block text-xs text-amber-700 dark:text-amber-400">
-                        + {formatCurrency(acrescimoTotal)} de multa e juros da{" "}
-                        {regraAcrescimo.aPartirParcela}ª parcela em diante · total{" "}
+                        + {formatCurrency(acrescimoTotal)} de multa e juros do parcelamento · total{" "}
                         {formatCurrency(totalComAcrescimo)}
                       </span>
                     )}
@@ -745,6 +747,21 @@ const SimularAcordoModal: React.FC<{
                   className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text disabled:opacity-40"
                 >
                   {copiado ? <Check className="h-5 w-5 text-green-600" /> : <Copy className="h-5 w-5" />}
+                </button>
+                {/* Proposta direto no WhatsApp do cliente (07/12). */}
+                <button
+                  type="button"
+                  onClick={() => abrirWhatsApp(telefoneCliente, textoCliente)}
+                  disabled={!textoCliente || !telefoneCliente}
+                  aria-label="Enviar pelo WhatsApp"
+                  title={
+                    telefoneCliente
+                      ? "Abre o WhatsApp do cliente com a proposta escrita"
+                      : "Cliente sem telefone cadastrado"
+                  }
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-green-600 text-white hover:bg-green-700 disabled:opacity-40"
+                >
+                  <MessageCircle className="h-5 w-5" />
                 </button>
                 {onFecharAcordo && (
                   <button
