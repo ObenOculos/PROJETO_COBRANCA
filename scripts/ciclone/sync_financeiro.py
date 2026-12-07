@@ -63,6 +63,7 @@ import re
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
+import time
 from urllib.request import Request, urlopen
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -548,20 +549,33 @@ def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
     como {"perda": ["1-7362", ...], "renegociado": [...]} -- chave
     "<empresa>-<numero da baixa>". "dinheiro" nao muda nada (segue recebido).
 
-    Falha ao ler (tabela ainda sem db push, rede) = listas vazias: a rodada
-    segue como antes (tudo recebido), com aviso no log -- nunca derruba o sync."""
+    Falha ao ler (rede): tenta de novo 3 vezes e, se continuar falhando,
+    INTERROMPE a rodada. Seguir sem a lista (como era ate 07/12/2026) gravava
+    perda/renegociado como "recebido" e a rodada seguinte desfazia: o
+    historico do cliente ficava com "Recebido"/"Estornado + Desconto" falsos
+    (cliente 102079, rodada das 12h de 07/12). Melhor perder uma rodada."""
     # "dinheiro" so serve para a regra automatica respeitar a decisao manual
     # (ver adicionar_renegociados_outra_empresa); a query dos titulos nao usa.
     classes: dict = {"perda": [], "renegociado": [], "dinheiro": []}
-    try:
-        resp = sb.request(
-            "GET",
-            "ciclone_baixas_classificadas",
-            params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado,dinheiro)"},
-        )
-    except RuntimeError as exc:
-        logger.warning("Baixas classificadas do Caixa Geral nao lidas (seguem como recebido): %s", exc)
-        return classes
+    tentativas = 3
+    for tentativa in range(1, tentativas + 1):
+        try:
+            resp = sb.request(
+                "GET",
+                "ciclone_baixas_classificadas",
+                params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado,dinheiro)"},
+            )
+            break
+        except RuntimeError as exc:
+            if tentativa == tentativas:
+                raise RuntimeError(
+                    "Baixas classificadas do Caixa Geral nao lidas apos "
+                    f"{tentativas} tentativas; rodada interrompida para nao "
+                    f"gravar perda/renegociado como recebido: {exc}"
+                ) from exc
+            logger.warning("Baixas classificadas nao lidas (tentativa %d de %d): %s",
+                           tentativa, tentativas, exc)
+            time.sleep(10 * tentativa)
     for r in resp:
         classes[r["categoria"]].append(f'{r["pgemp_codigo"]}-{r["numero_baixa"]}')
     return classes
