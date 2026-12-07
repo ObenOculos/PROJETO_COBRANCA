@@ -199,7 +199,8 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
   sales,
   mostrarCarteira,
 }) => {
-  const { scheduledVisits, users, reincidenciaResets } = useCollection();
+  const { scheduledVisits, users, reincidenciaResets, collections } =
+    useCollection();
 
   const [contatos, setContatos] = useState<ContatoRow[]>([]);
   const [acordos, setAcordos] = useState<AcordoLinha[]>([]);
@@ -232,6 +233,15 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
     );
     return m;
   }, [sales]);
+  // parcela -> titulo do cliente (inclui agrupadas/renegociadas/canceladas,
+  // que podem nao estar nas vendas): o "Ver titulos" das baixas do ERP.
+  const parcelaPorId = useMemo(() => {
+    const m = new Map<number, (typeof collections)[number]>();
+    collections.forEach((c) => {
+      if (c.documento === clientDocument) m.set(c.id_parcela, c);
+    });
+    return m;
+  }, [collections, clientDocument]);
   const idsParcelas = useMemo(
     () => Array.from(vendaDaParcela.keys()).sort().join(","),
     [vendaDaParcela],
@@ -679,6 +689,40 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         linhas.reduce((s, r) => s + delta(r.desconto_antes, r.desconto_depois), 0),
       );
       const parcelas = new Set(linhas.map((r) => r.id_parcela)).size;
+      // Baixa do ERP: o app grava "renegociado/agrupado/cancelado" como
+      // recebido 0 e desconto = valor. Isso NAO e estorno de pagamento --
+      // diz o motivo pela situacao atual das parcelas.
+      let tituloErp = "Baixa pelo ERP ou edição manual";
+      let explicacao: string | null = null;
+      if (primeira.origem === "erp_ou_manual") {
+        const status = new Set(
+          linhas.map((r) => parcelaPorId.get(r.id_parcela)?.status ?? ""),
+        );
+        const so = (st: string) => status.size === 1 && status.has(st);
+        const virouAcordo = recebido < 0 && Math.abs(recebido + desconto) < 0.01;
+        const voltou = recebido > 0 && Math.abs(recebido + desconto) < 0.01;
+        if (recebido > 0 && desconto === 0) {
+          tituloErp = "Pagamento baixado no sistema da loja";
+        } else if (virouAcordo) {
+          if (so("agrupado")) {
+            tituloErp = "Títulos juntados numa fatura no sistema da loja";
+            explicacao = "Não é estorno: o valor passou para a fatura nova.";
+          } else if (so("cancelado")) {
+            tituloErp = "Títulos cancelados no sistema da loja";
+            explicacao = "Não é estorno: a venda foi cancelada na loja.";
+          } else {
+            tituloErp = "Renegociado no sistema da loja";
+            explicacao =
+              "Não é estorno: a baixa foi uma renegociação, o valor passou para os títulos do acordo.";
+          }
+        } else if (voltou) {
+          tituloErp = "Voltou a contar como recebido";
+          explicacao =
+            "Uma atualização leu a baixa como pagamento; se a seguinte voltar para renegociado, foi falha de leitura (corrigido em 07/12).";
+        } else if (recebido < 0 && desconto === 0) {
+          tituloErp = "Pagamento estornado no sistema da loja";
+        }
+      }
       const config = {
         app: {
           icone: <Smartphone className="h-4 w-4 text-emerald-600" />,
@@ -686,7 +730,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         },
         erp_ou_manual: {
           icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
-          titulo: "Baixa pelo ERP ou edição manual",
+          titulo: tituloErp,
         },
         ssotica: {
           icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
@@ -712,18 +756,72 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         icone: <History className="h-4 w-4 text-gray-400" />,
         titulo: `Origem desconhecida (${primeira.origem})`,
       };
-      const valores = [
-        recebido !== 0 &&
-          `${recebido > 0 ? "Recebido" : "Estornado"} ${formatCurrency(Math.abs(recebido))}`,
-        desconto !== 0 &&
-          `${desconto > 0 ? "Desconto" : "Desconto removido"} ${formatCurrency(Math.abs(desconto))}`,
-      ].filter(Boolean);
+      const deErp = primeira.origem === "erp_ou_manual";
+      const valores =
+        deErp && explicacao
+          ? [formatCurrency(Math.abs(recebido))]
+          : [
+              recebido !== 0 &&
+                `${recebido > 0 ? "Recebido" : "Estornado"} ${formatCurrency(Math.abs(recebido))}`,
+              desconto !== 0 &&
+                `${desconto > 0 ? "Desconto" : "Desconto removido"} ${formatCurrency(Math.abs(desconto))}`,
+            ].filter(Boolean);
       const detalhes: React.ReactNode[] = [
         `${valores.join(" · ") || "Sem mudança de valor"} — ${parcelas} parcela${
           parcelas !== 1 ? "s" : ""
         }${pagamento?.payment_method ? ` · ${pagamento.payment_method}` : ""}`,
       ];
       if (pagamento?.notes?.trim()) detalhes.push(`Obs.: ${pagamento.notes.trim()}`);
+      if (deErp && explicacao)
+        detalhes.push(<span className="text-gray-500">{explicacao}</span>);
+      if (deErp) {
+        // Qual venda e quais titulos (numero do titulo do sistema da loja).
+        const porTitulo = new Map<string, RecebimentoRow[]>();
+        linhas.forEach((r) => {
+          const c = parcelaPorId.get(r.id_parcela);
+          const t = c?.numero_titulo ? String(c.numero_titulo) : "—";
+          if (!porTitulo.has(t)) porTitulo.set(t, []);
+          porTitulo.get(t)!.push(r);
+        });
+        const titulos = [...porTitulo.keys()].sort();
+        detalhes.push(
+          <details className="group">
+            <summary className="cursor-pointer select-none text-indigo-600 hover:underline">
+              {titulos.length === 1 ? `Título ${titulos[0]}` : `${titulos.length} títulos`} · ver
+              parcelas
+            </summary>
+            <div className="mt-1 space-y-0.5 rounded-lg bg-white p-2 dark:bg-dark-bg">
+              {titulos.map((t) =>
+                porTitulo
+                  .get(t)!
+                  .slice()
+                  .sort(
+                    (a, b) =>
+                      (parcelaPorId.get(a.id_parcela)?.parcela ?? 0) -
+                      (parcelaPorId.get(b.id_parcela)?.parcela ?? 0),
+                  )
+                  .map((r) => {
+                    const c = parcelaPorId.get(r.id_parcela);
+                    const mudou = delta(r.recebido_antes, r.recebido_depois);
+                    return (
+                      <div key={r.id} className="flex flex-wrap items-center gap-x-2 tabular-nums">
+                        <span className="font-medium text-gray-700 dark:text-dark-text">
+                          {t}
+                          {c?.parcela ? `/${c.parcela}` : ""}
+                        </span>
+                        {c?.data_vencimento && (
+                          <span className="text-gray-400">venc. {parseAndFormatDate(c.data_vencimento)}</span>
+                        )}
+                        <span className="text-gray-600">{formatCurrency(Math.abs(mudou))}</span>
+                        {c?.status && <span className="text-gray-400">hoje: {c.status}</span>}
+                      </div>
+                    );
+                  }),
+              )}
+            </div>
+          </details>,
+        );
+      }
       if (mostrarCarteira) {
         const donos = [
           ...new Set(linhas.map((r) => nome(r.cobrador_carteira_id))),
@@ -753,6 +851,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
     recebimentos,
     pagamentos,
     vendaDaParcela,
+    parcelaPorId,
     mostrarCarteira,
     nome,
   ]);
