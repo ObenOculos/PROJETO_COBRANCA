@@ -45,7 +45,12 @@ SELECT
         SELECT STRING_AGG(DISTINCT f.fnfpt_descricao, ' / ')
         FROM fn_crbaixaformapagamento bfp
         INNER JOIN fn_formapagamento f ON bfp.fnfpt_codigo = f.fnfpt_codigo
-        WHERE bfp.fncrb_numerobaixa = fncrb.fncrb_numerobaixa
+        -- Numero da baixa repete entre empresas: casar empresa e filial
+        -- tambem (sem isso a renegociacao da empresa 2 pegava a forma de
+        -- outra baixa de mesmo numero da empresa 1, ex. "CARTAO DE CREDITO").
+        WHERE bfp.pgemp_codigo      = fncrb.pgemp_codigo
+          AND bfp.pgfll_codigo      = fncrb.pgfll_codigo
+          AND bfp.fncrb_numerobaixa = fncrb.fncrb_numerobaixa
           AND f.fnfpt_codigo <> ALL(
                 string_to_array((SELECT p_formas_excluidas FROM parametros), ',')::int[]
               )
@@ -72,7 +77,9 @@ WHERE
     AND EXISTS (
         SELECT 1
         FROM fn_crbaixaformapagamento bfp2
-        WHERE bfp2.fncrb_numerobaixa = fncrb.fncrb_numerobaixa
+        WHERE bfp2.pgemp_codigo      = fncrb.pgemp_codigo
+          AND bfp2.pgfll_codigo      = fncrb.pgfll_codigo
+          AND bfp2.fncrb_numerobaixa = fncrb.fncrb_numerobaixa
           AND bfp2.fnfpt_codigo <> ALL(
                 string_to_array(p.p_formas_excluidas, ',')::int[]
               )
