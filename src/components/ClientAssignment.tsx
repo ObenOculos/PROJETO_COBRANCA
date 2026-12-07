@@ -93,6 +93,8 @@ interface ClientWithCollections {
   collectorName?: string;
   cidade?: string;
   bairro?: string;
+  /** Vendedor responsavel no Ciclone (clientes.vendedor_responsavel). */
+  vendedor?: string;
 }
 
 /**
@@ -287,6 +289,8 @@ export const ClientAssignment = React.memo(
     const [filterSituacao, setFilterSituacao] = useState<string>("");
     // Origem do título (30/11): clientes antigos da planilha x sistema.
     const [filterOrigem, setFilterOrigem] = useState<string>("");
+    // Vendedor responsavel no Ciclone (clientes.vendedor_responsavel).
+    const [filterVendedor, setFilterVendedor] = useState<string[]>([]);
     // Observacao da ultima visita realizada (ex.: "spc") — ver config/visitOutcomes.
     const [filterVisitOutcome, setFilterVisitOutcome] = useState<string>("");
     // Status da ultima visita (ex.: "nao_encontrado") — ver config/visitStatus.
@@ -440,6 +444,9 @@ export const ClientAssignment = React.memo(
             collectorName: collectorName,
             cidade: collection.cidade || undefined,
             bairro: collection.bairro || undefined,
+            vendedor:
+              clientesRegistry.get(key)?.vendedor_responsavel?.trim() ||
+              undefined,
           });
         } else {
           const existingClient = clientsMap.get(key)!;
@@ -459,7 +466,7 @@ export const ClientAssignment = React.memo(
       });
 
       return Array.from(clientsMap.values());
-    }, [collections, users]);
+    }, [collections, users, clientesRegistry]);
 
     const activeFilterChips = useMemo(() => {
       const chips = [];
@@ -510,6 +517,15 @@ export const ClientAssignment = React.memo(
               ? "Origem: planilha (antigos)"
               : "Origem: Ciclone / SSÓtica",
           onClear: () => setFilterOrigem(""),
+        });
+      }
+      if (filterVendedor.length > 0) {
+        chips.push({
+          label:
+            filterVendedor.length === 1
+              ? `Vendedor: ${filterVendedor[0]}`
+              : `Vendedores: ${filterVendedor.length}`,
+          onClear: () => setFilterVendedor([]),
         });
       }
       if (filterSituacao) {
@@ -630,6 +646,7 @@ export const ClientAssignment = React.memo(
       filterStore,
       filterSituacao,
       filterOrigem,
+      filterVendedor,
       filterVisitOutcome,
       filterVisitStatus,
       filterPaymentStatuses,
@@ -659,6 +676,7 @@ export const ClientAssignment = React.memo(
         store: filterStore,
         situacao: filterSituacao,
         origem: filterOrigem,
+        vendedor: filterVendedor,
         visitOutcome: filterVisitOutcome,
         visitStatus: filterVisitStatus,
         paymentStatus: filterPaymentStatuses,
@@ -681,6 +699,7 @@ export const ClientAssignment = React.memo(
         filterStore,
         filterSituacao,
         filterOrigem,
+        filterVendedor,
         filterVisitOutcome,
         filterVisitStatus,
         filterPaymentStatuses,
@@ -736,6 +755,7 @@ export const ClientAssignment = React.memo(
       filterStore,
       filterSituacao,
       filterOrigem,
+      filterVendedor,
       filterVisitOutcome,
       filterVisitStatus,
       filterPaymentStatuses,
@@ -1318,6 +1338,7 @@ export const ClientAssignment = React.memo(
       setFilterStore("");
       setFilterSituacao("");
       setFilterOrigem("");
+      setFilterVendedor([]);
       setFilterVisitOutcome("");
       setFilterVisitStatus("");
       setFilterPaymentStatuses([]);
@@ -1343,6 +1364,7 @@ export const ClientAssignment = React.memo(
       store: filterStore,
       situacao: filterSituacao,
       origem: filterOrigem,
+      vendedor: filterVendedor,
       visitOutcome: filterVisitOutcome,
       visitStatus: filterVisitStatus,
       dueFrom: filterDateFrom,
@@ -1367,6 +1389,7 @@ export const ClientAssignment = React.memo(
       if ("store" in patch) setFilterStore(patch.store ?? "");
       if ("situacao" in patch) setFilterSituacao(patch.situacao ?? "");
       if ("origem" in patch) setFilterOrigem(patch.origem ?? "");
+      if ("vendedor" in patch) setFilterVendedor(patch.vendedor ?? []);
       if ("visitOutcome" in patch)
         setFilterVisitOutcome(patch.visitOutcome ?? "");
       if ("visitStatus" in patch) setFilterVisitStatus(patch.visitStatus ?? "");
@@ -1676,6 +1699,8 @@ export const ClientAssignment = React.memo(
                   cityCounts: facetOptions.cityCounts,
                   neighborhoods: facetOptions.neighborhoods,
                   stores: facetOptions.stores,
+                  vendedores: facetOptions.vendedores,
+                  vendedorCounts: facetOptions.vendedorCounts,
                   situacoes: facetOptions.situacoes,
                 }}
               />

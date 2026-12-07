@@ -18,16 +18,17 @@ import { documentoCombina } from "./documento";
 
 /** Forma minima de cliente que os predicados precisam para filtrar. */
 
-/** Filtro de cidade com varias cidades (01/12). Aceita tambem o formato
- * antigo (uma string) por seguranca. Vazio/ausente = todas. */
-export const cidadeCombina = (
-  cidade: string | null | undefined,
+/** Filtro de varios valores (cidade 01/12, vendedor 07/12). Aceita tambem o
+ * formato antigo (uma string) por seguranca. Vazio/ausente = todos. */
+export const valorNaLista = (
+  valor: string | null | undefined,
   filtro: string[] | string | null | undefined,
 ): boolean => {
   if (!filtro || filtro.length === 0) return true;
   const lista = Array.isArray(filtro) ? filtro : [filtro];
-  return !!cidade && lista.includes(cidade);
+  return !!valor && lista.includes(valor);
 };
+export const cidadeCombina = valorNaLista;
 
 export interface FilterableClient {
   cliente?: string | null;
@@ -38,6 +39,8 @@ export interface FilterableClient {
   collectorId?: string;
   cidade?: string | null;
   bairro?: string | null;
+  /** Vendedor responsavel no Ciclone (clientes.vendedor_responsavel). */
+  vendedor?: string | null;
   collections: Collection[];
 }
 
@@ -57,6 +60,8 @@ export interface ClientFilters {
   situacao?: string;
   /** Origem do título: "planilha_antiga" ou "sistema" (Ciclone/SSÓtica). */
   origem?: string;
+  /** Um ou mais vendedores do Ciclone (07/12); vazio = todos. */
+  vendedor?: string[];
   /**
    * Status de pagamento agregado do cliente (pago | parcial | pendente | cancelado).
    * Aceita um valor unico ou uma lista (multi-select): casa se o status do
@@ -330,6 +335,7 @@ export const clientMatchesFilters = (
       client.collections.some((c) => c.nome_da_loja === filters.store)) &&
     matchesSituacao(client, filters.situacao) &&
     matchesOrigem(client, filters.origem) &&
+    valorNaLista(client.vendedor, filters.vendedor) &&
     matchesPaymentStatus(client, filters.paymentStatus, acordoAtivoParcelas) &&
     matchesDueRange(client, filters) &&
     matchesLaunchRange(client, filters) &&

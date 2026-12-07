@@ -15,6 +15,7 @@ import {
   CalendarCheck,
   Check,
   ChevronDown,
+  Briefcase,
 } from "lucide-react";
 import { VISIT_OUTCOME_OPTIONS } from "../../config/visitOutcomes";
 import { VISIT_STATUS_OPTIONS } from "../../config/visitStatus";
@@ -36,6 +37,10 @@ interface FilterPanelOptions {
   cityCounts?: Record<string, number>;
   neighborhoods?: string[];
   stores?: string[];
+  /** Vendedores do Ciclone (Atribuicao). */
+  vendedores?: string[];
+  /** Clientes por vendedor ("Fulano (40)"). */
+  vendedorCounts?: Record<string, number>;
   /** Cobradores selecionaveis (contexto de cobranca do gerente). */
   collectors?: SelectOption[];
   /**
@@ -110,14 +115,31 @@ const DateInput: React.FC<{
   />
 );
 
-/** Cidades com caixas de marcar (01/12): uma, varias ou todas (nenhuma
- * marcada). Mostra quantos clientes tem cada cidade. */
-const CidadesSelect: React.FC<{
-  cidades: string[];
+/** Textos do seletor de varios valores (cidade, vendedor). */
+interface TextosMultiSelect {
+  /** id do botao (casa com o htmlFor do Field). */
+  id: string;
+  /** "Todas as cidades" / "Todos os vendedores". */
+  todos: string;
+  /** Plural para "3 cidades". */
+  plural: string;
+  /** "Buscar cidade...". */
+  busca: string;
+  /** "Nenhuma cidade.". */
+  vazio: string;
+}
+
+/** Caixas de marcar (cidades 01/12, vendedores 07/12): um, varios ou todos
+ * (nenhum marcado). Mostra quantos clientes tem cada valor. */
+const MultiSelect: React.FC<{
+  opcoes: string[];
   contagem?: Record<string, number>;
   valor: string[];
   onChange: (v: string[]) => void;
-}> = ({ cidades, contagem, valor, onChange }) => {
+  textos: TextosMultiSelect;
+}> = ({ opcoes, contagem, valor, onChange, textos }) => {
+  // Marcado que sumiu das opcoes (faceting) continua visivel para desmarcar.
+  const cidades = [...valor.filter((v) => !opcoes.includes(v)), ...opcoes];
   const [aberto, setAberto] = useState(false);
   const [busca, setBusca] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -135,10 +157,10 @@ const CidadesSelect: React.FC<{
   const marcadas = new Set(valor);
   const rotulo =
     valor.length === 0
-      ? "Todas as cidades"
+      ? textos.todos
       : valor.length === 1
         ? valor[0]
-        : `${valor.length} cidades`;
+        : `${valor.length} ${textos.plural}`;
   const sem = (t: string) =>
     t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
   const termo = sem(busca.trim());
@@ -154,7 +176,7 @@ const CidadesSelect: React.FC<{
     <div className="relative" ref={ref}>
       <button
         type="button"
-        id="filter-city"
+        id={textos.id}
         onClick={() => setAberto((v) => !v)}
         aria-expanded={aberto}
         className={`${selectClass} flex items-center justify-between gap-2 text-left`}
@@ -170,7 +192,7 @@ const CidadesSelect: React.FC<{
                 type="text"
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
-                placeholder="Buscar cidade..."
+                placeholder={textos.busca}
                 autoFocus
                 className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg px-2.5 py-1.5 text-sm dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500/50"
               />
@@ -187,7 +209,7 @@ const CidadesSelect: React.FC<{
               {valor.length === 0 && <Check className="h-3 w-3" />}
             </span>
             <span className="font-medium text-gray-900 dark:text-dark-text">
-              Todas as cidades
+              {textos.todos}
             </span>
           </button>
           <div className="my-1 border-t border-gray-100 dark:border-dark-border" />
@@ -217,7 +239,7 @@ const CidadesSelect: React.FC<{
             );
           })}
           {visiveis.length === 0 && (
-            <p className="px-3 py-2 text-xs text-gray-500">Nenhuma cidade.</p>
+            <p className="px-3 py-2 text-xs text-gray-500">{textos.vazio}</p>
           )}
         </div>
       )}
@@ -248,6 +270,8 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
     cityCounts,
     neighborhoods = [],
     stores = [],
+    vendedores = [],
+    vendedorCounts,
     collectors = [],
     situacoes,
   } = options;
@@ -329,11 +353,18 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             label="Cidade"
             htmlFor="filter-city"
           >
-            <CidadesSelect
-              cidades={cities}
+            <MultiSelect
+              opcoes={cities}
               contagem={cityCounts}
               valor={values.city ?? []}
               onChange={(v) => onChange({ city: v.length ? v : undefined })}
+              textos={{
+                id: "filter-city",
+                todos: "Todas as cidades",
+                plural: "cidades",
+                busca: "Buscar cidade...",
+                vazio: "Nenhuma cidade.",
+              }}
             />
           </Field>
         )}
@@ -380,6 +411,30 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             htmlFor="filter-origem"
           >
             {renderSelect("origem", "Todas as origens", ORIGEM_OPTIONS)}
+          </Field>
+        )}
+
+        {fields.vendedor && (
+          <Field
+            icon={<Briefcase className="h-3 w-3 mr-1.5" />}
+            label="Vendedor (Ciclone)"
+            htmlFor="filter-vendedor"
+          >
+            <MultiSelect
+              opcoes={vendedores}
+              contagem={vendedorCounts}
+              valor={values.vendedor ?? []}
+              onChange={(v) =>
+                onChange({ vendedor: v.length ? v : undefined })
+              }
+              textos={{
+                id: "filter-vendedor",
+                todos: "Todos os vendedores",
+                plural: "vendedores",
+                busca: "Buscar vendedor...",
+                vazio: "Nenhum vendedor.",
+              }}
+            />
           </Field>
         )}
 

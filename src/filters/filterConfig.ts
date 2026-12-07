@@ -39,6 +39,8 @@ export interface FilterValues {
   situacao?: string;
   // Origem do título (30/11): "planilha_antiga" | "sistema".
   origem?: string;
+  /** Um ou mais vendedores do Ciclone (clientes.vendedor_responsavel). */
+  vendedor?: string[];
   createdFrom?: string;
   createdTo?: string;
   // Periodo (analise por mes/ano). Vazio/ausente = todos. Meses 0-11.
@@ -56,6 +58,7 @@ export interface FilterFieldFlags {
   store?: boolean;
   situacao?: boolean;
   origem?: boolean;
+  vendedor?: boolean;
   dueRange?: boolean;
   launchRange?: boolean;
   amount?: boolean;
@@ -95,6 +98,7 @@ export const FILTER_FIELDS: Record<FilterContext, FilterFieldFlags> = {
     store: true,
     situacao: true,
     origem: true,
+    vendedor: true,
     dueRange: true,
     launchRange: true,
     amount: true,

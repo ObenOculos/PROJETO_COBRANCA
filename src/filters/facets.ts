@@ -49,6 +49,10 @@ export interface ClientFacets {
   cityCounts: Record<string, number>;
   neighborhoods: string[];
   stores: string[];
+  /** Vendedores do Ciclone presentes (so clientes do Ciclone tem). */
+  vendedores: string[];
+  /** Clientes por vendedor (com os outros filtros aplicados). */
+  vendedorCounts: Record<string, number>;
   /** Values de situacao presentes; inclui o token "empty" (SITUACAO_OPTIONS). */
   situacoes: string[];
 }
@@ -76,6 +80,7 @@ export const computeClientFacets = (
   );
 
   const daCidade = matching("city");
+  const doVendedor = matching("vendedor");
   return {
     cities: distinctSorted(daCidade.map((c) => c.cidade)),
     cityCounts: contarDistintosPorValor(
@@ -90,6 +95,12 @@ export const computeClientFacets = (
       matching("store").flatMap((c) =>
         c.collections.map((col) => col.nome_da_loja),
       ),
+    ),
+    vendedores: distinctSorted(doVendedor.map((c) => c.vendedor)),
+    vendedorCounts: contarDistintosPorValor(
+      doVendedor,
+      (c) => c.vendedor,
+      (c) => c.documento,
     ),
     situacoes: [
       ...(hasEmptySituacao ? ["empty"] : []),
