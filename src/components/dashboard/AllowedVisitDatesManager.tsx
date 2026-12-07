@@ -236,9 +236,18 @@ const AllowedVisitDatesManager: React.FC = () => {
   const collectors = useMemo(() => {
     if (!users) return [];
     return users
-      .filter((u) => u.type === "collector")
+      .filter((u) => u.type === "collector" && u.active !== false)
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
   }, [users]);
+
+  // Datas só de cobradores ativos: inativo não aparece na lista, no
+  // calendário nem no Excel (as linhas dele continuam no banco).
+  const activeAllowedDates = useMemo(() => {
+    const ativos = new Set(collectors.map((c) => c.id));
+    return allowedDates.filter(
+      (d) => !!d.collector_id && ativos.has(d.collector_id),
+    );
+  }, [allowedDates, collectors]);
 
   const collectorName = (id?: string | null): string =>
     collectors.find((c) => c.id === id)?.name || "Sem cobrador";
@@ -369,11 +378,13 @@ const AllowedVisitDatesManager: React.FC = () => {
   const filteredAllowedDates = useMemo(() => {
     // Se nenhum cobrador selecionado, mostrar todas as datas
     if (filters.collector === "all") {
-      return allowedDates;
+      return activeAllowedDates;
     }
 
-    return allowedDates.filter((d) => d.collector_id === filters.collector);
-  }, [allowedDates, filters.collector]);
+    return activeAllowedDates.filter(
+      (d) => d.collector_id === filters.collector,
+    );
+  }, [activeAllowedDates, filters.collector]);
 
   // "Carga" por dia do mês: quantas OUTRAS localidades (cidade/bairro) do cobrador
   // já usam cada dia. Serve de alerta visual não-bloqueante no seletor de dias,
@@ -685,7 +696,7 @@ const AllowedVisitDatesManager: React.FC = () => {
 
   // Obter dias permitidos considerando os filtros (dia -> conjunto de cidades)
   const allowedDaysForCalendar = useMemo(() => {
-    let filtered = allowedDates;
+    let filtered = activeAllowedDates;
 
     if (filters.calendarCollector !== "all") {
       filtered = filtered.filter(
@@ -710,7 +721,7 @@ const AllowedVisitDatesManager: React.FC = () => {
     });
 
     return daysMap;
-  }, [filters.calendarCity, filters.calendarCollector, allowedDates]);
+  }, [filters.calendarCity, filters.calendarCollector, activeAllowedDates]);
 
   const isAllView = filters.collector === "all";
 
