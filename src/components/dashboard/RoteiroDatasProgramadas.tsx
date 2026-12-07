@@ -863,11 +863,13 @@ const RoteiroDatasProgramadas: React.FC = () => {
       fundo = `${cor}2e`;
     }
     const conteudo = (
-      <span
-        className={`flex h-8 w-full items-center justify-center transition-[filter] group-hover:brightness-110 ${classe}`}
-        style={fundo ? { background: fundo } : undefined}
-      >
-        {icone}
+      <span className="flex h-8 items-center justify-center">
+        <span
+          className={`flex h-5 w-5 items-center justify-center rounded-[4px] transition-[filter] group-hover:brightness-110 ${classe}`}
+          style={fundo ? { background: fundo } : undefined}
+        >
+          {icone}
+        </span>
       </span>
     );
 
@@ -1009,7 +1011,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   }`}
                 >
                   {propostaNosBairros(c.cidade) && bairrosDivididos(c.cidade) > 0
-                    ? `${bairrosDivididos(c.cidade)} bairros divididos`
+                    ? `${bairrosDivididos(c.cidade)} bairros`
                     : `${c.bairros.length} ${c.bairros.length === 1 ? "bairro" : "bairros"}${temBairroProprio(c.cidade) ? " •" : ""}`}
                 </button>
               )}
