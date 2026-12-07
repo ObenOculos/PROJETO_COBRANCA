@@ -1,6 +1,7 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
 import {
   CalendarClock,
+  Clock,
   ClipboardList,
   DollarSign,
   FileText,
@@ -165,11 +166,15 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   } | null>(null);
 
   // Abas da pagina Atribuicao (reuniao 16/11, itens 5/6).
-  type AtribuicaoView = "manual" | "automatica" | "maiores";
+  type AtribuicaoView = "manual" | "automatica" | "maiores" | "recentes";
   const [atribuicaoView, setAtribuicaoView] = useState<AtribuicaoView>(() => {
     try {
       const salva = localStorage.getItem("managerAtribuicaoView");
-      return salva === "automatica" || salva === "maiores" ? salva : "manual";
+      return salva === "automatica" ||
+        salva === "maiores" ||
+        salva === "recentes"
+        ? salva
+        : "manual";
     } catch {
       return "manual";
     }
@@ -369,6 +374,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     manual: false,
     automatica: false,
     maiores: false,
+    recentes: false,
   });
   useEffect(() => {
     if (activeTab !== "clients") return;
@@ -651,6 +657,12 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             label: "Maiores devedores",
             short: "Maiores",
           },
+          {
+            id: "recentes",
+            icon: Clock,
+            label: "Atraso recente",
+            short: "Recente",
+          },
         ];
         return (
           <div className="space-y-4">
@@ -708,6 +720,17 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
               atribuicaoVisitadas.maiores) && (
               <div className={atribuicaoView === "maiores" ? "" : "hidden"}>
                 <MaioresDevedores />
+              </div>
+            )}
+            {/* Atraso recente (07/12): a mesma lista, so com quem venceu ha
+                poucos dias (filtro de dias, padrao 10). */}
+            {atribuicaoView === "recentes" &&
+              carregandoTudo &&
+              telaCarregandoTudo}
+            {((atribuicaoView === "recentes" && !carregandoTudo) ||
+              atribuicaoVisitadas.recentes) && (
+              <div className={atribuicaoView === "recentes" ? "" : "hidden"}>
+                <MaioresDevedores recentes />
               </div>
             )}
           </div>

@@ -245,6 +245,29 @@ export const clientMaxOverdueDays = (
 };
 
 /**
+ * "1a parcela nao paga" (pedido do usuario 07/12, aba Atraso recente): o
+ * cliente tem alguma venda cuja parcela 1 ja venceu sem NADA recebido --
+ * sinal classico de quem nao pretende pagar. Pagamento parcial conta como
+ * pago (o cliente comecou a pagar). Cliente com acordo ativo nao entra: as
+ * parcelas originais foram renegociadas.
+ */
+export const primeiraParcelaNaoPaga = (
+  group: Pick<ClientGroup, "sales" | "document">,
+  acordoAtivoParcelas?: AcordoAtivoOverdueMap,
+): boolean => {
+  if (acordoAtivoParcelas?.has(group.document)) return false;
+  return (group.sales ?? []).some((sale) =>
+    (sale.installments ?? []).some(
+      (inst) =>
+        inst.parcela === 1 &&
+        hasInstallmentBalance(inst) &&
+        (inst.valor_recebido || 0) <= 0.01 &&
+        calculateOverdueDays(inst.data_vencimento) > 0,
+    ),
+  );
+};
+
+/**
  * Filtro de status de pagamento das pills/dropdown (Cobranca e Atribuicao),
  * fonte unica (02/12). "Em atraso" (valor "pendente") quer dizer TEM PARCELA
  * VENCIDA com saldo (clientMaxOverdueDays > 0, ja segue o acordo ativo) -- e

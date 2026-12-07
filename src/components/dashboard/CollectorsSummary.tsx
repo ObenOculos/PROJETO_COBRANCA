@@ -155,6 +155,7 @@ interface CollectorRow {
 // vez de indexar row[key] direto.
 type SortKey =
   | "name"
+  | "clientesSaldo"
   | "valorCarteira"
   | "vencidaValor"
   | "previstaValor"
@@ -169,8 +170,14 @@ type SortKey =
   | "naoEncontradoQtd"
   | "reincidentesQtd";
 
+/** Clientes que ainda devem (em atraso + em dia): o tamanho da carteira na
+ * coluna Clientes da tabela Por cobrador (07/12). Quitado nao entra. */
+const clientesComSaldo = (r: ResumoClientes): number =>
+  r.clientes.emAtraso + r.clientes.emDia;
+
 const SORT_GETTERS: Record<SortKey, (row: CollectorRow) => number | string> = {
   name: (r) => r.name,
+  clientesSaldo: (r) => clientesComSaldo(r.resumo),
   valorCarteira: (r) => r.resumo.carteira.vencido + r.resumo.carteira.aVencer,
   vencidaValor: (r) => r.vencidaValor,
   previstaValor: (r) => r.previstaValor,
@@ -972,6 +979,89 @@ const CollectorsSummary: React.FC<{
     today,
     acionados,
   ]);
+
+  // Fim da tabela Por cobrador (07/12): linha "Sem cobrador" e linha Total.
+  // Sem cobrador = cliente sem nenhuma parcela com saldo na carteira de
+  // alguem (a mesma regra do "atraso sem cobrador" do resumoEmpresa); entram
+  // as parcelas dele que nao tem cobrador. Total = cobradores da lista + sem
+  // cobrador numa conta so (cliente com 2 cobradores conta 1 vez). So calcula
+  // com a tabela aberta; a chave dos ids evita refazer ao reordenar.
+  const tabelaCobradoresAberta = aba === "cobrador" && modo === "table";
+  const idsLinhas = useMemo(
+    () =>
+      rows
+        .map((r) => r.id)
+        .sort()
+        .join(","),
+    [rows],
+  );
+  const rodapeCobradores = useMemo(() => {
+    if (!tabelaCobradoresAberta) return null;
+    const ids = new Set(idsLinhas ? idsLinhas.split(",") : []);
+    const comCobrador = new Set<string>();
+    collections.forEach((c) => {
+      if (c.user_id && c.documento && hasInstallmentBalance(c)) {
+        comCobrador.add(c.documento);
+      }
+    });
+    const semTitulos: Collection[] = [];
+    const totalTitulos: Collection[] = [];
+    collections.forEach((c) => {
+      if (!c.documento) return;
+      if (c.user_id) {
+        if (ids.has(c.user_id)) totalTitulos.push(c);
+      } else if (!comCobrador.has(c.documento)) {
+        semTitulos.push(c);
+        totalTitulos.push(c);
+      }
+    });
+    const base = {
+      scheduledVisits,
+      acordoAtivoParcelas: acordoAtivoOverdueMap,
+      dateFrom,
+      dateTo,
+      today,
+    };
+    return {
+      sem: resumoEmpresa({ ...base, collections: semTitulos }),
+      total: resumoEmpresa({ ...base, collections: totalTitulos }),
+    };
+  }, [
+    tabelaCobradoresAberta,
+    idsLinhas,
+    collections,
+    scheduledVisits,
+    acordoAtivoOverdueMap,
+    dateFrom,
+    dateTo,
+    today,
+  ]);
+  // Somas das colunas que nao sao de cliente (dinheiro e agenda somam).
+  const somaCobradores = useMemo(() => {
+    const s = {
+      recebido: 0,
+      previstaValor: 0,
+      atendidos: 0,
+      conversaram: 0,
+      emAtrasoVisitas: 0,
+      agendadas: 0,
+      realizadas: 0,
+      naoEncontrado: 0,
+      reagendadas: 0,
+    };
+    rows.forEach((r) => {
+      s.recebido += r.recebidoPeriodo;
+      s.previstaValor += r.previstaValor;
+      s.atendidos += r.clientesAtendidos;
+      s.conversaram += r.clientesConversaram;
+      s.emAtrasoVisitas += r.emAtrasoVisitas;
+      s.agendadas += r.agendadasQtd;
+      s.realizadas += r.realizadasQtd;
+      s.naoEncontrado += r.naoEncontradoQtd;
+      s.reagendadas += r.reagendadasQtd;
+    });
+    return s;
+  }, [rows]);
 
   // Visao da empresa: TODOS os cobradores (nao so os marcados no filtro).
   const empresaRegistrados = useMemo(() => {
@@ -1776,6 +1866,7 @@ const CollectorsSummary: React.FC<{
                   <tr className="text-[9px] font-bold text-gray-400 dark:text-dark-text-secondary uppercase tracking-wider">
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
+                    <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
                     <th
                       colSpan={2}
                       className={`px-3 py-1.5 text-center border-l border-gray-200 dark:border-dark-border ${TONE_FINANCEIRO}`}
@@ -1805,6 +1896,15 @@ const CollectorsSummary: React.FC<{
                       className="px-3 py-2.5 text-left whitespace-nowrap bg-gray-50 dark:bg-dark-bg/50"
                     >
                       Cobrador
+                    </SortTh>
+                    <SortTh
+                      active={sortKey === "clientesSaldo"}
+                      dir={sortDir}
+                      onClick={() => toggleSort("clientesSaldo")}
+                      className="px-3 py-2.5 text-right whitespace-nowrap bg-gray-50 dark:bg-dark-bg/50"
+                      title="Clientes da carteira que ainda devem (em atraso + em dia)"
+                    >
+                      Clientes
                     </SortTh>
                     <SortTh
                       active={sortKey === "valorCarteira"}
@@ -1943,6 +2043,16 @@ const CollectorsSummary: React.FC<{
                           </button>
                         )}
                       </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="font-semibold">
+                          {fmtNum(clientesComSaldo(row.resumo))}
+                        </div>
+                        {row.resumo.clientes.emAtraso > 0 && (
+                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                            {fmtNum(row.resumo.clientes.emAtraso)} em atraso
+                          </div>
+                        )}
+                      </td>
                       <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <div className="font-semibold">
                           {formatCurrency(
@@ -2039,14 +2149,167 @@ const CollectorsSummary: React.FC<{
                   {rows.length === 0 && (
                     <tr>
                       <td
-                        colSpan={10}
+                        colSpan={11}
                         className="px-3 py-10 text-center text-sm text-gray-400 dark:text-dark-text-secondary"
                       >
                         Nenhum cobrador encontrado para esse filtro.
                       </td>
                     </tr>
                   )}
+                  {rodapeCobradores && (
+                    <tr className="bg-amber-50/40 dark:bg-amber-900/5">
+                      <td className="px-2 py-3" />
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <div className="font-medium text-amber-700 dark:text-amber-400">
+                          Sem cobrador
+                        </div>
+                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          clientes fora da carteira de todos
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="font-semibold">
+                          {fmtNum(clientesComSaldo(rodapeCobradores.sem))}
+                        </div>
+                        {rodapeCobradores.sem.clientes.emAtraso > 0 && (
+                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                            {fmtNum(rodapeCobradores.sem.clientes.emAtraso)} em
+                            atraso
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                        <div className="font-semibold">
+                          {formatCurrency(
+                            rodapeCobradores.sem.carteira.vencido +
+                              rodapeCobradores.sem.carteira.aVencer,
+                            false,
+                          )}
+                        </div>
+                        <div className="text-[10px] text-red-500 dark:text-red-400">
+                          {formatCurrency(
+                            rodapeCobradores.sem.carteira.vencido,
+                            false,
+                          )}{" "}
+                          vencido
+                        </div>
+                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          {formatCurrency(
+                            rodapeCobradores.sem.carteira.aVencer,
+                            false,
+                          )}{" "}
+                          a vencer
+                        </div>
+                      </td>
+                      {/* Sem cobrador nao registra recebido, atendimento nem
+                          agenda. */}
+                      {Array.from({ length: 7 }, (_, i) => (
+                        <td
+                          key={i}
+                          className={`px-3 py-3 text-right text-gray-300 dark:text-dark-text-secondary/50 ${i === 1 || i === 2 ? "border-l border-gray-100 dark:border-dark-border/40" : ""}`}
+                        >
+                          —
+                        </td>
+                      ))}
+                    </tr>
+                  )}
                 </tbody>
+                {rodapeCobradores && (
+                  <tfoot className="border-t-2 border-gray-300 dark:border-dark-border bg-gray-50 dark:bg-dark-bg/50 text-gray-900 dark:text-dark-text">
+                    <tr>
+                      <td className="px-2 py-3" />
+                      <td className="px-3 py-3 whitespace-nowrap">
+                        <div className="font-bold">Total</div>
+                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          cliente com 2 cobradores conta 1 vez
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="font-bold">
+                          {fmtNum(clientesComSaldo(rodapeCobradores.total))}
+                        </div>
+                        {rodapeCobradores.total.clientes.emAtraso > 0 && (
+                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                            {fmtNum(rodapeCobradores.total.clientes.emAtraso)}{" "}
+                            em atraso
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                        <div className="font-bold">
+                          {formatCurrency(
+                            rodapeCobradores.total.carteira.vencido +
+                              rodapeCobradores.total.carteira.aVencer,
+                            false,
+                          )}
+                        </div>
+                        <div className="text-[10px] text-red-500 dark:text-red-400">
+                          {formatCurrency(
+                            rodapeCobradores.total.carteira.vencido,
+                            false,
+                          )}{" "}
+                          vencido
+                        </div>
+                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          {formatCurrency(
+                            rodapeCobradores.total.carteira.aVencer,
+                            false,
+                          )}{" "}
+                          a vencer
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div
+                          className={`font-bold text-green-600 dark:text-green-400 ${atribuicoesProntas ? "" : "animate-pulse"}`}
+                        >
+                          {fmtRecebido(somaCobradores.recebido)}
+                        </div>
+                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          {formatCurrency(somaCobradores.previstaValor, false)}{" "}
+                          ainda vence
+                        </div>
+                      </td>
+                      <td
+                        className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40"
+                        title="Soma dos cobradores: cliente atendido por 2 cobradores conta nos dois"
+                      >
+                        <div className="font-bold text-blue-600 dark:text-blue-400">
+                          {atendimentosValor(somaCobradores.atendidos)}
+                        </div>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                        <span
+                          className={`font-bold ${somaCobradores.emAtrasoVisitas > 0 ? "text-red-600 dark:text-red-400" : ""}`}
+                        >
+                          {fmtNum(somaCobradores.emAtrasoVisitas)}
+                        </span>
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap font-bold">
+                        {fmtNum(somaCobradores.agendadas)}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                        <div className="font-bold">
+                          {fmtNum(somaCobradores.realizadas)}
+                        </div>
+                        {somaCobradores.naoEncontrado > 0 && (
+                          <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                            {fmtNum(somaCobradores.naoEncontrado)} não
+                            encontrado
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 text-right whitespace-nowrap font-bold">
+                        {fmtNum(somaCobradores.reagendadas)}
+                      </td>
+                      <td
+                        className="px-3 py-3 text-right whitespace-nowrap font-bold"
+                        title="Dos cobradores da lista (os sem cobrador não entram aqui)"
+                      >
+                        {fmtNum(rodapeCobradores.total.clientes.semAgendamento)}
+                      </td>
+                    </tr>
+                  </tfoot>
+                )}
               </table>
             </div>
           )}

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { CalendarClock, FileText, MessageCircle, Phone, PhoneCall, Send, TrendingDown } from "lucide-react";
+import { CalendarClock, Clock, FileText, MessageCircle, Phone, PhoneCall, Send, TrendingDown } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { supabase } from "../../lib/supabase";
 import { ClientGroup, isCollectorType } from "../../types";
@@ -8,6 +8,7 @@ import {
   clientMaxOverdueDays,
   clientReferenceStore,
   hasInstallmentBalance,
+  primeiraParcelaNaoPaga,
   round2,
 } from "../../filters/clientStatus";
 import { encargoCliente } from "../../filters/encargos";
@@ -50,6 +51,14 @@ const ORDENS: { id: Ordem; rotulo: string }[] = [
 ];
 
 const QUANTIDADES = [20, 50, 100] as const;
+/** Aba Atraso recente: mostra todos os da selecao (0 = todos). */
+const QUANTIDADES_RECENTES = [50, 100, 0] as const;
+
+/** Atraso recente (07/12): "venceu ha ate N dias" (0 = qualquer atraso, para
+ * usar so o filtro da 1a parcela). Atraso = parcela vencida mais antiga
+ * (clientMaxOverdueDays): quem tem parcela velha em aberto nao e recente. */
+const DIAS_RECENTES = [5, 10, 15, 30, 0] as const;
+const PADRAO_DIAS_RECENTES = 10;
 
 /** Valor do filtro de cobrador para quem esta sem cobrador. */
 const SEM_COBRADOR = "__sem__";
@@ -66,6 +75,7 @@ interface Devedor {
   telefone: string;
   chance: ChanceRecuperacao;
   provavel: number;
+  primeiraNaoPaga: boolean;
 }
 
 const CHIP_CHANCE: Record<ChanceRecuperacao["faixa"], string> = {
@@ -108,7 +118,9 @@ const dataBr = (d: string) => {
   return `${dia}/${m}/${y}`;
 };
 
-const MaioresDevedores: React.FC = () => {
+/** `recentes` (07/12): aba Atraso recente da Atribuicao -- a mesma lista, so
+ * com quem venceu ha poucos dias, para cobrar antes de virar divida velha. */
+const MaioresDevedores: React.FC<{ recentes?: boolean }> = ({ recentes = false }) => {
   const { getClientGroups, acordoAtivoOverdueMap, users, scheduledVisits, clientesRegistry } =
     useCollection();
   const [encaminhar, setEncaminhar] = useState<Devedor | null>(null);
@@ -117,7 +129,9 @@ const MaioresDevedores: React.FC = () => {
   const [loja, setLoja] = useState("");
   const [cobrador, setCobrador] = useState("");
   const [ordem, setOrdem] = useState<Ordem>("vencido");
-  const [quantos, setQuantos] = useState<number>(20);
+  const [quantos, setQuantos] = useState<number>(recentes ? 100 : 20);
+  const [ateDias, setAteDias] = useState<number>(recentes ? PADRAO_DIAS_RECENTES : 0);
+  const [soPrimeira, setSoPrimeira] = useState(false);
   const [ficha, setFicha] = useState<ClientGroup | null>(null);
   const [contatos, setContatos] = useState<Record<string, UltimoContato | null>>({});
   // Sobe ao fechar a Ficha: rele o ultimo contato de quem foi atendido.
@@ -153,6 +167,7 @@ const MaioresDevedores: React.FC = () => {
         telefone: g.mobile || g.phone || "",
         chance,
         provavel: valorProvavel(saldo.vencido, chance),
+        primeiraNaoPaga: primeiraParcelaNaoPaga(g, acordoAtivoOverdueMap),
       });
     });
     return lista;
@@ -171,6 +186,8 @@ const MaioresDevedores: React.FC = () => {
     const digitos = termo.replace(/\D/g, "");
     return devedores.filter((d) => {
       if (loja && d.loja !== loja) return false;
+      if (ateDias > 0 && d.dias > ateDias) return false;
+      if (soPrimeira && !d.primeiraNaoPaga) return false;
       if (cobrador === SEM_COBRADOR ? d.cobradorId : cobrador && d.cobradorId !== cobrador)
         return false;
       if (termo) {
@@ -180,7 +197,7 @@ const MaioresDevedores: React.FC = () => {
       }
       return true;
     });
-  }, [devedores, loja, cobrador, busca]);
+  }, [devedores, loja, cobrador, busca, ateDias, soPrimeira]);
 
   const ranking = useMemo(() => {
     const ord = filtrados.slice();
@@ -192,7 +209,7 @@ const MaioresDevedores: React.FC = () => {
       atraso_recente: (a, b) => a.dias - b.dias || b.vencido - a.vencido,
     };
     ord.sort(por[ordem]);
-    return ord.slice(0, quantos);
+    return quantos > 0 ? ord.slice(0, quantos) : ord;
   }, [filtrados, ordem, quantos]);
 
   // Ultimo contato so dos clientes na tela (consulta pequena, por parcela).
@@ -283,6 +300,8 @@ const MaioresDevedores: React.FC = () => {
         `Ordem: ${ORDENS.find((o) => o.id === ordem)?.rotulo ?? ""}`,
         loja ? `Loja: ${rotuloLoja(loja)}` : "Todas as lojas",
         cobNome ? `Cobrador: ${cobNome}` : "Todos os cobradores",
+        ateDias > 0 ? `Venceu há até ${ateDias} dias` : "",
+        soPrimeira ? "Só 1ª parcela não paga" : "",
         busca.trim() ? `Busca: "${busca.trim()}"` : "",
       ]
         .filter(Boolean)
@@ -309,7 +328,7 @@ const MaioresDevedores: React.FC = () => {
         "../../utils/maioresDevedoresPdf"
       );
       const pdf = await gerarMaioresDevedoresPdf({
-        titulo: `Top ${ranking.length} devedores`,
+        titulo: recentes ? `Atraso recente (${ranking.length} clientes)` : `Top ${ranking.length} devedores`,
         criterio,
         totalVencido: somaRanking,
         totalAtualizado: round2(somaRanking + encargoRanking),
@@ -330,17 +349,39 @@ const MaioresDevedores: React.FC = () => {
   const selectCls =
     "rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg py-1.5 pl-2 pr-7 text-sm text-gray-800 dark:text-dark-text focus:outline-none focus:ring-2 focus:ring-blue-500";
 
+  const primeiraRanking = ranking.filter((d) => d.primeiraNaoPaga).length;
+
   return (
     <div className="space-y-4">
       <CardSimples
-        icon={TrendingDown}
-        titulo={`Top ${quantos} devedores`}
-        tema="red"
+        icon={recentes ? Clock : TrendingDown}
+        titulo={
+          recentes
+            ? ateDias > 0
+              ? `Venceu há até ${ateDias} dias`
+              : "Atraso recente"
+            : `Top ${quantos} devedores`
+        }
+        tema={recentes ? "indigo" : "red"}
         faixa
         numero={formatCurrency(somaRanking)}
-        frase={`${pct}% do vencido de ${filtrados.length} clientes nesta seleção`}
-        info="Soma do vencido (sem multa e juros) dos clientes da lista. A porcentagem compara com todo o vencido dos clientes que passam nos filtros."
+        frase={
+          recentes
+            ? `vencido de ${ranking.length} ${ranking.length === 1 ? "cliente" : "clientes"}${ranking.length < filtrados.length ? ` (de ${filtrados.length})` : ""}`
+            : `${pct}% do vencido de ${filtrados.length} clientes nesta seleção`
+        }
+        info={
+          recentes
+            ? "Clientes cuja parcela vencida mais antiga venceu há poucos dias: dá para cobrar antes de virar dívida velha. Soma do vencido sem multa e juros."
+            : "Soma do vencido (sem multa e juros) dos clientes da lista. A porcentagem compara com todo o vencido dos clientes que passam nos filtros."
+        }
         pilulas={[
+          {
+            valor: String(primeiraRanking),
+            rotulo: "1ª parcela não paga",
+            tom: primeiraRanking > 0 ? "red" : "gray",
+            hint: "Venda em que a primeira parcela venceu sem nada pago",
+          },
           {
             valor: formatCurrency(round2(somaRanking + encargoRanking)),
             rotulo: "com multa e juros",
@@ -370,6 +411,33 @@ const MaioresDevedores: React.FC = () => {
             <option value={SEM_COBRADOR}>Sem cobrador</option>
             <CobradorOptions cobradores={cobradores} />
           </select>
+          {recentes && (
+            <select
+              value={ateDias}
+              onChange={(e) => setAteDias(Number(e.target.value))}
+              className={selectCls}
+              title="Dias desde o vencimento da parcela vencida mais antiga"
+            >
+              {DIAS_RECENTES.map((n) => (
+                <option key={n} value={n}>
+                  {n > 0 ? `Venceu há até ${n} dias` : "Qualquer atraso"}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            onClick={() => setSoPrimeira((v) => !v)}
+            aria-pressed={soPrimeira}
+            className={`rounded-lg border px-3 py-1.5 text-sm font-medium ${
+              soPrimeira
+                ? "border-red-300 bg-red-50 text-red-700 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
+                : "border-gray-200 bg-white text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text"
+            }`}
+            title="Só clientes com venda em que a 1ª parcela venceu sem nada pago (pagamento parcial conta como pago; acordo ativo não entra)"
+          >
+            1ª parcela não paga
+          </button>
           <select value={ordem} onChange={(e) => setOrdem(e.target.value as Ordem)} className={selectCls}>
             {ORDENS.map((o) => (
               <option key={o.id} value={o.id}>
@@ -378,9 +446,9 @@ const MaioresDevedores: React.FC = () => {
             ))}
           </select>
           <select value={quantos} onChange={(e) => setQuantos(Number(e.target.value))} className={selectCls}>
-            {QUANTIDADES.map((q) => (
+            {(recentes ? QUANTIDADES_RECENTES : QUANTIDADES).map((q) => (
               <option key={q} value={q}>
-                Top {q}
+                {q > 0 ? `Top ${q}` : "Todos"}
               </option>
             ))}
           </select>
@@ -428,10 +496,18 @@ const MaioresDevedores: React.FC = () => {
                       <span className="block truncate text-xs text-gray-500">
                         {d.loja ? rotuloLoja(d.loja) : "Sem loja"} ·{" "}
                         <span className={d.dias > 90 ? "font-medium text-red-600" : ""}>
-                          {d.dias} dias de atraso
+                          {d.dias} {d.dias === 1 ? "dia" : "dias"} de atraso
                         </span>
                       </span>
                       <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                        {d.primeiraNaoPaga && (
+                          <span
+                            className="inline-flex items-center rounded-full border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700"
+                            title="Venda em que a 1ª parcela venceu sem nada pago"
+                          >
+                            1ª parcela não paga
+                          </span>
+                        )}
                         <span
                           className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-semibold ${CHIP_CHANCE[d.chance.faixa]}`}
                           title={`Chance de recuperação ${d.chance.nota}/100: ${d.chance.motivos.join(", ")}. Valor provável: ${formatCurrency(d.provavel)}.`}
