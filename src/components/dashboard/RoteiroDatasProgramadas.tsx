@@ -35,7 +35,8 @@ import {
   sugerirRoteiro,
   dividirPorBairros,
   conflitosRoteiro,
-  CLIENTES_MINIMO_2_DIAS,
+  CLIENTES_MINIMO_2_DIAS_PADRAO,
+  OPCOES_MINIMO_2_DIAS,
   VisitaAgendada,
   Conflito,
 } from "../../utils/roteiroDatasProgramadas";
@@ -137,6 +138,16 @@ const RoteiroDatasProgramadas: React.FC = () => {
   // Nao trabalha sabado/domingo: vale para o mes da grade (dia do mes muda
   // de dia da semana a cada mes).
   const [semFimDeSemana, setSemFimDeSemana] = useState(false);
+  // Mais clientes que isto: 2 dias ou mais (15 ou 30; lembra a escolha).
+  const [minClientes2Dias, setMinClientes2Dias] = useState<number>(() => {
+    const v = Number(localStorage.getItem("datasProgramadas.minClientes2Dias"));
+    return (OPCOES_MINIMO_2_DIAS as readonly number[]).includes(v)
+      ? v
+      : CLIENTES_MINIMO_2_DIAS_PADRAO;
+  });
+  useEffect(() => {
+    localStorage.setItem("datasProgramadas.minClientes2Dias", String(minClientes2Dias));
+  }, [minClientes2Dias]);
   // Dias por cidade escolhidos pelo gestor na proposta (- 1 dia +).
   const [diasFixos, setDiasFixos] = useState<Map<string, number>>(new Map());
   const [confirmar, setConfirmar] = useState<null | "aplicar" | "limpar">(null);
@@ -465,8 +476,17 @@ const RoteiroDatasProgramadas: React.FC = () => {
         LIMITE_KM_MESMO_DIA,
         cobradorId,
         clientesPorLinha,
+        minClientes2Dias,
       ),
-    [regrasCobrador, regrasSalvas, visitasFuturas, kmCidades, cobradorId, clientesPorLinha],
+    [
+      regrasCobrador,
+      regrasSalvas,
+      visitasFuturas,
+      kmCidades,
+      cobradorId,
+      clientesPorLinha,
+      minClientes2Dias,
+    ],
   );
   const conflitosPorCidade = useMemo(() => {
     const m = new Map<string, Conflito[]>();
@@ -839,7 +859,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
   /** Reparte os bairros entre os dias que a cidade ja tem (rascunho). */
   const dividirBairrosDaCidade = (c: LinhaCidade) => {
     const dias = [...(diasPorLinha.get(chave(c.cidade, null))?.keys() ?? [])];
-    const divisao = dividirPorBairros(dias, c.bairros, historico, c.cidade);
+    const divisao = dividirPorBairros(dias, c.bairros, historico, c.cidade, minClientes2Dias);
     if (divisao.size === 0) return;
     editar(() => {
       const m = new Map<string, Set<number>>();
@@ -909,12 +929,12 @@ const RoteiroDatasProgramadas: React.FC = () => {
     carteira.forEach((c) => {
       const dias = sugestao.get(c.cidade);
       if (!dias || mantidas.has(c.cidade)) return;
-      dividirPorBairros(dias, c.bairros, historico, c.cidade).forEach((ds, bairro) =>
-        m.set(chave(c.cidade, bairro), ds),
+      dividirPorBairros(dias, c.bairros, historico, c.cidade, minClientes2Dias).forEach(
+        (ds, bairro) => m.set(chave(c.cidade, bairro), ds),
       );
     });
     return m;
-  }, [sugestao, dividirBairros, carteira, mantidas, historico]);
+  }, [sugestao, dividirBairros, carteira, mantidas, historico, minClientes2Dias]);
   /** A proposta decide os bairros desta cidade? */
   const propostaNosBairros = (cidade: string) =>
     !!sugestao && dividirBairros && sugestao.has(cidade) && !mantidas.has(cidade);
@@ -971,6 +991,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     mx = maxPorDia,
     fds = semFimDeSemana,
     fx = diasFixos,
+    mc = minClientes2Dias,
   ) => {
     setSugestao(
       sugerirRoteiro(
@@ -987,6 +1008,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
           diasPorCidade: Object.fromEntries(fx),
           diasAgendados,
           longe,
+          minClientes2Dias: mc,
         },
       ),
     );
@@ -1233,7 +1255,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 const igual = !!x && x.entram.length === 0 && x.saem.length === 0;
                 const qtd = sugestao.get(c.cidade)?.length ?? 0;
                 // Mais de 30 clientes: nunca menos de 2 dias (regra do gestor).
-                const minimo = c.clientes > CLIENTES_MINIMO_2_DIAS ? 2 : 1;
+                const minimo = c.clientes > minClientes2Dias ? 2 : 1;
                 const fixo = diasFixos.has(c.cidade);
                 const mudarQtd = (delta: number) => {
                   const v = Math.max(minimo, Math.min(10, qtd + delta));
@@ -1618,7 +1640,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
                     1. Quem ganha mais dias?
@@ -1692,7 +1714,33 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
-                    3. Dividir cidade grande por bairro?
+                    3. Quem ganha 2 dias ou mais?
+                  </div>
+                  <div className="flex gap-1.5">
+                    {OPCOES_MINIMO_2_DIAS.map((v) => (
+                      <button
+                        key={v}
+                        onClick={() => {
+                          setMinClientes2Dias(v);
+                          gerarSugestao(base, diasTrabalho, maxPorDia, semFimDeSemana, diasFixos, v);
+                        }}
+                        className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+                          minClientes2Dias === v
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
+                        }`}
+                      >
+                        Mais de {v} clientes
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 text-[11px] leading-snug text-gray-500">
+                    Cidade ou bairro com mais de {minClientes2Dias} clientes nunca fica com 1 dia só.
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
+                  <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
+                    4. Dividir cidade grande por bairro?
                   </div>
                   <div className="flex gap-1.5">
                     {([true, false] as const).map((v) => (
@@ -1747,7 +1795,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   existem em todo mês). Cidades que {cobradorNome} costuma visitar
                   juntas ficam no mesmo dia. Cidades a mais de {LIMITE_KM_MESMO_DIA} km uma da
                   outra nunca ficam no mesmo dia; dentro disso, sem limite de cidades.
-                  Cidade ou bairro com mais de {CLIENTES_MINIMO_2_DIAS} clientes tem 2 dias ou mais.{" "}
+                  Cidade ou bairro com mais de {minClientes2Dias} clientes tem 2 dias ou mais.{" "}
                   {dividirBairros
                     ? "Cidade com 2 dias ou mais é dividida: cada bairro vai para um dia (bairro muito grande pode ficar com mais de um), com número parecido de clientes por dia; bairros que ele costuma visitar juntos ficam no mesmo dia. Cliente sem bairro segue os dias da cidade."
                     : "Bairros com dia separado não mudam."}

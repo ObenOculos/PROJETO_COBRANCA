@@ -24,10 +24,11 @@ export interface CidadePeso {
 }
 
 /** Cidade ou bairro com mais clientes que isto tem 2 dias ou mais (07/12,
- * regra do gestor). */
-export const CLIENTES_MINIMO_2_DIAS = 30;
-const minimoDias = (clientes: number | undefined) =>
-  (clientes ?? 0) > CLIENTES_MINIMO_2_DIAS ? 2 : 1;
+ * regra do gestor; o usuario escolhe 15 ou 30 na montagem automatica). */
+export const OPCOES_MINIMO_2_DIAS = [15, 30] as const;
+export const CLIENTES_MINIMO_2_DIAS_PADRAO = 15;
+const minimoDias = (clientes: number | undefined, limite: number) =>
+  (clientes ?? 0) > limite ? 2 : 1;
 
 export interface ParametrosSugestao {
   /** Quantos dias do mes o cobrador trabalha na rua. */
@@ -46,6 +47,8 @@ export interface ParametrosSugestao {
    * rigida da montagem automatica (07/12: "e ilogico visitar Fortaleza e
    * Crateus no mesmo dia"). */
   longe?: (a: string, b: string) => boolean;
+  /** Mais clientes que isto: 2 dias ou mais. */
+  minClientes2Dias?: number;
 }
 
 export const SUGESTAO_PADRAO: ParametrosSugestao = {
@@ -109,7 +112,10 @@ export const sugerirRoteiro = (
   const total = cidades.reduce((s, c) => s + Math.max(0, c.peso), 0);
 
   const qtdDias = (c: CidadePeso) => {
-    const minimo = Math.min(n, minimoDias(c.clientes));
+    const minimo = Math.min(
+      n,
+      minimoDias(c.clientes, p.minClientes2Dias ?? CLIENTES_MINIMO_2_DIAS_PADRAO),
+    );
     const fixo = p.diasPorCidade?.[c.cidade];
     if (fixo) return Math.max(minimo, Math.min(n, fixo));
     if (total <= 0 || c.peso <= 0) return minimo;
@@ -187,6 +193,7 @@ export const dividirPorBairros = (
   bairros: { bairro: string; clientes: number }[],
   historico: VisitaFeita[] = [],
   cidade = "",
+  minClientes2Dias: number = CLIENTES_MINIMO_2_DIAS_PADRAO,
 ): Map<string, number[]> => {
   const out = new Map<string, number[]>();
   const dias = [...diasCidade].sort((a, b) => a - b);
@@ -222,7 +229,7 @@ export const dividirPorBairros = (
     // Bairro com mais de 30 clientes: 2 dias ou mais (com 2 dias na cidade,
     // fica com os dois).
     const q = Math.max(
-      Math.min(k, minimoDias(b.clientes)),
+      Math.min(k, minimoDias(b.clientes, minClientes2Dias)),
       Math.min(k - 1, Math.round(b.clientes / media)),
       1,
     );
@@ -299,6 +306,7 @@ export const conflitosRoteiro = (
   collectorId: string,
   /** Clientes por linha ("cidade" ou "cidade|bairro"). */
   clientesPorLinha: Map<string, number> = new Map(),
+  minClientes2Dias: number = CLIENTES_MINIMO_2_DIAS_PADRAO,
 ): Conflito[] => {
   const out: Conflito[] = [];
 
@@ -421,7 +429,7 @@ export const conflitosRoteiro = (
     });
   });
 
-  // 5. Mais de 30 clientes com 1 dia so.
+  // 5. Mais clientes que o limite (15 ou 30) com 1 dia so.
   const diasDe = new Map<string, Set<number>>();
   regras.forEach((r) => {
     const k = r.neighborhood ? `${r.city}|${r.neighborhood}` : r.city;
@@ -429,7 +437,7 @@ export const conflitosRoteiro = (
     diasDe.get(k)!.add(Number(r.allowed_date));
   });
   clientesPorLinha.forEach((qtd, linha) => {
-    if (qtd <= CLIENTES_MINIMO_2_DIAS) return;
+    if (qtd <= minClientes2Dias) return;
     const [cidade, bairro] = linha.split("|");
     // Bairro sem dia proprio segue a cidade (avisado na linha da cidade).
     const dias = diasDe.get(linha);
@@ -439,7 +447,7 @@ export const conflitosRoteiro = (
     out.push({
       tipo: "poucos_dias",
       cidades: [cidade],
-      texto: `${bairro ? `${cidade} — ${bairro}` : cidade}: ${qtd} clientes com 1 dia só — acima de ${CLIENTES_MINIMO_2_DIAS} clientes, 2 dias ou mais.`,
+      texto: `${bairro ? `${cidade} — ${bairro}` : cidade}: ${qtd} clientes com 1 dia só — acima de ${minClientes2Dias} clientes, 2 dias ou mais.`,
     });
   });
 
