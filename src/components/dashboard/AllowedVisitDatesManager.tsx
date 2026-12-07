@@ -790,14 +790,19 @@ const AllowedVisitDatesManager: React.FC = () => {
     XLSX.utils.book_append_sheet(wb, wsLocal, "Por cidade");
     XLSX.utils.book_append_sheet(wb, wsDia, "Por dia");
 
-    const nome = isAllView
-      ? "Todos"
-      : collectorName(filters.collector)
-          .normalize("NFD")
-          .replace(/[̀-ͯ]/g, "")
-          .replace(/[^A-Za-z0-9]+/g, "_")
-          .replace(/^_+|_+$/g, "");
-    XLSX.writeFile(wb, `Datas_Programadas_${nome}_${todayLocalStr()}.xlsx`);
+    // Nome do arquivo = nome da pessoa escolhida no filtro, como aparece na
+    // tela (com acento e espaço); só tira caracteres proibidos em arquivo.
+    const nome = (
+      isAllView ? "Todos os cobradores" : collectorName(filters.collector)
+    )
+      .replace(/[\\/:*?"<>|]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const [ano, mes, dia] = todayLocalStr().split("-");
+    XLSX.writeFile(
+      wb,
+      `Datas Programadas - ${nome} - ${dia}-${mes}-${ano}.xlsx`,
+    );
   };
 
   return (
