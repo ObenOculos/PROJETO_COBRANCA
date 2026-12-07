@@ -32,6 +32,7 @@ import {
   aderencia,
   exportarDatasProgramadasExcel,
   sugerirRoteiro,
+  dividirPorBairros,
 } from "../../utils/roteiroDatasProgramadas";
 
 // Roteiro do cobrador externo (Acompanhamento de Visitas > Datas Programadas,
@@ -107,6 +108,8 @@ const RoteiroDatasProgramadas: React.FC = () => {
   const [base, setBase] = useState<Base>("vencido");
   const [diasTrabalho, setDiasTrabalho] = useState(SUGESTAO_PADRAO.diasTrabalho);
   const [maxPorDia, setMaxPorDia] = useState(SUGESTAO_PADRAO.maxCidadesPorDia);
+  // Proposta tambem divide a cidade grande entre os bairros (07/12).
+  const [dividirBairros, setDividirBairros] = useState(true);
   const [confirmar, setConfirmar] = useState<null | "aplicar" | "limpar">(null);
   const [filtro, setFiltro] = useState<Filtro>("todas");
   // Cidades que ficam como estao ao salvar a proposta automatica.
@@ -634,11 +637,21 @@ const RoteiroDatasProgramadas: React.FC = () => {
     if (!sugestao) return;
     const proposta = sugestao;
     const ficam = mantidas;
+    const dividir = dividirBairros;
+    const porBairro = sugestaoBairros;
     editar(() => {
       const m = new Map<string, Set<number>>();
       proposta.forEach((dias, cidade) => {
-        if (!ficam.has(cidade)) m.set(chave(cidade, null), new Set(dias));
+        if (ficam.has(cidade)) return;
+        m.set(chave(cidade, null), new Set(dias));
+        // Dividindo por bairro, a proposta decide todos os bairros da cidade:
+        // o dia separado antigo que nao estiver nela sai.
+        if (dividir)
+          regrasCobrador
+            .filter((r) => r.city === cidade && r.neighborhood)
+            .forEach((r) => m.set(chave(cidade, r.neighborhood), new Set()));
       });
+      porBairro.forEach((dias, linha) => m.set(linha, new Set(dias)));
       return m;
     });
     setConfirmar(null);
@@ -660,6 +673,46 @@ const RoteiroDatasProgramadas: React.FC = () => {
     });
     return m;
   }, [sugestao, diasPorLinha]);
+  /** Proposta por bairro (linha cidade|bairro -> dias), derivada dos dias
+   * propostos da cidade. Cidade "nao mexer" fica fora. */
+  const sugestaoBairros = useMemo(() => {
+    const m = new Map<string, number[]>();
+    if (!sugestao || !dividirBairros) return m;
+    carteira.forEach((c) => {
+      const dias = sugestao.get(c.cidade);
+      if (!dias || mantidas.has(c.cidade)) return;
+      dividirPorBairros(dias, c.bairros).forEach((ds, bairro) =>
+        m.set(chave(c.cidade, bairro), ds),
+      );
+    });
+    return m;
+  }, [sugestao, dividirBairros, carteira, mantidas]);
+  /** A proposta decide os bairros desta cidade? */
+  const propostaNosBairros = (cidade: string) =>
+    !!sugestao && dividirBairros && sugestao.has(cidade) && !mantidas.has(cidade);
+  const bairrosDivididos = (cidade: string) =>
+    [...sugestaoBairros.keys()].filter((k) => k.startsWith(`${cidade}|`)).length;
+  /** Bairros cujo dia muda com a proposta. */
+  const bairrosMudam = useMemo(() => {
+    if (!sugestao || !dividirBairros) return { bairros: 0, cidades: 0 };
+    const linhas = new Set<string>(sugestaoBairros.keys());
+    regrasCobrador.forEach((r) => {
+      if (r.neighborhood && propostaNosBairros(r.city)) linhas.add(chave(r.city, r.neighborhood));
+    });
+    let bairros = 0;
+    const cidades = new Set<string>();
+    linhas.forEach((l) => {
+      const novo = sugestaoBairros.get(l) ?? [];
+      const atual = [...(diasPorLinha.get(l)?.keys() ?? [])].sort((a, b) => a - b);
+      if (novo.join(",") !== atual.join(",")) {
+        bairros += 1;
+        cidades.add(l.split("|")[0]);
+      }
+    });
+    return { bairros, cidades: cidades.size };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sugestao, dividirBairros, sugestaoBairros, regrasCobrador, diasPorLinha, mantidas]);
+
   const resumoMudancas = useMemo(() => {
     let ganham = 0;
     let mudam = 0;
@@ -699,7 +752,15 @@ const RoteiroDatasProgramadas: React.FC = () => {
     const pintando = arrasto?.linha === linha && arrasto.dias.has(dia);
     const ligado = pintando ? arrasto!.valor : ligadoBanco;
     const salvoDia = salvoPorLinha.get(linha)?.has(dia) ?? false;
-    const sug = !bairro && !mantidas.has(cidade) ? sugestao?.get(cidade) : undefined;
+    const bairroNaProposta = !!bairro && propostaNosBairros(cidade);
+    const sug = bairroNaProposta
+      ? sugestaoBairros.get(linha)
+      : !bairro && !mantidas.has(cidade)
+        ? sugestao?.get(cidade)
+        : undefined;
+    // Bairro sem dia proprio na proposta: segue os dias propostos da cidade.
+    const segueCidadeProposta =
+      bairroNaProposta && !sug && (sugestao?.get(cidade)?.includes(dia) ?? false);
     const sugerido =
       sug && pintando && arrasto!.proposta ? arrasto!.valor : (sug?.includes(dia) ?? false);
     const herdadoLigado =
@@ -726,6 +787,17 @@ const RoteiroDatasProgramadas: React.FC = () => {
           <span className="flex h-4 w-4 items-center justify-center rounded-full border border-red-300 bg-red-50 dark:bg-red-900/30">
             <X className="h-2.5 w-2.5 text-red-500" />
           </span>
+        );
+    } else if (bairroNaProposta) {
+      if (ligadoBanco)
+        conteudo = (
+          <span className="flex h-4 w-4 items-center justify-center rounded-full border border-red-300 bg-red-50 dark:bg-red-900/30">
+            <X className="h-2.5 w-2.5 text-red-500" />
+          </span>
+        );
+      else if (segueCidadeProposta)
+        conteudo = (
+          <span className="block h-3 w-3 rounded-full opacity-40" style={{ border: `2px solid ${cor}` }} />
         );
     } else if (ligado && !salvoDia) {
       // Marcado no rascunho, ainda nao salvo.
@@ -758,8 +830,12 @@ const RoteiroDatasProgramadas: React.FC = () => {
       );
     }
 
-    const dica = sugestao && bairro
-      ? "Na proposta só entram as cidades. Ajuste o bairro depois de usar a proposta."
+    const dica = bairroNaProposta
+      ? sug
+        ? `${bairro}: dia ${sug.join(", ")} pela proposta. Para mudar, use a proposta e ajuste antes de salvar.`
+        : `${bairro}: segue os dias da cidade (poucos clientes para dia separado).`
+      : sugestao && bairro
+      ? "Esta cidade não está na proposta. Ajuste o bairro depois de usar a proposta."
       : sugestao && !bairro && mantidas.has(cidade)
         ? `${cidade}: sem mexer. Clique para ajustar os dias pela proposta.`
         : sug
@@ -867,15 +943,22 @@ const RoteiroDatasProgramadas: React.FC = () => {
                       return n;
                     })
                   }
-                  title="Ver os bairros e dar dia separado a um bairro"
+                  title={
+                    propostaNosBairros(c.cidade) && bairrosDivididos(c.cidade) > 0
+                      ? `A proposta dá dia próprio a ${bairrosDivididos(c.cidade)} de ${c.bairros.length} bairros. Clique para ver.`
+                      : "Ver os bairros e dar dia separado a um bairro"
+                  }
                   className={`flex-shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold ${
-                    aberta
+                    propostaNosBairros(c.cidade) && bairrosDivididos(c.cidade) > 0
+                      ? "border-violet-300 bg-violet-50 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300"
+                      : aberta
                       ? "border-indigo-300 bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300"
                       : "border-gray-200 text-gray-500 hover:border-indigo-300 hover:text-indigo-700 dark:border-dark-border"
                   }`}
                 >
-                  {c.bairros.length} {c.bairros.length === 1 ? "bairro" : "bairros"}
-                  {temBairroProprio(c.cidade) ? " •" : ""}
+                  {propostaNosBairros(c.cidade) && bairrosDivididos(c.cidade) > 0
+                    ? `÷ ${bairrosDivididos(c.cidade)} bairros`
+                    : `${c.bairros.length} ${c.bairros.length === 1 ? "bairro" : "bairros"}${temBairroProprio(c.cidade) ? " •" : ""}`}
                 </button>
               )}
             </div>
@@ -968,7 +1051,9 @@ const RoteiroDatasProgramadas: React.FC = () => {
                 semAcento(b.bairro).includes(termo),
             )
             .map((b) => {
-            const proprio = (diasPorLinha.get(chave(c.cidade, b.bairro))?.size ?? 0) > 0;
+            const proprio = propostaNosBairros(c.cidade)
+              ? sugestaoBairros.has(chave(c.cidade, b.bairro))
+              : (diasPorLinha.get(chave(c.cidade, b.bairro))?.size ?? 0) > 0;
             return (
               <tr key={chave(c.cidade, b.bairro)} className="bg-gray-50/50 dark:bg-dark-bg/40">
                 <td className="sticky left-0 z-10 bg-gray-50 dark:bg-dark-bg py-0.5 pr-2">
@@ -1202,7 +1287,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
                     1. Quem ganha mais dias?
@@ -1281,6 +1366,31 @@ const RoteiroDatasProgramadas: React.FC = () => {
                     ))}
                   </div>
                 </div>
+                <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
+                  <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
+                    4. Dividir cidade grande por bairro?
+                  </div>
+                  <div className="flex gap-1.5">
+                    {([true, false] as const).map((v) => (
+                      <button
+                        key={String(v)}
+                        onClick={() => setDividirBairros(v)}
+                        className={`rounded-lg border px-3 py-1.5 text-sm font-semibold ${
+                          dividirBairros === v
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
+                        }`}
+                      >
+                        {v ? "Sim" : "Não"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 text-[11px] leading-snug text-gray-500">
+                    {dividirBairros
+                      ? "Cada dia da cidade cobre um grupo de bairros. Bairro pequeno segue a cidade."
+                      : "Só a cidade inteira; bairros com dia separado não mudam."}
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -1296,6 +1406,12 @@ const RoteiroDatasProgramadas: React.FC = () => {
                 <span className="rounded-full bg-gray-100 px-2.5 py-1 font-semibold text-gray-600 dark:bg-dark-bg-tertiary dark:text-dark-text-secondary">
                   {resumoMudancas.iguais} {resumoMudancas.iguais === 1 ? "fica igual" : "ficam iguais"}
                 </span>
+                {bairrosMudam.bairros > 0 && (
+                  <span className="rounded-full bg-indigo-100 px-2.5 py-1 font-semibold text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300">
+                    {bairrosMudam.bairros} {bairrosMudam.bairros === 1 ? "bairro" : "bairros"} com dia próprio em{" "}
+                    {bairrosMudam.cidades} {bairrosMudam.cidades === 1 ? "cidade" : "cidades"}
+                  </span>
+                )}
                 {resumoMudancas.mantidas > 0 && (
                   <span className="rounded-full bg-gray-100 px-2.5 py-1 font-semibold text-gray-600 dark:bg-dark-bg-tertiary dark:text-dark-text-secondary">
                     {resumoMudancas.mantidas} sem mexer (você escolheu)
@@ -1305,7 +1421,10 @@ const RoteiroDatasProgramadas: React.FC = () => {
                   As cidades com mais {base === "vencido" ? "dinheiro vencido" : "clientes"} ganham
                   mais dias. Os dias ficam espalhados pelo mês (do 1 ao 28, que
                   existem em todo mês). Cidades que {cobradorNome} costuma visitar
-                  juntas ficam no mesmo dia. Bairros com dia separado não mudam.
+                  juntas ficam no mesmo dia.{" "}
+                  {dividirBairros
+                    ? "Cidade com 2 dias ou mais é dividida: bairro com 5 clientes ou mais ganha dia próprio, equilibrando os clientes de cada dia; os outros bairros e quem não tem bairro seguem os dias da cidade."
+                    : "Bairros com dia separado não mudam."}
                   Na grade, use “não mexer” para deixar uma cidade como está.
                 </InfoDica>
                 <div className="ml-auto flex gap-2">
@@ -1320,7 +1439,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
                   </button>
                   <button
                     onClick={() => setConfirmar("aplicar")}
-                    disabled={resumoMudancas.ganham + resumoMudancas.mudam === 0}
+                    disabled={resumoMudancas.ganham + resumoMudancas.mudam + bairrosMudam.bairros === 0}
                     className="inline-flex items-center gap-1 rounded-lg bg-violet-600 px-4 py-2 font-semibold text-white hover:bg-violet-700 disabled:opacity-40"
                   >
                     <Check className="h-4 w-4" /> Usar estes dias
@@ -1429,7 +1548,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
           <div className="grid grid-cols-1 gap-4 2xl:grid-cols-[1fr_20rem]">
             {/* Grade */}
             <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white dark:border-dark-border dark:bg-dark-bg-secondary">
-              <table className="border-separate border-spacing-0">
+              <table className="border-separate border-spacing-0 [&_td]:border-b [&_td]:border-r [&_td]:border-gray-100 [&_th]:border-b [&_th]:border-gray-200 dark:[&_td]:border-dark-border/40 dark:[&_th]:border-dark-border/60">
                 <thead>
                   <tr>
                     <th className="sticky left-0 z-20 bg-white px-2 py-2 text-left dark:bg-dark-bg-secondary">
@@ -1821,8 +1940,9 @@ const RoteiroDatasProgramadas: React.FC = () => {
                 </h4>
                 <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
                   {resumoMudancas.ganham + resumoMudancas.mudam} cidades de{" "}
-                  {cobradorNome} mudam de dia. As marcadas “não mexer”, os
-                  bairros com dia separado e as cidades sem cliente ficam como
+                  {cobradorNome} mudam de dia
+                  {bairrosMudam.bairros > 0 ? ` e ${bairrosMudam.bairros} bairros ganham ou trocam de dia` : ""}.
+                  As marcadas “não mexer”{dividirBairros ? "" : ", os bairros com dia separado"} e as cidades sem cliente ficam como
                   estão. Ainda não salva: você confere na grade e depois clica
                   em “Salvar alterações”.
                 </p>

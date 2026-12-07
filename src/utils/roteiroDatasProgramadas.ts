@@ -136,6 +136,61 @@ export const sugerirRoteiro = (
   return resultado;
 };
 
+/** Bairro com menos clientes que isto fica com os dias da cidade. */
+export const MIN_CLIENTES_BAIRRO = 5;
+
+/**
+ * Divide os dias de uma cidade entre os bairros (07/12/2026): cada dia cobre
+ * uma parte da cidade com um numero parecido de clientes. Bairro grande pode
+ * ficar com mais de um dia, mas nunca com todos. Bairro pequeno (menos de
+ * MIN_CLIENTES_BAIRRO) nao entra: continua com os dias da cidade, que
+ * tambem valem para cliente sem bairro.
+ * Retorna bairro -> dias (so os bairros que ganham dia separado).
+ */
+export const dividirPorBairros = (
+  diasCidade: number[],
+  bairros: { bairro: string; clientes: number }[],
+): Map<string, number[]> => {
+  const out = new Map<string, number[]>();
+  const dias = [...diasCidade].sort((a, b) => a - b);
+  const k = dias.length;
+  const grandes = bairros
+    .filter((b) => b.bairro && b.clientes >= MIN_CLIENTES_BAIRRO)
+    .sort((a, b) => b.clientes - a.clientes || a.bairro.localeCompare(b.bairro, "pt-BR"));
+  if (k < 2 || grandes.length < 2) return out;
+  const total = grandes.reduce((s, b) => s + b.clientes, 0);
+  const carga = dias.map(() => 0);
+  const distancia = (i: number, j: number) => {
+    const d = Math.abs(i - j);
+    return Math.min(d, k - d);
+  };
+  grandes.forEach((b, rank) => {
+    const q = Math.max(1, Math.min(k - 1, Math.round((b.clientes / total) * k)));
+    const usados = new Set<number>();
+    for (let j = 0; j < q; j++) {
+      // Dia menos cheio; entre parecidos, o mais perto de um ponto espalhado.
+      const alvo = Math.round((j * k) / q + rank * 0.618 * (k / q)) % k;
+      let melhor = -1;
+      let melhorNota = Infinity;
+      for (let i = 0; i < k; i++) {
+        if (usados.has(i)) continue;
+        const nota = carga[i] * 100 + distancia(i, alvo);
+        if (nota < melhorNota) {
+          melhorNota = nota;
+          melhor = i;
+        }
+      }
+      usados.add(melhor);
+      carga[melhor] += b.clientes / q;
+    }
+    out.set(
+      b.bairro,
+      [...usados].map((i) => dias[i]).sort((x, y) => x - y),
+    );
+  });
+  return out;
+};
+
 /** Visitas no dia programado: so conta visita de cidade/bairro com regra. */
 export const aderencia = (
   historico: VisitaFeita[],
