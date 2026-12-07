@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
+  CalendarX,
   Hourglass,
   ListChecks,
   Loader2,
@@ -8,6 +9,7 @@ import {
   ShieldAlert,
   Store,
   UserCheck,
+  X,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
@@ -58,6 +60,8 @@ import { fetchAllRows } from "../../utils/fetchAllRows";
 type Caso = Database["public"]["Tables"]["casos_gestor"]["Row"];
 
 type Ordem = "vencido" | "atraso" | "espera" | "tentativas";
+/** "recusar": so pedido de remarcacao (decidir_caso_gestor, 07/12). */
+type Decisao = "manter" | "spc" | "recusar";
 const ORDENS: { key: Ordem; label: string }[] = [
   { key: "vencido", label: "Maior vencido" },
   { key: "atraso", label: "Mais dias de atraso" },
@@ -100,7 +104,7 @@ const CasosGestor: React.FC = () => {
 
   // Decisao: uma linha (id) ou o lote ("lote").
   const [aberto, setAberto] = useState<string | null>(null);
-  const [acao, setAcao] = useState<"manter" | "spc">("manter");
+  const [acao, setAcao] = useState<Decisao>("manter");
   const [observacao, setObservacao] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [progresso, setProgresso] = useState<string | null>(null);
@@ -289,7 +293,7 @@ const CasosGestor: React.FC = () => {
   );
 
   // ---- decisao ----
-  const decidirUm = async (c: Caso, decisao: "manter" | "spc", obs: string) => {
+  const decidirUm = async (c: Caso, decisao: Decisao, obs: string) => {
     const { data, error } = await supabase.rpc("decidir_caso_gestor", {
       p_caso_id: c.id,
       p_decisao: decisao,
@@ -319,7 +323,9 @@ const CasosGestor: React.FC = () => {
       setAviso(
         acao === "spc"
           ? `${nome} saiu da carteira e foi para o SPC (Aguardando Jurídico).`
-          : remarcou
+          : acao === "recusar"
+            ? `Pedido de ${nome} recusado. A visita continua na data atual.`
+            : remarcou
             ? `${nome} continua na carteira. Remarcado para ${dataBR(c.nova_data)}.`
             : `${nome} continua na carteira.`,
       );
@@ -358,7 +364,7 @@ const CasosGestor: React.FC = () => {
     setSalvando(false);
   };
 
-  const abrirDecisao = (id: string, tipo: "manter" | "spc") => {
+  const abrirDecisao = (id: string, tipo: Decisao) => {
     setAberto(id);
     setAcao(tipo);
     setObservacao("");
@@ -380,7 +386,11 @@ const CasosGestor: React.FC = () => {
             : `${selecionados.size} clientes continuam com o cobrador. Remarcações pedidas são aplicadas.`
           : acao === "spc"
             ? "O cliente sai da carteira do cobrador e vai para Aguardando Jurídico. O agendamento dele é encerrado."
-            : c.motivo === "limite_remarcacao"
+            : acao === "recusar"
+              ? "O pedido é recusado e a visita continua na data atual."
+              : c.motivo === "fora_dia_programado"
+                ? `A visita é remarcada para ${dataBR(c.nova_data)}, fora das datas programadas.`
+                : c.motivo === "limite_remarcacao"
               ? `O cliente continua com o cobrador e o agendamento é remarcado para ${dataBR(c.nova_data)}.`
               : "O cliente continua com o cobrador, que segue tentando."}
       </p>
@@ -412,7 +422,9 @@ const CasosGestor: React.FC = () => {
           className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
             acao === "spc"
               ? "bg-red-600 hover:bg-red-700"
-              : "bg-teal-600 hover:bg-teal-700"
+              : acao === "recusar"
+                ? "bg-gray-600 hover:bg-gray-700"
+                : "bg-teal-600 hover:bg-teal-700"
           }`}
         >
           {salvando && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
@@ -422,7 +434,9 @@ const CasosGestor: React.FC = () => {
               : "Gravando…"
             : acao === "spc"
               ? "Confirmar SPC"
-              : "Confirmar"}
+              : acao === "recusar"
+                ? "Confirmar recusa"
+                : "Confirmar"}
         </button>
       </div>
     </div>
@@ -437,7 +451,8 @@ const CasosGestor: React.FC = () => {
         </h2>
         <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
           Mais de 3 remarcações seguidas ou 5 tentativas sem retorno. Decida:
-          continua na carteira ou vai para o SPC.
+          continua na carteira ou vai para o SPC. Remarcação fora das datas
+          programadas: autorize ou recuse.
         </p>
       </div>
 
@@ -553,6 +568,12 @@ const CasosGestor: React.FC = () => {
               >
                 <CalendarClock className="h-3 w-3" /> Remarcações
               </button>
+              <button
+                className={pilula(motivo === "fora_dia_programado")}
+                onClick={() => setMotivo("fora_dia_programado")}
+              >
+                <CalendarX className="h-3 w-3" /> Fora do dia
+              </button>
               <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
               <FiltroCobradores
                 contagem={porCobrador}
@@ -622,7 +643,9 @@ const CasosGestor: React.FC = () => {
                   {paginaItens.map((c) => {
                     const i = info.get(c.documento);
                     const espera = diasDesde(c.criado_em);
-                    const remarcacao = c.motivo === "limite_remarcacao";
+                    const foraDoDia = c.motivo === "fora_dia_programado";
+                    const remarcacao =
+                      c.motivo === "limite_remarcacao" || foraDoDia;
                     return (
                       <div
                         key={c.id}
@@ -661,14 +684,18 @@ const CasosGestor: React.FC = () => {
                                   className="inline-flex items-center gap-1 font-semibold text-amber-700 dark:text-amber-400"
                                   title={MOTIVO_CASO_LABEL[c.motivo] ?? c.motivo}
                                 >
-                                  {remarcacao ? (
+                                  {foraDoDia ? (
+                                    <CalendarX className="h-3.5 w-3.5" />
+                                  ) : remarcacao ? (
                                     <CalendarClock className="h-3.5 w-3.5" />
                                   ) : (
                                     <PhoneOff className="h-3.5 w-3.5" />
                                   )}
-                                  {remarcacao
-                                    ? `${c.quantidade}x remarcado`
-                                    : `${c.quantidade} sem retorno`}
+                                  {foraDoDia
+                                    ? "Fora do dia programado"
+                                    : remarcacao
+                                      ? `${c.quantidade}x remarcado`
+                                      : `${c.quantidade} sem retorno`}
                                 </span>
                                 <span>{nomePorId.get(c.collector_id) ?? "Cobrador"}</span>
                                 {i?.loja && (
@@ -719,7 +746,25 @@ const CasosGestor: React.FC = () => {
                                 esperando há {espera} {espera === 1 ? "dia" : "dias"}
                               </div>
                             </div>
-                            {aberto !== c.id && (
+                            {aberto !== c.id && foraDoDia && (
+                              <div className="flex gap-2 flex-shrink-0">
+                                <button
+                                  onClick={() => abrirDecisao(c.id, "manter")}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
+                                >
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                  Autorizar
+                                </button>
+                                <button
+                                  onClick={() => abrirDecisao(c.id, "recusar")}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-gray-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-gray-700"
+                                >
+                                  <X className="h-3.5 w-3.5" />
+                                  Recusar
+                                </button>
+                              </div>
+                            )}
+                            {aberto !== c.id && !foraDoDia && (
                               <div className="flex gap-2 flex-shrink-0">
                                 <button
                                   onClick={() => abrirDecisao(c.id, "manter")}
@@ -783,7 +828,9 @@ const CasosGestor: React.FC = () => {
                           ? "SPC"
                           : c.status === "encerrado"
                             ? "Encerrado"
-                            : "Mantido"}
+                            : c.status === "recusado"
+                              ? "Recusado"
+                              : "Mantido"}
                       </span>{" "}
                       ·{" "}
                       <button

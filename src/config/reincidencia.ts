@@ -72,4 +72,5 @@ export const HINT_PRAZO_REMARCACAO = "prazo_remarcacao";
 export const MOTIVO_CASO_LABEL: Record<string, string> = {
   limite_remarcacao: "Limite de remarcações",
   tentativas_sem_retorno: "Tentativas sem retorno",
+  fora_dia_programado: "Fora das datas programadas",
 };

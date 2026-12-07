@@ -1418,6 +1418,27 @@ export type Database = {
           },
         ];
       };
+      configuracoes_sistema: {
+        Row: {
+          atualizado_em: string;
+          atualizado_por: string | null;
+          chave: string;
+          valor: Json;
+        };
+        Insert: {
+          atualizado_em?: string;
+          atualizado_por?: string | null;
+          chave: string;
+          valor: Json;
+        };
+        Update: {
+          atualizado_em?: string;
+          atualizado_por?: string | null;
+          chave?: string;
+          valor?: Json;
+        };
+        Relationships: [];
+      };
       distribuicao_config: {
         Row: {
           atualizado_em: string;
@@ -3087,6 +3108,10 @@ export type Database = {
           p_type: string;
         };
         Returns: string;
+      };
+      definir_configuracao_sistema: {
+        Args: { p_chave: string; p_valor: Json };
+        Returns: Database["public"]["Tables"]["configuracoes_sistema"]["Row"];
       };
       decidir_caso_gestor: {
         Args: { p_caso_id: string; p_decisao: string; p_observacao?: string };

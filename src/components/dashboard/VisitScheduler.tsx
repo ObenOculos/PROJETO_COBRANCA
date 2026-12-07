@@ -37,9 +37,11 @@ import { DateValidationModal } from "../common/DateValidationModal";
 import ConfirmationModal from "../common/ConfirmationModal";
 import Pagination from "../common/Pagination";
 import {
+  diasProgramadosSeForaDoDia,
   getNextAllowedVisitDate,
   resolveAllowedConfigs,
 } from "../../utils/visitScheduling";
+import { useTravaDatasProgramadas } from "../../hooks/useTravaDatasProgramadas";
 import { PAYABLE_STATUSES } from "../../types/status";
 import { parseAndNormalizeDate } from "../../filters/dates";
 import { hasOpenBalance } from "../../filters/clientStatus";
@@ -97,6 +99,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     prefetchClientsData, // NOVO: Função de pré-carregamento
   } = useCollection();
   const { user } = useAuth();
+  // Trava das Datas Programadas (Configurações): só para o próprio cobrador
+  // externo; gestor agenda/remarca livre. O banco aplica o mesmo.
+  const { ligada: travaDatasProgramadas } = useTravaDatasProgramadas();
+  const aplicaTravaDias =
+    travaDatasProgramadas && user?.type === "collector";
 
   // ✅ CORREÇÃO: Refs para prevenir execuções duplicadas
   const prefetchInProgressRef = useRef(false);
@@ -1289,6 +1296,36 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         return;
       }
 
+      // ========== VALIDAÇÃO 4: DATAS PROGRAMADAS (trava ligada) ==========
+      // Cidade/bairro com dia cadastrado: só nesses dias. Sem dia cadastrado:
+      // livre.
+      if (aplicaTravaDias) {
+        const foraDoDia: string[] = [];
+        for (const client of selectedClientsData) {
+          const visitDate =
+            clientSchedules.get(client.document)?.date || selectedDate;
+          const dias = diasProgramadosSeForaDoDia(
+            visitDate,
+            client.city,
+            client.neighborhood,
+            allowedVisitDates,
+            effectiveCollectorId,
+          );
+          if (dias) {
+            foraDoDia.push(
+              `${client.client} (${client.city}${client.neighborhood ? ` — ${client.neighborhood}` : ""}): só dia(s) ${dias.join(", ")}`,
+            );
+          }
+        }
+        if (foraDoDia.length > 0) {
+          triggerNotification(
+            `❌ Fora das datas programadas:\n${foraDoDia.join("\n")}`,
+            "error",
+          );
+          return;
+        }
+      }
+
       setLoading(true);
       let successCount = 0;
       let errorCount = 0;
@@ -1902,8 +1939,28 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         rescheduleWarningCount,
       )
     : 0;
-  const remarcaVaiAoGestor =
+  const remarcaPorLimite =
     !isentoReincidencia && precisaAutorizacaoRemarcacao(remarcacoesFeitas);
+  // Datas Programadas (trava ligada): cidade/bairro gravados na visita, os
+  // mesmos que o banco usa em reagendar_visita; cai no cadastro do cliente
+  // se a visita não tiver.
+  const cidadeRemarcacao =
+    selectedVisitForReschedule?.clientCity || rescheduleClientData?.city;
+  const bairroRemarcacao = selectedVisitForReschedule?.clientCity
+    ? selectedVisitForReschedule.clientNeighborhood
+    : rescheduleClientData?.neighborhood;
+  const diasProgramadosRemarcacao =
+    aplicaTravaDias && selectedVisitForReschedule && rescheduleDate
+      ? diasProgramadosSeForaDoDia(
+          rescheduleDate,
+          cidadeRemarcacao,
+          bairroRemarcacao,
+          allowedVisitDates,
+          selectedVisitForReschedule.collectorId,
+        )
+      : null;
+  const remarcaForaDoDia = !!diasProgramadosRemarcacao;
+  const remarcaVaiAoGestor = remarcaPorLimite || remarcaForaDoDia;
   const maxDataRemarcacao =
     selectedVisitForReschedule && !isentoReincidencia
       ? dataMaxRemarcacao(selectedVisitForReschedule.scheduledDate)
@@ -3518,21 +3575,21 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         Nova Data *
                       </label>
                       {(() => {
-                        const clientData = rescheduleClientData;
                         // Datas permitidas por cobrador + bairro→cidade: usa a
-                        // regra do bairro do cliente se houver, senão a da cidade.
-                        const configs = clientData
+                        // regra do bairro se houver, senão a da cidade (mesma
+                        // cidade/bairro que a trava usa).
+                        const configs = cidadeRemarcacao
                           ? resolveAllowedConfigs(
                               allowedVisitDates,
-                              clientData.city,
-                              clientData.neighborhood,
+                              cidadeRemarcacao,
+                              bairroRemarcacao,
                               selectedVisitForReschedule?.collectorId,
                             )
                           : [];
                         const hasAllowedDate = configs.length > 0;
-                        const allowedDays = configs
-                          .map((d) => d.allowed_date)
-                          .sort((a, b) => a - b);
+                        const allowedDays = [
+                          ...new Set(configs.map((d) => d.allowed_date)),
+                        ].sort((a, b) => a - b);
 
                         return (
                           <>
@@ -3541,10 +3598,16 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 <Info className="h-4 w-4 mr-2 flex-shrink-0 mt-0.5" />
                                 <span>
                                   <strong>
-                                    Data(s) permitida(s) para {clientData?.city}
+                                    Data(s) programada(s) para {cidadeRemarcacao}
+                                    {bairroRemarcacao &&
+                                    configs.some((c) => c.neighborhood)
+                                      ? ` — ${bairroRemarcacao}`
+                                      : ""}
                                     :
                                   </strong>{" "}
                                   dia(s) {allowedDays.join(", ")} de cada mês
+                                  {aplicaTravaDias &&
+                                    ". Fora desses dias, a remarcação vai para o gestor autorizar."}
                                 </span>
                               </div>
                             )}
@@ -3608,7 +3671,23 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   </div>
 
                   {/* Item 83: no limite, a remarcacao vira pedido ao gestor. */}
-                  {remarcaVaiAoGestor ? (
+                  {remarcaForaDoDia && !remarcaPorLimite ? (
+                    <div className="mt-4 p-3 bg-amber-50 border border-amber-300 rounded-2xl flex items-start gap-2">
+                      <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
+                      <div className="text-xs text-amber-800">
+                        <p className="font-semibold mb-1">
+                          Fora das datas programadas de {cidadeRemarcacao}
+                        </p>
+                        <p>
+                          Os dias programados são{" "}
+                          {diasProgramadosRemarcacao?.join(", ")} de cada mês.
+                          Para remarcar em outro dia, o pedido vai para o
+                          gestor autorizar. A visita atual continua até ele
+                          decidir.
+                        </p>
+                      </div>
+                    </div>
+                  ) : remarcaVaiAoGestor ? (
                     <div className="mt-4 p-3 bg-amber-50 border border-amber-300 rounded-2xl flex items-start gap-2">
                       <AlertTriangle className="h-5 w-5 text-amber-600 flex-shrink-0 mt-0.5" />
                       <div className="text-xs text-amber-800">

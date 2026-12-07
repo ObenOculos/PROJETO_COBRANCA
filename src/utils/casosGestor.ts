@@ -3,7 +3,10 @@ import { supabase } from "../lib/supabase";
 // Chamadas do item 83 (clientes reincidentes) -- regras e numeros em
 // config/reincidencia.ts e na migration 20261118000003.
 
-export type MotivoCasoGestor = "limite_remarcacao" | "tentativas_sem_retorno";
+export type MotivoCasoGestor =
+  | "limite_remarcacao"
+  | "tentativas_sem_retorno"
+  | "fora_dia_programado";
 
 /** HINT do RAISE do banco (PostgREST devolve em `hint`). */
 export const hintDoErro = (err: unknown): string | undefined =>

@@ -35,6 +35,33 @@ export const resolveAllowedConfigs = (
 };
 
 /**
+ * Trava das Datas Programadas: se a data (YYYY-MM-DD) cai fora dos dias
+ * cadastrados para a cidade/bairro do cliente, devolve esses dias (para a
+ * mensagem); dentro deles, ou sem dia cadastrado, devolve null (livre).
+ * Espelho de visita_fora_dia_programado (migration 20261207000001), sem a
+ * chave liga/desliga, que fica com quem chama.
+ */
+export const diasProgramadosSeForaDoDia = (
+  date: string,
+  city: string | null | undefined,
+  neighborhood: string | null | undefined,
+  allowedDates: AllowedVisitDate[],
+  collectorId?: string,
+): number[] | null => {
+  if (!date || !city) return null;
+  const dias = [
+    ...new Set(
+      resolveAllowedConfigs(allowedDates, city, neighborhood, collectorId).map(
+        (c) => Number(c.allowed_date),
+      ),
+    ),
+  ].sort((a, b) => a - b);
+  if (dias.length === 0) return null;
+  const dia = Number(date.slice(8, 10));
+  return dias.includes(dia) ? null : dias;
+};
+
+/**
  * Calcula a próxima data permitida para visita baseado nas configurações de
  * allowed_visit_dates.
  * @param city - Cidade do cliente

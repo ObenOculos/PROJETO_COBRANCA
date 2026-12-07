@@ -38,6 +38,7 @@ const abaResumoLeve = (aba: AbaResumoGeral): boolean =>
 import DailyCashReport from "./DailyCashReport";
 import AbaPedidosGestor from "./AbaPedidosGestor";
 import AcordoConfiguracaoPadrao from "./AcordoConfiguracaoPadrao";
+import ConfiguracaoAgendamento from "./ConfiguracaoAgendamento";
 import CarteiraDistribuicao from "./CarteiraDistribuicao";
 import MaioresDevedores from "./MaioresDevedores";
 import TabTransition from "../common/TabTransition";
@@ -183,11 +184,15 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   };
 
   // Abas de Configuracoes Gerais (reuniao 16/11, item 9).
-  type ConfigView = "usuarios" | "acordos" | "upload";
+  type ConfigView = "usuarios" | "acordos" | "agendamento" | "upload";
   const [configView, setConfigView] = useState<ConfigView>(() => {
     try {
       const saved = localStorage.getItem("managerConfigView");
-      return saved === "acordos" || saved === "upload" ? saved : "usuarios";
+      return saved === "acordos" ||
+        saved === "agendamento" ||
+        saved === "upload"
+        ? saved
+        : "usuarios";
     } catch {
       return "usuarios";
     }
@@ -720,6 +725,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
         }[] = [
           { id: "usuarios", icon: Users, label: "Usuários" },
           { id: "acordos", icon: FileSignature, label: "Acordos" },
+          { id: "agendamento", icon: CalendarClock, label: "Agendamento" },
           { id: "upload", icon: CloudUpload, label: "Upload de Dados" },
         ];
         return (
@@ -752,6 +758,8 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
               />
             ) : configView === "acordos" ? (
               <AcordoConfiguracaoPadrao />
+            ) : configView === "agendamento" ? (
+              <ConfiguracaoAgendamento />
             ) : (
               <DatabaseUpload />
             )}
