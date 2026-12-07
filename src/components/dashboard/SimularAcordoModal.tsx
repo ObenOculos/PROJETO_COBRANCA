@@ -7,9 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Copy,
   Handshake,
-  MessageCircle,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -50,7 +48,12 @@ import {
 } from "../../services/pedidosDesconto";
 import type { SimulacaoAcordo } from "./AcordoModal";
 import SeletorData from "../common/SeletorData";
-import { abrirWhatsApp } from "../../utils/whatsapp";
+import EnviarPdfWhatsApp, { BaixarPdf } from "../common/EnviarPdfWhatsApp";
+import { resolverCredorAcordo } from "../../utils/credorAcordo";
+import {
+  gerarResumoAcordoPdf,
+  nomeArquivoResumoAcordo,
+} from "../../utils/termoAcordo";
 
 /**
  * Simular acordo (01/12): tela unica para o cobrador mostrar ao cliente
@@ -84,7 +87,7 @@ const SimularAcordoModal: React.FC<{
   /** Ausente = quem simula nao pode criar acordo (so simula e copia). */
   onFecharAcordo?: (simulacao: SimulacaoAcordo) => void;
 }> = ({ client, onClose, onFecharAcordo }) => {
-  const { acordoConfiguracaoPadrao } = useCollection();
+  const { acordoConfiguracaoPadrao, cadastroCredor } = useCollection();
   const { user } = useAuth();
   const hoje = todayLocalStr();
   const isGestor = user?.type === "manager";
@@ -311,16 +314,24 @@ const SimularAcordoModal: React.FC<{
     return linhas.filter(Boolean).join("\n");
   }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nParcelas, periodicidade, primeiraData, hoje, acrescimoTotal, totalComAcrescimo, regraAcrescimo.aPartirParcela]);
 
-  const [copiado, setCopiado] = useState(false);
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
-  const copiar = async () => {
-    try {
-      await navigator.clipboard.writeText(textoCliente);
-      setCopiado(true);
-      setTimeout(() => setCopiado(false), 2000);
-    } catch (e) {
-      console.error("Não foi possível copiar:", e);
-    }
+  // PDF da proposta (padrao 07/12: Simulacao, Extrato e Acordo) -- o mesmo
+  // "Resumo do Acordo" informativo do Fazer acordo, com os valores finais
+  // (acrescimo de parcelamento incluido).
+  const gerarPdfProposta = async () => {
+    const pdf = await gerarResumoAcordoPdf({
+      devedor: { nome: client.client, documento: client.document },
+      empresa: resolverCredorAcordo(cadastroCredor, loja || null),
+      totalNegociado: totalComAcrescimo,
+      parcelas: cronogramaFinal.map((p) => ({
+        numero: p.numero,
+        valor: p.valor,
+        data: p.data,
+      })),
+      formaPagamentoParcelas: "",
+      pixCopiaECola: "",
+    });
+    return { blob: pdf.output("blob"), nomeArquivo: nomeArquivoResumoAcordo(client.client) };
   };
 
   const fechar = () => {
@@ -738,31 +749,19 @@ const SimularAcordoModal: React.FC<{
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={copiar}
+                {/* Padrao PDF (07/12): baixar + WhatsApp com PDF e texto. */}
+                <BaixarPdf
+                  aparencia="quadrado"
+                  gerar={gerarPdfProposta}
                   disabled={!textoCliente}
-                  aria-label="Copiar para o cliente"
-                  title="Copia a proposta em texto para mandar ao cliente"
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text disabled:opacity-40"
-                >
-                  {copiado ? <Check className="h-5 w-5 text-green-600" /> : <Copy className="h-5 w-5" />}
-                </button>
-                {/* Proposta direto no WhatsApp do cliente (07/12). */}
-                <button
-                  type="button"
-                  onClick={() => abrirWhatsApp(telefoneCliente, textoCliente)}
-                  disabled={!textoCliente || !telefoneCliente}
-                  aria-label="Enviar pelo WhatsApp"
-                  title={
-                    telefoneCliente
-                      ? "Abre o WhatsApp do cliente com a proposta escrita"
-                      : "Cliente sem telefone cadastrado"
-                  }
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-green-600 text-white hover:bg-green-700 disabled:opacity-40"
-                >
-                  <MessageCircle className="h-5 w-5" />
-                </button>
+                />
+                <EnviarPdfWhatsApp
+                  aparencia="quadrado"
+                  gerar={gerarPdfProposta}
+                  telefone={telefoneCliente}
+                  texto={textoCliente}
+                  disabled={!textoCliente}
+                />
                 {onFecharAcordo && (
                   <button
                     type="button"

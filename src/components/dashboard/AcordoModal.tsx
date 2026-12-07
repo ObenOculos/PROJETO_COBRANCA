@@ -17,7 +17,6 @@ import {
   Hourglass,
   Send,
   CalendarDays,
-  Check,
   ChevronRight,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -60,6 +59,7 @@ import {
   razaoSocialDistinta,
 } from "../../utils/clienteNome";
 import { abrirWhatsApp } from "../../utils/whatsapp";
+import EnviarPdfWhatsApp, { BaixarPdf } from "../common/EnviarPdfWhatsApp";
 import SeletorData from "../common/SeletorData";
 import {
   buscarPedidoDescontoAcordo,
@@ -666,17 +666,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     ];
     return linhas.filter(Boolean).join("\n");
   }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje]);
-  const [propostaCopiada, setPropostaCopiada] = useState(false);
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
-  const copiarProposta = async () => {
-    try {
-      await navigator.clipboard.writeText(textoProposta);
-      setPropostaCopiada(true);
-      setTimeout(() => setPropostaCopiada(false), 2000);
-    } catch (e) {
-      console.error("Não foi possível copiar:", e);
-    }
-  };
 
   // Depois de criar (cobrador, 01/12): tela "Acordo criado" que lembra de
   // mandar ao financeiro -- WhatsApp com o resumo, Termo para compartilhar
@@ -1019,38 +1009,25 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // "Mini-acordo": PDF curto do RASCUNHO (acordo ainda nao existe nesta
   // etapa) pra mandar pro cliente antes/durante a cobranca da entrada --
   // nao substitui o Termo de Acordo oficial, que so sai depois de criado.
-  const [gerandoResumoPdf, setGerandoResumoPdf] = useState(false);
-
-  const handleSalvarResumoPdf = async () => {
-    setGerandoResumoPdf(true);
-    try {
-      const pdf = await gerarResumoAcordoPdf({
-        devedor: { nome: nomeDevedor, documento: client.document },
-        empresa: credor,
-        totalNegociado: totalComAcrescimo,
-        parcelas: parcelasFinais.map((p) => ({
-          numero: p.numero,
-          valor: p.valor,
-          data: p.data,
-        })),
-        formaPagamentoParcelas,
-        pixCopiaECola,
-      });
-      pdf.save(nomeArquivoResumoAcordo(client.client));
-    } catch (err) {
-      console.error("Erro ao gerar PDF do resumo do acordo:", err);
-      setError("Falha ao gerar o PDF do resumo. Tente novamente.");
-    } finally {
-      setGerandoResumoPdf(false);
-    }
+  // PDF da proposta (padrao 07/12: Simulacao, Extrato e Acordo).
+  const gerarPdfProposta = async () => {
+    const pdf = await gerarResumoAcordoPdf({
+      devedor: { nome: nomeDevedor, documento: client.document },
+      empresa: credor,
+      totalNegociado: totalComAcrescimo,
+      parcelas: parcelasFinais.map((p) => ({
+        numero: p.numero,
+        valor: p.valor,
+        data: p.data,
+      })),
+      formaPagamentoParcelas,
+      pixCopiaECola,
+    });
+    return { blob: pdf.output("blob"), nomeArquivo: nomeArquivoResumoAcordo(client.client) };
   };
 
-  const handleEnviarWhatsApp = () => {
-    const phone = (client.mobile || client.phone || "").replace(/\D/g, "");
-    if (!phone) {
-      setError("Este cliente não tem telefone cadastrado.");
-      return;
-    }
+  /** Texto que vai junto do PDF no WhatsApp (etapa da entrada, com Pix). */
+  const mensagemResumoAcordo = () => {
     const linhasParcelas = parcelasFinais
       .map(
         (p) =>
@@ -1064,7 +1041,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       (pixCopiaECola
         ? `Pix para pagar a entrada (${formatCurrency(valorEntrada)}):\n${pixCopiaECola}`
         : `A entrada (${formatCurrency(valorEntrada)}) será combinada diretamente.`);
-    abrirWhatsApp(phone, mensagem);
+    return mensagem;
   };
 
   if (criado) {
@@ -1818,30 +1795,20 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 </div>
               )}
 
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={handleSalvarResumoPdf}
-                  disabled={gerandoResumoPdf}
-                  className="flex-1 px-3 py-2.5 border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text text-sm font-bold rounded-xl hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  <FileDown className="w-4 h-4" />
-                  {gerandoResumoPdf ? "Gerando..." : "Salvar PDF"}
-                </button>
-                <button
-                  type="button"
-                  onClick={handleEnviarWhatsApp}
-                  className="flex-1 px-3 py-2.5 border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text text-sm font-bold rounded-xl hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary transition-all flex items-center justify-center gap-2"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  Enviar por WhatsApp
-                </button>
+              {/* Padrao PDF (07/12): baixar + WhatsApp com o PDF e o texto
+                  (com o Pix da entrada). */}
+              <div className="flex items-center gap-2">
+                <BaixarPdf gerar={gerarPdfProposta} rotulo="Baixar resumo em PDF" />
+                <EnviarPdfWhatsApp
+                  gerar={gerarPdfProposta}
+                  telefone={telefoneCliente}
+                  texto={mensagemResumoAcordo()}
+                  rotulo="Enviar resumo pelo WhatsApp"
+                />
               </div>
               <p className="text-[11px] text-gray-400 -mt-2">
                 O resumo em PDF é informativo (mini-acordo) — o Termo de
-                Acordo oficial é gerado depois de criar o acordo. O WhatsApp
-                envia um texto com o resumo e o código Pix; o PDF não vai
-                anexado automaticamente.
+                Acordo oficial é gerado depois de criar o acordo.
               </p>
 
               <label className="flex items-start gap-3 p-3 bg-green-50 dark:bg-dark-bg-tertiary border border-green-100 dark:border-dark-border rounded-xl cursor-pointer">
@@ -1902,37 +1869,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </>
                 )}
               </div>
+              {/* Padrao PDF (07/12, igual Simulacao e Extrato). */}
               {step >= 3 && textoProposta && (
-                <button
-                  type="button"
-                  onClick={() => void copiarProposta()}
-                  title="Copia a proposta em texto para mandar ao cliente"
-                  className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-gray-500 hover:text-gray-800 dark:text-dark-text-secondary"
-                >
-                  {propostaCopiada ? (
-                    <Check className="h-3.5 w-3.5 text-green-600" />
-                  ) : (
-                    <Copy className="h-3.5 w-3.5" />
-                  )}
-                  {propostaCopiada ? "Copiado" : "Copiar proposta"}
-                </button>
-              )}
-              {/* Proposta direto no WhatsApp do cliente (07/12). */}
-              {step >= 3 && textoProposta && (
-                <button
-                  type="button"
-                  onClick={() => abrirWhatsApp(telefoneCliente, textoProposta)}
-                  disabled={!telefoneCliente}
-                  title={
-                    telefoneCliente
-                      ? "Abre o WhatsApp do cliente com a proposta escrita"
-                      : "Cliente sem telefone cadastrado"
-                  }
-                  className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-green-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-green-700 disabled:opacity-40"
-                >
-                  <MessageCircle className="h-3.5 w-3.5" />
-                  WhatsApp
-                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <BaixarPdf gerar={gerarPdfProposta} />
+                  <EnviarPdfWhatsApp
+                    gerar={gerarPdfProposta}
+                    telefone={telefoneCliente}
+                    texto={textoProposta}
+                  />
+                </div>
               )}
             </div>
           )}

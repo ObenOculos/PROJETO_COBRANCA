@@ -73,3 +73,49 @@ export const abrirWhatsApp = (telefone: string, mensagem?: string): void => {
     aba.focus();
   }
 };
+
+/**
+ * Manda um PDF pelo WhatsApp (padrao do app, 07/12: Simulacao, Extrato e
+ * Acordo). O WhatsApp nao aceita anexo por link, entao:
+ *  - celular (ou navegador que compartilha arquivo): abre o "Compartilhar"
+ *    do aparelho ja com o PDF e o texto -- escolhe WhatsApp e o contato;
+ *  - computador: baixa o PDF e abre a conversa do cliente com o texto; o
+ *    arquivo se anexa arrastando da barra de downloads.
+ * Devolve o que aconteceu para a tela avisar.
+ */
+export const enviarPdfPeloWhatsApp = async ({
+  blob,
+  nomeArquivo,
+  telefone,
+  texto,
+}: {
+  blob: Blob;
+  nomeArquivo: string;
+  telefone: string;
+  texto: string;
+}): Promise<"compartilhado" | "baixado" | "cancelado"> => {
+  const arquivo = new File([blob], nomeArquivo, { type: "application/pdf" });
+  if (
+    ehCelular() &&
+    typeof navigator.canShare === "function" &&
+    navigator.canShare({ files: [arquivo] })
+  ) {
+    try {
+      await navigator.share({ files: [arquivo], text: texto });
+      return "compartilhado";
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return "cancelado";
+      console.warn("Compartilhar o PDF falhou; baixando:", e);
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = nomeArquivo;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  if (telefone) abrirWhatsApp(telefone, texto);
+  return "baixado";
+};

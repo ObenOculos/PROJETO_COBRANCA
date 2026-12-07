@@ -71,6 +71,7 @@ import {
   gerarExtratoDividaPdf,
   nomeArquivoExtratoDivida,
 } from "../../utils/extratoDividaPdf";
+import EnviarPdfWhatsApp from "../common/EnviarPdfWhatsApp";
 import { resolverCredorAcordo } from "../../utils/credorAcordo";
 import {
   USER_TYPE_LABELS,
@@ -737,6 +738,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Extrato da divida (02/12): para todos, quando ha algo em aberto.
   const mostrarExtrato = !!acordoAtivo || hasRealPendingValue;
   const [gerandoExtrato, setGerandoExtrato] = useState(false);
+  const gerarPdfExtrato = async () => {
+    const extrato = montarExtratoDivida(
+      { document: clientGroup.document, sales: clientSales },
+      acordoAtivoOverdueMap,
+    );
+    return gerarExtratoDividaPdf({
+      devedor: { nome: clientGroup.client, documento: clientGroup.document },
+      empresa: resolverCredorAcordo(cadastroCredor, extrato.lojaPrincipal),
+      extrato,
+    });
+  };
+  const telefoneCliente = (clientGroup.mobile || clientGroup.phone || "").replace(/\D/g, "");
   const abrirExtrato = async () => {
     if (gerandoExtrato) return;
     setGerandoExtrato(true);
@@ -744,15 +757,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     // aberto depois. Sem aba (bloqueado/celular), baixa o arquivo.
     const aba = window.open("", "_blank");
     try {
-      const extrato = montarExtratoDivida(
-        { document: clientGroup.document, sales: clientSales },
-        acordoAtivoOverdueMap,
-      );
-      const pdf = await gerarExtratoDividaPdf({
-        devedor: { nome: clientGroup.client, documento: clientGroup.document },
-        empresa: resolverCredorAcordo(cadastroCredor, extrato.lojaPrincipal),
-        extrato,
-      });
+      const pdf = await gerarPdfExtrato();
       if (aba) {
         aba.location.href = String(pdf.output("bloburl"));
       } else {
@@ -784,6 +789,19 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           <FileText className="h-4 w-4 text-gray-500" />
           {gerandoExtrato ? "Gerando extrato…" : "Extrato da dívida"}
         </button>
+      )}
+      {/* Padrao PDF no WhatsApp (07/12), igual Simulacao e Acordo. */}
+      {mostrarExtrato && (
+        <EnviarPdfWhatsApp
+          aparencia="menu"
+          rotulo="Extrato pelo WhatsApp"
+          telefone={telefoneCliente}
+          texto={`Olá ${clientGroup.client}, segue o extrato atualizado da sua dívida (valores de hoje).`}
+          gerar={async () => ({
+            blob: (await gerarPdfExtrato()).output("blob"),
+            nomeArquivo: nomeArquivoExtratoDivida(clientGroup.client),
+          })}
+        />
       )}
       {temRecebido && (
         <button

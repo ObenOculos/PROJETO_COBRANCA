@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { createPortal } from "react-dom";
-import { AlertCircle, X } from "lucide-react";
+import { AlertCircle, CheckCircle2, X } from "lucide-react";
 
 /**
  * Aviso de erro que desce do topo da tela (toast), por cima de modais e
@@ -13,10 +13,13 @@ export default function AvisoTopo({
   mensagem,
   onFechar,
   duracaoMs = 6000,
+  tipo = "erro",
 }: {
   mensagem: string | null | undefined;
   onFechar: () => void;
   duracaoMs?: number;
+  /** "info" (07/12): aviso verde de que algo deu certo / o que fazer agora. */
+  tipo?: "erro" | "info";
 }) {
   useEffect(() => {
     if (!mensagem) return;
@@ -28,15 +31,24 @@ export default function AvisoTopo({
   }, [mensagem, duracaoMs]);
 
   if (!mensagem) return null;
+  const info = tipo === "info";
 
   return createPortal(
     <div className="pointer-events-none fixed inset-x-0 top-4 z-[140] flex justify-center px-4">
       <div
         key={mensagem}
-        role="alert"
-        className="pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-xl border border-red-200 bg-white px-4 py-3 text-sm text-red-700 shadow-xl animate-in fade-in slide-in-from-top-4 duration-200 dark:border-red-900/60 dark:bg-dark-bg-secondary dark:text-red-300"
+        role={info ? "status" : "alert"}
+        className={`pointer-events-auto flex w-full max-w-md items-start gap-2.5 rounded-xl border bg-white px-4 py-3 text-sm shadow-xl animate-in fade-in slide-in-from-top-4 duration-200 dark:bg-dark-bg-secondary ${
+          info
+            ? "border-green-200 text-green-800 dark:border-green-900/60 dark:text-green-300"
+            : "border-red-200 text-red-700 dark:border-red-900/60 dark:text-red-300"
+        }`}
       >
-        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+        {info ? (
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+        ) : (
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+        )}
         <span className="flex-1">{mensagem}</span>
         <button
           type="button"
