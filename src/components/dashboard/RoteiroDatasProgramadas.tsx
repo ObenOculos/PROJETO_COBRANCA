@@ -1167,7 +1167,9 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   </button>
                 ) : (
                   <span className="text-gray-400">
-                    Para dividir os bairros entre os dias, a cidade precisa ter 2 dias ou mais.
+                    {diasCidade.length === 1
+                      ? `${c.cidade} tem só o dia ${diasCidade[0]}. Clique em mais um dia na linha da cidade, acima, para poder dividir os bairros.`
+                      : `${c.cidade} ainda não tem dia. Marque 2 dias ou mais na linha da cidade, acima, para poder dividir os bairros.`}
                   </span>
                 )}
               </td>
