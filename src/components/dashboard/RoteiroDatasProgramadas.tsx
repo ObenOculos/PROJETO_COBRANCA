@@ -382,13 +382,15 @@ const RoteiroDatasProgramadas: React.FC = () => {
     return [...s].sort((a, b) => a.localeCompare(b, "pt-BR"));
   }, [regrasCobrador, cidadesCarteira]);
 
+  // Cor fixa (07/12): ordem alfabetica de todas as cidades do cobrador, que
+  // nao muda com filtro nem ordenacao.
   const corDe = useMemo(() => {
-    const m = new Map<string, string>();
-    [...ordenadas.map((c) => c.cidade), ...orfas].forEach((c, i) =>
-      m.set(c, CORES[i % CORES.length]),
-    );
+    const todas = [
+      ...new Set([...carteira.map((c) => c.cidade), ...regrasSalvas.map((r) => r.city)]),
+    ].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    const m = new Map(todas.map((c, i) => [c, CORES[i % CORES.length]]));
     return (c: string) => m.get(c) ?? "#64748b";
-  }, [ordenadas, orfas]);
+  }, [carteira, regrasSalvas]);
 
   /** Cidade tem algum dia (dela ou de algum bairro)? */
   const temDia = useCallback(
