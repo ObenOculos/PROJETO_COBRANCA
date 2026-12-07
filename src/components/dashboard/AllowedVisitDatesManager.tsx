@@ -14,9 +14,12 @@ import {
   Plus,
   Info,
   Building2,
+  Download,
 } from "lucide-react";
+import * as XLSX from "xlsx";
 import { dataCache } from "../../utils/cache";
 import { distinctSorted } from "../../filters/facets";
+import { todayLocalStr } from "../../config/visitStatus";
 
 // Classes reaproveitadas do padrao visual do sistema (ver FilterPanel), com dark
 // mode, para manter a tela consistente com o restante do app.
@@ -711,6 +714,92 @@ const AllowedVisitDatesManager: React.FC = () => {
 
   const isAllView = filters.collector === "all";
 
+  // Exporta as datas do cobrador do passo 1 ("Todos" = todos). São dias do mês
+  // (regra que se repete todo mês), não datas de um mês específico.
+  // Aba "Por cidade": cobrador + cidade + bairro com os dias juntos.
+  // Aba "Por dia": roteiro do mês (dia → cidades/bairros) por cobrador.
+  const handleExportExcel = () => {
+    if (filteredAllowedDates.length === 0) return;
+    const cmp = (a: string, b: string) => a.localeCompare(b, "pt-BR");
+
+    const porLocal = new Map<
+      string,
+      { cobrador: string; cidade: string; bairro: string; dias: number[] }
+    >();
+    const porDia = new Map<
+      string,
+      { cobrador: string; dia: number; locais: Set<string> }
+    >();
+
+    filteredAllowedDates.forEach((d) => {
+      const cobrador = collectorName(d.collector_id);
+      const dia = Number(d.allowed_date);
+      const bairro = d.neighborhood || "";
+
+      const kLocal = `${cobrador}|${d.city}|${bairro}`;
+      if (!porLocal.has(kLocal))
+        porLocal.set(kLocal, { cobrador, cidade: d.city, bairro, dias: [] });
+      porLocal.get(kLocal)!.dias.push(dia);
+
+      const kDia = `${cobrador}|${dia}`;
+      if (!porDia.has(kDia))
+        porDia.set(kDia, { cobrador, dia, locais: new Set() });
+      porDia
+        .get(kDia)!
+        .locais.add(bairro ? `${d.city} — ${bairro}` : d.city);
+    });
+
+    const linhasLocal = [...porLocal.values()]
+      .sort(
+        (a, b) =>
+          cmp(a.cobrador, b.cobrador) ||
+          cmp(a.cidade, b.cidade) ||
+          cmp(a.bairro, b.bairro),
+      )
+      .map((r) => {
+        const dias = [...new Set(r.dias)].sort((a, b) => a - b);
+        return {
+          Cobrador: r.cobrador,
+          Cidade: r.cidade,
+          Bairro: r.bairro || "(cidade inteira)",
+          "Dias do mês": dias.join(", "),
+          "Qtd. dias": dias.length,
+        };
+      });
+
+    const linhasDia = [...porDia.values()]
+      .sort((a, b) => cmp(a.cobrador, b.cobrador) || a.dia - b.dia)
+      .map((r) => ({
+        Cobrador: r.cobrador,
+        "Dia do mês": r.dia,
+        "Cidades / bairros": [...r.locais].sort(cmp).join("; "),
+      }));
+
+    const wsLocal = XLSX.utils.json_to_sheet(linhasLocal);
+    wsLocal["!cols"] = [
+      { wch: 28 },
+      { wch: 24 },
+      { wch: 24 },
+      { wch: 40 },
+      { wch: 10 },
+    ];
+    const wsDia = XLSX.utils.json_to_sheet(linhasDia);
+    wsDia["!cols"] = [{ wch: 28 }, { wch: 11 }, { wch: 70 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsLocal, "Por cidade");
+    XLSX.utils.book_append_sheet(wb, wsDia, "Por dia");
+
+    const nome = isAllView
+      ? "Todos"
+      : collectorName(filters.collector)
+          .normalize("NFD")
+          .replace(/[̀-ͯ]/g, "")
+          .replace(/[^A-Za-z0-9]+/g, "_")
+          .replace(/^_+|_+$/g, "");
+    XLSX.writeFile(wb, `Datas_Programadas_${nome}_${todayLocalStr()}.xlsx`);
+  };
+
   return (
     <div>
       {/* Cabeçalho */}
@@ -728,13 +817,30 @@ const AllowedVisitDatesManager: React.FC = () => {
             </p>
           </div>
         </div>
-        <button
-          onClick={openCalendarModal}
-          className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 shadow-sm transition-colors shrink-0"
-        >
-          <CalendarIcon className="w-4 h-4" />
-          <span>Ver calendário</span>
-        </button>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            onClick={handleExportExcel}
+            disabled={filteredAllowedDates.length === 0}
+            title={
+              filteredAllowedDates.length === 0
+                ? "Nenhuma data cadastrada para exportar"
+                : isAllView
+                  ? "Exportar as datas de todos os cobradores"
+                  : `Exportar as datas de ${collectorName(filters.collector)}`
+            }
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-white dark:bg-dark-bg-secondary border border-gray-200 dark:border-dark-border text-gray-700 dark:text-dark-text text-sm font-semibold rounded-xl hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <Download className="w-4 h-4" />
+            <span>Exportar Excel</span>
+          </button>
+          <button
+            onClick={openCalendarModal}
+            className="flex items-center justify-center gap-2 px-4 py-2 bg-blue-600 text-white text-sm font-semibold rounded-xl hover:bg-blue-700 shadow-sm transition-colors"
+          >
+            <CalendarIcon className="w-4 h-4" />
+            <span>Ver calendário</span>
+          </button>
+        </div>
       </div>
 
       {error && (
