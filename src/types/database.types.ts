@@ -2047,6 +2047,7 @@ export type Database = {
           recebido_antes: number | null;
           recebido_depois: number | null;
           registrado_em: string;
+          registrado_por_id: string | null;
           sale_payment_id: string | null;
         };
         Insert: {
@@ -2063,6 +2064,7 @@ export type Database = {
           recebido_antes?: number | null;
           recebido_depois?: number | null;
           registrado_em?: string;
+          registrado_por_id?: string | null;
           sale_payment_id?: string | null;
         };
         Update: {
@@ -2079,6 +2081,7 @@ export type Database = {
           recebido_antes?: number | null;
           recebido_depois?: number | null;
           registrado_em?: string;
+          registrado_por_id?: string | null;
           sale_payment_id?: string | null;
         };
         Relationships: [

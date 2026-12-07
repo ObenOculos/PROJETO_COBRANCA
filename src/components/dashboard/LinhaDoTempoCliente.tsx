@@ -181,6 +181,31 @@ const mesAno = (ms: number): string =>
     .toLocaleDateString("pt-BR", { month: "long", year: "numeric" })
     .replace(/^\w/, (c) => c.toUpperCase());
 
+/** Alteracoes de saldo que nao vieram de um pagamento do app. */
+const ORIGENS_BAIXA = new Set([
+  "erp_ou_manual",
+  "ciclone",
+  "script",
+  "edicao_app",
+  "edicao_banco",
+]);
+
+/**
+ * Registro antigo ('erp_ou_manual', antes de 07/12/2026, sem distinguir
+ * Ciclone de edicao manual): no horario de uma rodada do sincronismo do
+ * Ciclone (5h, 8h30, 12h e 17h, ate 10 min depois) e quase certamente ele.
+ */
+const rodadaCiclone = (iso: string): string | null => {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  const min = d.getHours() * 60 + d.getMinutes();
+  const rodadas = [5 * 60, 8 * 60 + 30, 12 * 60, 17 * 60];
+  const r = rodadas.find((ini) => min >= ini && min <= ini + 10);
+  if (r === undefined) return null;
+  const h = Math.floor(r / 60);
+  return r % 60 ? `${h}h${r % 60}` : `${h}h`;
+};
+
 const delta = (antes: number | null, depois: number | null) =>
   round2((depois ?? 0) - (antes ?? 0));
 
@@ -692,9 +717,29 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       // Baixa do ERP: o app grava "renegociado/agrupado/cancelado" como
       // recebido 0 e desconto = valor. Isso NAO e estorno de pagamento --
       // diz o motivo pela situacao atual das parcelas.
-      let tituloErp = "Baixa pelo ERP ou edição manual";
+      let tituloErp = "Saldo da parcela alterado";
       let explicacao: string | null = null;
-      if (primeira.origem === "erp_ou_manual") {
+      // Quem fez: Ciclone, script, edicao no app (com o nome) ou no banco.
+      let quemFez: string | null = null;
+      if (ORIGENS_BAIXA.has(primeira.origem)) {
+        if (primeira.origem === "ciclone") {
+          quemFez = "Atualização automática do Ciclone";
+        } else if (primeira.origem === "script") {
+          quemFez = "Atualização automática (outro script)";
+        } else if (primeira.origem === "edicao_app") {
+          quemFez = `Edição manual no app${
+            primeira.registrado_por_id
+              ? ` por ${nome(primeira.registrado_por_id) ?? "usuário"}`
+              : ""
+          }`;
+        } else if (primeira.origem === "edicao_banco") {
+          quemFez = "Edição manual direto no banco";
+        } else {
+          const rodada = rodadaCiclone(primeira.registrado_em);
+          quemFez = rodada
+            ? `Atualização do Ciclone (rodada das ${rodada})`
+            : "Sem identificação: edição manual ou atualização fora do horário";
+        }
         const status = new Set(
           linhas.map((r) => parcelaPorId.get(r.id_parcela)?.status ?? ""),
         );
@@ -702,7 +747,9 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         const virouAcordo = recebido < 0 && Math.abs(recebido + desconto) < 0.01;
         const voltou = recebido > 0 && Math.abs(recebido + desconto) < 0.01;
         if (recebido > 0 && desconto === 0) {
-          tituloErp = "Pagamento baixado no sistema da loja";
+          tituloErp = primeira.origem.startsWith("edicao_")
+            ? "Recebimento lançado à mão"
+            : "Pagamento baixado no sistema da loja";
         } else if (virouAcordo) {
           if (so("agrupado")) {
             tituloErp = "Títulos juntados numa fatura no sistema da loja";
@@ -732,6 +779,22 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
           icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
           titulo: tituloErp,
         },
+        ciclone: {
+          icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
+          titulo: tituloErp,
+        },
+        script: {
+          icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
+          titulo: tituloErp,
+        },
+        edicao_app: {
+          icone: <FileSpreadsheet className="h-4 w-4 text-amber-600" />,
+          titulo: tituloErp,
+        },
+        edicao_banco: {
+          icone: <FileSpreadsheet className="h-4 w-4 text-amber-600" />,
+          titulo: tituloErp,
+        },
         ssotica: {
           icone: <FileSpreadsheet className="h-4 w-4 text-indigo-600" />,
           titulo: "Baixa pela SSÓtica (atualização automática)",
@@ -756,7 +819,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         icone: <History className="h-4 w-4 text-gray-400" />,
         titulo: `Origem desconhecida (${primeira.origem})`,
       };
-      const deErp = primeira.origem === "erp_ou_manual";
+      const deErp = ORIGENS_BAIXA.has(primeira.origem);
       const valores =
         deErp && explicacao
           ? [formatCurrency(Math.abs(recebido))]
@@ -774,6 +837,8 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       if (pagamento?.notes?.trim()) detalhes.push(`Obs.: ${pagamento.notes.trim()}`);
       if (deErp && explicacao)
         detalhes.push(<span className="text-gray-500">{explicacao}</span>);
+      if (deErp && quemFez)
+        detalhes.push(<span className="text-gray-400">Feito por: {quemFez}</span>);
       if (deErp) {
         // Qual venda e quais titulos (numero do titulo do sistema da loja).
         const porTitulo = new Map<string, RecebimentoRow[]>();

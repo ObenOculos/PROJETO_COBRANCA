@@ -150,6 +150,9 @@ class SupabaseRestClient:
             "apikey": self.key,
             "Authorization": f"Bearer {self.key}",
             "Content-Type": "application/json",
+            # Historico de recebimentos: marca a alteracao como "ciclone"
+            # (migration 20261207000004), nao como edicao manual.
+            "X-Cobranca-Origem": "ciclone",
         }
         if upsert:
             retorno = "representation" if return_representation else "minimal"
@@ -182,6 +185,7 @@ class SupabaseRestClient:
                 "apikey": self.key,
                 "Authorization": f"Bearer {self.key}",
                 "Content-Type": "application/json",
+                "X-Cobranca-Origem": "ciclone",
             },
             method="POST",
         )
