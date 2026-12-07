@@ -7,7 +7,8 @@ WITH parametros AS (
         DATE '2026-01-01' AS p_data_inicio,
         DATE '2026-04-30' AS p_data_fim,
         '1,2,20'          AS p_tipos_titulo,     -- tipos de título aceitos
-        '100,14'          AS p_formas_excluidas  -- formas de pagamento ignoradas
+        '100,14'          AS p_formas_excluidas, -- formas de pagamento ignoradas
+        'C'               AS p_situacao_cancelada -- baixa cancelada (estornada) nao entra
 )
 -- =============================================================
 
@@ -73,6 +74,7 @@ INNER JOIN pg_cliente pgcln
 WHERE
     fncrb.pgfll_codigo        =  p.p_filial
     AND fncrb.fncrb_databaixa BETWEEN p.p_data_inicio AND p.p_data_fim
+    AND fncrb.fncrb_situacao  <> p.p_situacao_cancelada
     AND fncrt.fntti_codigo    =  ANY(string_to_array(p.p_tipos_titulo,    ',')::int[])
     AND EXISTS (
         SELECT 1
