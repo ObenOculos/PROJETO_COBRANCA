@@ -6,6 +6,9 @@ export type Coord = [number, number];
 
 /** Duas cidades a mais que isto nao entram no mesmo dia (regra do gestor). */
 export const LIMITE_KM_MESMO_DIA = 60;
+/** Opcoes do painel de Datas Programadas (07/12): limite e tolerancia. */
+export const OPCOES_LIMITE_KM = [40, 60, 80, 100];
+export const OPCOES_TOLERANCIA_KM = [0, 10, 20, 30];
 
 /** Mesmo formato da chave do arquivo: sem acento, minusculas, so letras/numeros. */
 export const chaveMunicipio = (nome: string) =>

@@ -49,6 +49,14 @@ export interface ParametrosSugestao {
   longe?: (a: string, b: string) => boolean;
   /** Mais clientes que isto: 2 dias ou mais. */
   minClientes2Dias?: number;
+  /** Tolerancia (07/12, pedido do gestor): cidade que ficaria SEM NENHUM
+   * dia pelo limite de km entra num dia so, se todas as cidades daquele dia
+   * estiverem ate limiteKm + toleranciaKm. Precisa de `km`. */
+  km?: (a: string, b: string) => number | null;
+  limiteKm?: number;
+  toleranciaKm?: number;
+  /** Saida: cidades encaixadas pela tolerancia (dia, cidade mais longe e km). */
+  encaixadas?: Map<string, { dia: number; cidade: string; km: number }>;
 }
 
 export const SUGESTAO_PADRAO: ParametrosSugestao = {
@@ -166,6 +174,32 @@ export const sugerirRoteiro = (
           }
         }
         if (melhor >= 0) break;
+      }
+      if (melhor < 0 && escolhidos.size === 0 && p.km && p.toleranciaKm && p.limiteKm != null) {
+        // Nenhum dia dentro do limite: tenta o dia em que a cidade mais longe
+        // do dia fica mais perto, ate limite + tolerancia (so 1 dia).
+        const teto = p.limiteKm + p.toleranciaKm;
+        let melhorKm = Infinity;
+        let quem = "";
+        dias.forEach((dia) => {
+          const noDia = carga.get(dia)!;
+          if (noDia.length >= max || noDia.length === 0) return;
+          let pior = 0;
+          let piorCidade = "";
+          for (const o of noDia) {
+            const d = p.km!(c.cidade, o) ?? 0;
+            if (d > pior) {
+              pior = d;
+              piorCidade = o;
+            }
+          }
+          if (pior <= teto && pior < melhorKm) {
+            melhorKm = pior;
+            melhor = dia;
+            quem = piorCidade;
+          }
+        });
+        if (melhor >= 0) p.encaixadas?.set(c.cidade, { dia: melhor, cidade: quem, km: melhorKm });
       }
       if (melhor < 0) continue;
       escolhidos.add(melhor);

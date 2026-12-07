@@ -45,6 +45,8 @@ import {
   Coord,
   IndiceMunicipios,
   LIMITE_KM_MESMO_DIA,
+  OPCOES_LIMITE_KM,
+  OPCOES_TOLERANCIA_KM,
   indexarMunicipios,
   kmEntre,
   localizarCidade,
@@ -155,6 +157,24 @@ const RoteiroDatasProgramadas: React.FC = () => {
   useEffect(() => {
     localStorage.setItem("datasProgramadas.minClientes2Dias", String(minClientes2Dias));
   }, [minClientes2Dias]);
+  // Distancia no mesmo dia (07/12, pedido do gestor): limite e tolerancia
+  // escolhidos no painel (lembra a escolha). Tolerancia so vale para a
+  // cidade que ficaria sem nenhum dia na montagem automatica.
+  const [limiteKm, setLimiteKm] = useState<number>(() => {
+    const v = Number(localStorage.getItem("datasProgramadas.limiteKm"));
+    return OPCOES_LIMITE_KM.includes(v) ? v : LIMITE_KM_MESMO_DIA;
+  });
+  const [toleranciaKm, setToleranciaKm] = useState<number>(() => {
+    const v = localStorage.getItem("datasProgramadas.toleranciaKm");
+    return v != null && OPCOES_TOLERANCIA_KM.includes(Number(v)) ? Number(v) : 20;
+  });
+  useEffect(() => {
+    localStorage.setItem("datasProgramadas.limiteKm", String(limiteKm));
+    localStorage.setItem("datasProgramadas.toleranciaKm", String(toleranciaKm));
+  }, [limiteKm, toleranciaKm]);
+  const [encaixadas, setEncaixadas] = useState<
+    Map<string, { dia: number; cidade: string; km: number }>
+  >(new Map());
   // Dias por cidade escolhidos pelo gestor na proposta (- 1 dia +).
   const [diasFixos, setDiasFixos] = useState<Map<string, number>>(new Map());
   const [confirmar, setConfirmar] = useState<null | "aplicar" | "limpar">(null);
@@ -417,8 +437,8 @@ const RoteiroDatasProgramadas: React.FC = () => {
     [coordCidade],
   );
   const longe = useCallback(
-    (a: string, b: string) => (kmCidades(a, b) ?? 0) > LIMITE_KM_MESMO_DIA,
-    [kmCidades],
+    (a: string, b: string) => (kmCidades(a, b) ?? 0) > limiteKm,
+    [kmCidades, limiteKm],
   );
   /** Cidade que a montagem automatica deixou sem dia: por que (07/12,
    * pedido do usuario: "por qual motivo nao foi atribuido?"). Hoje o unico
@@ -437,13 +457,13 @@ const RoteiroDatasProgramadas: React.FC = () => {
       const p = perto as { cidade: string; km: number } | null;
       m.set(
         cidade,
-        `Ficou fora da montagem automática: todos os dias de trabalho já têm uma cidade a mais de ${LIMITE_KM_MESMO_DIA} km.` +
+        `Ficou fora da montagem automática: todos os dias de trabalho já têm uma cidade a mais de ${limiteKm + toleranciaKm} km (limite ${limiteKm} km${toleranciaKm ? ` + ${toleranciaKm} km de tolerância` : ""}).` +
           (p ? `\nA cidade do roteiro mais perto é ${p.cidade}, a ${Math.round(p.km)} km.` : "") +
           `\nSe quiser visitá-la, marque um dia à mão (o aviso de distância vai aparecer) ou passe os clientes para outro cobrador.`,
       );
     });
     return m;
-  }, [sugestao, kmCidades]);
+  }, [sugestao, kmCidades, limiteKm, toleranciaKm]);
   /** Dias do mes com visita agendada, por cidade (preferidos na proposta). */
   const diasAgendados = useMemo(() => {
     const m: Record<string, number[]> = {};
@@ -523,7 +543,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
         regrasSalvas,
         visitasFuturas,
         kmCidades,
-        LIMITE_KM_MESMO_DIA,
+        limiteKm,
         cobradorId,
         clientesPorLinha,
         minClientes2Dias,
@@ -533,6 +553,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
       regrasSalvas,
       visitasFuturas,
       kmCidades,
+      limiteKm,
       cobradorId,
       clientesPorLinha,
       minClientes2Dias,
@@ -776,13 +797,13 @@ const RoteiroDatasProgramadas: React.FC = () => {
       lista.forEach((d) => {
         (cidadesNoDia.get(d) ?? new Set<string>()).forEach((o) => {
           const km = o !== cidade ? kmCidades(cidade, o) : null;
-          if (km !== null && km > LIMITE_KM_MESMO_DIA)
+          if (km !== null && km > limiteKm)
             avisos.push(`dia ${d}: ${cidade} fica a ${Math.round(km)} km de ${o}`);
         });
       });
       if (avisos.length)
         setAvisoRapido(
-          `${[...new Set(avisos)].slice(0, 3).join("; ")}${avisos.length > 3 ? "…" : ""}. Passa do limite de ${LIMITE_KM_MESMO_DIA} km no mesmo dia.`,
+          `${[...new Set(avisos)].slice(0, 3).join("; ")}${avisos.length > 3 ? "…" : ""}. Passa do limite de ${limiteKm} km no mesmo dia.`,
         );
     }
   };
@@ -1043,6 +1064,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     fx = diasFixos,
     mc = minClientes2Dias,
   ) => {
+    const novasEncaixadas = new Map<string, { dia: number; cidade: string; km: number }>();
     setSugestao(
       sugerirRoteiro(
         ordenadas.map((c) => ({
@@ -1059,10 +1081,24 @@ const RoteiroDatasProgramadas: React.FC = () => {
           diasAgendados,
           longe,
           minClientes2Dias: mc,
+          km: kmCidades,
+          limiteKm,
+          toleranciaKm,
+          encaixadas: novasEncaixadas,
         },
       ),
     );
+    setEncaixadas(novasEncaixadas);
   };
+  // Trocou limite/tolerancia com a proposta aberta: refaz a proposta.
+  const kmAnterior = useRef(`${limiteKm}|${toleranciaKm}`);
+  useEffect(() => {
+    const k = `${limiteKm}|${toleranciaKm}`;
+    if (kmAnterior.current === k) return;
+    kmAnterior.current = k;
+    if (sugestao) gerarSugestao();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [limiteKm, toleranciaKm]);
 
 
   // ---------------- celula ----------------
@@ -1248,6 +1284,14 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
               <span className="truncate text-sm font-semibold text-gray-800 dark:text-dark-text" title={c.cidade}>
                 {c.cidade}
               </span>
+              {sugestao && !mantidas.has(c.cidade) && encaixadas.has(c.cidade) && (
+                <span
+                  title={`Encaixada pela tolerância: dia ${encaixadas.get(c.cidade)!.dia}, junto com ${encaixadas.get(c.cidade)!.cidade}, a ${Math.round(encaixadas.get(c.cidade)!.km)} km (limite ${limiteKm} km).`}
+                  className="flex-shrink-0 cursor-help rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-700 dark:bg-amber-900/30 dark:text-amber-300"
+                >
+                  +{Math.round(encaixadas.get(c.cidade)!.km - limiteKm)} km
+                </span>
+              )}
               {!mantidas.has(c.cidade) && motivoForaDaRota.has(c.cidade) ? (
                 <span
                   title={motivoForaDaRota.get(c.cidade)}
@@ -1699,7 +1743,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
                     1. Quem ganha mais dias?
@@ -1799,7 +1843,50 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
-                    4. Dividir cidade grande por bairro?
+                    4. Distância no mesmo dia
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
+                    <span className="w-14">Limite</span>
+                    {OPCOES_LIMITE_KM.map((v) => (
+                      <button
+                        key={v}
+                        onClick={() => setLimiteKm(v)}
+                        className={`rounded-lg border px-2.5 py-1 text-sm font-semibold ${
+                          limiteKm === v
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
+                        }`}
+                      >
+                        {v} km
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
+                    <span className="w-14">Tolerância</span>
+                    {OPCOES_TOLERANCIA_KM.map((v) => (
+                      <button
+                        key={v}
+                        onClick={() => setToleranciaKm(v)}
+                        className={`rounded-lg border px-2.5 py-1 text-sm font-semibold ${
+                          toleranciaKm === v
+                            ? "border-violet-600 bg-violet-600 text-white"
+                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
+                        }`}
+                      >
+                        {v ? `+${v}` : "Nenhuma"}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 text-[11px] leading-snug text-gray-500">
+                    Cidades a mais de {limiteKm} km não ficam no mesmo dia.
+                    {toleranciaKm
+                      ? ` Se uma cidade ficaria sem dia, aceita até ${limiteKm + toleranciaKm} km (1 dia, marcado em laranja).`
+                      : " Cidade que não cabe fica \"longe da rota\"."}
+                  </div>
+                </div>
+                <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
+                  <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
+                    5. Dividir cidade grande por bairro?
                   </div>
                   <div className="flex gap-1.5">
                     {([true, false] as const).map((v) => (
@@ -1852,8 +1939,9 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   As cidades com mais {base === "vencido" ? "dinheiro vencido" : "clientes"} ganham
                   mais dias. Os dias ficam espalhados pelo mês (do 1 ao 28, que
                   existem em todo mês). Cidades que {cobradorNome} costuma visitar
-                  juntas ficam no mesmo dia. Cidades a mais de {LIMITE_KM_MESMO_DIA} km uma da
-                  outra nunca ficam no mesmo dia; dentro disso, sem limite de cidades.
+                  juntas ficam no mesmo dia. Cidades a mais de {limiteKm} km uma da
+                  outra não ficam no mesmo dia (com a tolerância, a cidade que ficaria sem
+                  dia aceita até {limiteKm + toleranciaKm} km); dentro disso, sem limite de cidades.
                   Cidade ou bairro com mais de {minClientes2Dias} clientes tem 2 dias ou mais.{" "}
                   {dividirBairros
                     ? "Cidade com 2 dias ou mais é dividida: cada bairro vai para um dia (bairro muito grande pode ficar com mais de um), com número parecido de clientes por dia; bairros que ele costuma visitar juntos ficam no mesmo dia. Cliente sem bairro segue os dias da cidade."
