@@ -828,66 +828,48 @@ const RoteiroDatasProgramadas: React.FC = () => {
     const domingo = !foraDoMes && diaSemana(dia) === 0;
     const colunaFoco = diaFoco === dia;
 
-    let conteudo: React.ReactNode = null;
+    // Quadradinho preenchido (07/12, pedido do usuario no lugar das bolinhas).
+    // fundo = cor da cidade; tom claro = segue a cidade; aro = mudanca.
+    const ARO_NOVO = "shadow-[inset_0_0_0_2px_#4ade80]";
+    const ARO_RASCUNHO = "shadow-[inset_0_0_0_2px_#f59e0b]";
+    let fundo: string | undefined;
+    let classe = "";
+    let icone: React.ReactNode = null;
+    const sai = (cls: string, x: string) => {
+      classe = cls;
+      icone = <X className={`h-3 w-3 ${x}`} />;
+    };
     if (sug) {
-      if (sugerido)
-        conteudo = ligadoBanco ? (
-          <span className="block h-4 w-4 rounded-full" style={{ background: cor }} />
-        ) : (
-          <span
-            className="flex h-4 w-4 items-center justify-center rounded-full text-[11px] font-black leading-none text-white ring-2 ring-green-400"
-            style={{ background: cor }}
-          >
-            +
-          </span>
-        );
-      else if (ligadoBanco)
-        conteudo = (
-          <span className="flex h-4 w-4 items-center justify-center rounded-full border border-red-300 bg-red-50 dark:bg-red-900/30">
-            <X className="h-2.5 w-2.5 text-red-500" />
-          </span>
-        );
+      if (sugerido) {
+        fundo = cor;
+        if (!ligadoBanco) {
+          classe = ARO_NOVO;
+          icone = <span className="text-xs font-black leading-none text-white">+</span>;
+        }
+      } else if (ligadoBanco) sai("bg-red-50 dark:bg-red-900/30", "text-red-500");
     } else if (bairroNaProposta) {
-      if (ligadoBanco)
-        conteudo = (
-          <span className="flex h-4 w-4 items-center justify-center rounded-full border border-red-300 bg-red-50 dark:bg-red-900/30">
-            <X className="h-2.5 w-2.5 text-red-500" />
-          </span>
-        );
-      else if (segueCidadeProposta)
-        conteudo = (
-          <span className="block h-3 w-3 rounded-full opacity-40" style={{ border: `2px solid ${cor}` }} />
-        );
+      if (ligadoBanco) sai("bg-red-50 dark:bg-red-900/30", "text-red-500");
+      else if (segueCidadeProposta) fundo = `${cor}2e`;
     } else if (ligado && !salvoDia) {
       // Marcado no rascunho, ainda nao salvo.
-      conteudo = (
-        <span
-          className="block h-4 w-4 rounded-full ring-2 ring-amber-400 ring-offset-1 transition-transform group-hover:scale-110 dark:ring-offset-dark-bg-secondary"
-          style={{ background: cor }}
-        />
-      );
+      fundo = cor;
+      classe = ARO_RASCUNHO;
     } else if (!ligado && salvoDia) {
       // Tirado no rascunho, ainda nao salvo.
-      conteudo = (
-        <span className="flex h-4 w-4 items-center justify-center rounded-full border-2 border-dashed border-amber-400">
-          <X className="h-2.5 w-2.5 text-amber-600" />
-        </span>
-      );
+      sai(`bg-amber-50 dark:bg-amber-900/30 ${ARO_RASCUNHO}`, "text-amber-600");
     } else if (ligado) {
-      conteudo = (
-        <span
-          className="block h-4 w-4 rounded-full shadow-sm transition-transform group-hover:scale-110"
-          style={{ background: cor }}
-        />
-      );
+      fundo = cor;
     } else if (herdadoLigado) {
-      conteudo = (
-        <span
-          className="block h-3 w-3 rounded-full opacity-40"
-          style={{ border: `2px solid ${cor}` }}
-        />
-      );
+      fundo = `${cor}2e`;
     }
+    const conteudo = (
+      <span
+        className={`flex h-8 w-full items-center justify-center transition-[filter] group-hover:brightness-110 ${classe}`}
+        style={fundo ? { background: fundo } : undefined}
+      >
+        {icone}
+      </span>
+    );
 
     const dica = bairroNaProposta
       ? sug
@@ -941,7 +923,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
           !(sugestao && bairro) && !ligado ? "hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary" : ""
         }`}
       >
-        <span className="flex items-center justify-center">{conteudo}</span>
+        {conteudo}
       </td>
     );
   };
@@ -1027,7 +1009,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   }`}
                 >
                   {propostaNosBairros(c.cidade) && bairrosDivididos(c.cidade) > 0
-                    ? `÷ ${bairrosDivididos(c.cidade)} bairros`
+                    ? `${bairrosDivididos(c.cidade)} bairros divididos`
                     : `${c.bairros.length} ${c.bairros.length === 1 ? "bairro" : "bairros"}${temBairroProprio(c.cidade) ? " •" : ""}`}
                 </button>
               )}
@@ -1367,15 +1349,15 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                 </div>
                 <div className="flex items-center gap-3 rounded-xl bg-white px-3 py-2 text-xs dark:bg-dark-bg">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="flex h-4 w-4 items-center justify-center rounded-full bg-violet-500 text-[11px] font-black text-white ring-2 ring-green-400">+</span>
+                    <span className="flex h-5 w-5 items-center justify-center rounded-sm bg-violet-500 text-xs font-black text-white shadow-[inset_0_0_0_2px_#4ade80]">+</span>
                     dia novo
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-block h-4 w-4 rounded-full bg-violet-500" /> continua
+                    <span className="inline-block h-5 w-5 rounded-sm bg-violet-500" /> continua
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <span className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-red-300 bg-red-50">
-                      <X className="h-2.5 w-2.5 text-red-500" />
+                    <span className="inline-flex h-5 w-5 items-center justify-center rounded-sm bg-red-50">
+                      <X className="h-3 w-3 text-red-500" />
                     </span>
                     sai
                   </span>
