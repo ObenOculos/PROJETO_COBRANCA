@@ -31,7 +31,7 @@ import { formatCurrency, formatHorario } from "../../utils/formatters";
 import { distinctSorted } from "../../filters/facets";
 import { documentoCombina } from "../../filters/documento";
 import VisitScheduler from "./VisitScheduler"; // Import the VisitScheduler component
-import AllowedVisitDatesManager from "./AllowedVisitDatesManager"; // Import the AllowedVisitDatesManager component
+import RoteiroDatasProgramadas from "./RoteiroDatasProgramadas";
 import ClearVisitsModal, { pendingVisitsCount } from "./ClearVisitsModal";
 import {
   VISIT_OUTCOME_OPTIONS,
@@ -2362,7 +2362,7 @@ const VisitTracking: React.FC<VisitTrackingProps> = ({ onClose }) => {
 
           {activeTab === "scheduledDates" && (
             <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-6">
-              <AllowedVisitDatesManager />
+              <RoteiroDatasProgramadas />
             </div>
           )}
 
