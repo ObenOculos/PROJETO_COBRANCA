@@ -1931,6 +1931,15 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     jurosPercentualAmAplicado: Number(row.juros_percentual_am_aplicado),
     descontoPercentualAplicado: Number(row.desconto_percentual_aplicado),
     descontoBase: row.desconto_base === "encargos" ? "encargos" : "total",
+    acrescimoAPartirParcelaAplicado: row.acrescimo_a_partir_parcela_aplicado,
+    acrescimoMultaPercentualAplicado:
+      row.acrescimo_multa_percentual_aplicado == null
+        ? null
+        : Number(row.acrescimo_multa_percentual_aplicado),
+    acrescimoJurosPercentualAmAplicado:
+      row.acrescimo_juros_percentual_am_aplicado == null
+        ? null
+        : Number(row.acrescimo_juros_percentual_am_aplicado),
     enviadoFinanceiroEm: row.enviado_financeiro_em ?? null,
     enviadoFinanceiroPor: row.enviado_financeiro_por ?? null,
   });
@@ -2066,7 +2075,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     }[];
     parcelas: {
       numero: number;
+      /** Valor devido (base + acrescimo de parcelamento). */
       valorParcela: number;
+      /** Valor sem o acrescimo (07/12): o banco refaz a conta. */
+      valorBase: number;
       dataVencimento: string;
     }[];
     multaPercentualAplicado: number;
@@ -2094,6 +2106,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_parcelas: params.parcelas.map((p) => ({
           numero: p.numero,
           valor_parcela: p.valorParcela,
+          valor_base: p.valorBase,
           data_vencimento: p.dataVencimento,
         })),
         p_multa_percentual_aplicado: params.multaPercentualAplicado,
@@ -2106,8 +2119,9 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_testemunha2_cpf: params.testemunha2Cpf,
         // Gestor fazendo pelo cobrador (migration 20261110000004).
         p_em_nome_de: params.emNomeDe ?? undefined,
-        // Desconto so em multa e juros (externo, migration 20261201000004).
-        p_desconto_base: params.descontoBase ?? "total",
+        // Desconto so em multa e juros -- todos os perfis desde 07/12
+        // (migration 20261207000005 recusa 'total' em acordo novo).
+        p_desconto_base: params.descontoBase ?? "encargos",
       })
       .single();
 
@@ -2262,6 +2276,9 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           acordoId: row.acordo_id,
           numero: row.numero,
           valorParcela: Number(row.valor_parcela),
+          valorBase: Number(row.valor_base ?? row.valor_parcela),
+          acrescimoMulta: Number(row.acrescimo_multa ?? 0),
+          acrescimoJuros: Number(row.acrescimo_juros ?? 0),
           dataVencimento: row.data_vencimento,
           createdAt: row.created_at,
         }),
@@ -2416,6 +2433,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     empresaEndereco: row.empresa_endereco,
     empresaChavePix: row.empresa_chave_pix,
     whatsappFinanceiro: row.whatsapp_financeiro ?? null,
+    acrescimoAPartirParcela: row.acrescimo_a_partir_parcela ?? 7,
+    acrescimoMultaPercentual: Number(row.acrescimo_multa_percentual ?? 0),
+    acrescimoJurosPercentualAm: Number(row.acrescimo_juros_percentual_am ?? 0),
+    maxParcelas: row.max_parcelas ?? 24,
     vigenteDesde: row.vigente_desde,
     vigenteAte: row.vigente_ate,
     createdBy: row.created_by,
@@ -2450,6 +2471,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     empresaEndereco: string;
     empresaChavePix: string;
     whatsappFinanceiro?: string;
+    acrescimoAPartirParcela: number;
+    acrescimoMultaPercentual: number;
+    acrescimoJurosPercentualAm: number;
+    maxParcelas: number;
   }): Promise<AcordoConfiguracaoPadrao> => {
     const { data, error: rpcError } = await supabase
       .rpc("definir_configuracao_padrao_acordo", {
@@ -2463,6 +2488,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_empresa_endereco: params.empresaEndereco,
         p_empresa_chave_pix: params.empresaChavePix,
         p_whatsapp_financeiro: params.whatsappFinanceiro ?? "",
+        p_acrescimo_a_partir_parcela: params.acrescimoAPartirParcela,
+        p_acrescimo_multa_percentual: params.acrescimoMultaPercentual,
+        p_acrescimo_juros_percentual_am: params.acrescimoJurosPercentualAm,
+        p_max_parcelas: params.maxParcelas,
       })
       .single();
 

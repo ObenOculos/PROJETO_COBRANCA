@@ -41,6 +41,10 @@ export type Database = {
     Tables: {
       acordo_configuracao_padrao: {
         Row: {
+          acrescimo_a_partir_parcela: number;
+          acrescimo_juros_percentual_am: number;
+          acrescimo_multa_percentual: number;
+          max_parcelas: number;
           created_at: string;
           created_by: string | null;
           desconto_maximo_percentual: number;
@@ -58,6 +62,10 @@ export type Database = {
           vigente_desde: string;
         };
         Insert: {
+          acrescimo_a_partir_parcela?: number;
+          acrescimo_juros_percentual_am?: number;
+          acrescimo_multa_percentual?: number;
+          max_parcelas?: number;
           created_at?: string;
           created_by?: string | null;
           desconto_maximo_percentual?: number;
@@ -75,6 +83,10 @@ export type Database = {
           vigente_desde?: string;
         };
         Update: {
+          acrescimo_a_partir_parcela?: number;
+          acrescimo_juros_percentual_am?: number;
+          acrescimo_multa_percentual?: number;
+          max_parcelas?: number;
           created_at?: string;
           created_by?: string | null;
           desconto_maximo_percentual?: number;
@@ -224,6 +236,9 @@ export type Database = {
       };
       acordo_parcelas: {
         Row: {
+          acrescimo_juros: number;
+          acrescimo_multa: number;
+          valor_base: number | null;
           acordo_id: string;
           created_at: string;
           data_vencimento: string;
@@ -232,6 +247,9 @@ export type Database = {
           valor_parcela: number;
         };
         Insert: {
+          acrescimo_juros?: number;
+          acrescimo_multa?: number;
+          valor_base?: number | null;
           acordo_id: string;
           created_at?: string;
           data_vencimento: string;
@@ -240,6 +258,9 @@ export type Database = {
           valor_parcela: number;
         };
         Update: {
+          acrescimo_juros?: number;
+          acrescimo_multa?: number;
+          valor_base?: number | null;
           acordo_id?: string;
           created_at?: string;
           data_vencimento?: string;
@@ -324,6 +345,9 @@ export type Database = {
       };
       acordos: {
         Row: {
+          acrescimo_a_partir_parcela_aplicado: number | null;
+          acrescimo_juros_percentual_am_aplicado: number | null;
+          acrescimo_multa_percentual_aplicado: number | null;
           acordo_origem_id: string | null;
           client_document: string;
           client_name: string | null;
@@ -352,6 +376,9 @@ export type Database = {
           valor_negociado: number;
         };
         Insert: {
+          acrescimo_a_partir_parcela_aplicado?: number | null;
+          acrescimo_juros_percentual_am_aplicado?: number | null;
+          acrescimo_multa_percentual_aplicado?: number | null;
           acordo_origem_id?: string | null;
           client_document: string;
           client_name?: string | null;
@@ -380,6 +407,9 @@ export type Database = {
           valor_negociado: number;
         };
         Update: {
+          acrescimo_a_partir_parcela_aplicado?: number | null;
+          acrescimo_juros_percentual_am_aplicado?: number | null;
+          acrescimo_multa_percentual_aplicado?: number | null;
           acordo_origem_id?: string | null;
           client_document?: string;
           client_name?: string | null;
@@ -3225,6 +3255,10 @@ export type Database = {
       };
       definir_configuracao_padrao_acordo: {
         Args: {
+          p_acrescimo_a_partir_parcela?: number;
+          p_acrescimo_juros_percentual_am?: number;
+          p_acrescimo_multa_percentual?: number;
+          p_max_parcelas?: number;
           p_desconto_maximo_percentual: number;
           p_desconto_padrao_percentual: number;
           p_dias_entre_parcelas: number;
@@ -3237,6 +3271,10 @@ export type Database = {
           p_whatsapp_financeiro?: string;
         };
         Returns: {
+          acrescimo_a_partir_parcela: number;
+          acrescimo_juros_percentual_am: number;
+          acrescimo_multa_percentual: number;
+          max_parcelas: number;
           created_at: string;
           created_by: string | null;
           desconto_maximo_percentual: number;

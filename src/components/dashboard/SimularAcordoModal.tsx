@@ -33,6 +33,9 @@ import {
   encargoDoTituloAcordo,
   lojasDosTitulos,
   montarCronograma,
+  aplicarAcrescimo,
+  regraAcrescimoDoPadrao,
+  MAX_PARCELAS_PADRAO,
   Periodicidade,
   PERIODICIDADES,
   percentualDoAcordo,
@@ -62,9 +65,10 @@ import SeletorData from "../common/SeletorData";
  * pagamento do externo. Para os demais (interno etc.) a simulacao e opcional
  * (botao Acordo > Simular / Fazer acordo) e "Fechar acordo" abre as etapas
  * de sempre a partir da 1a, ja preenchidas (usuario, 01/12). O que muda por perfil e so a regra do desconto: externo ate
- * 50% SO sobre multa e juros, sem liberacao; demais sobre o total, ate o
+ * 50% sem liberacao; demais ate o
  * maximo da configuracao/liberacao (+ "Outro"; acima disso, pedir
- * liberacao); gestor sem limite.
+ * liberacao); gestor sem limite. Para todos o desconto vale so sobre
+ * multa e juros (07/12).
  */
 const PLURAL = PERIODICIDADE_PLURAL;
 const lerValor = lerValorDigitado;
@@ -83,7 +87,14 @@ const SimularAcordoModal: React.FC<{
   const hoje = todayLocalStr();
   const isGestor = user?.type === "manager";
   const externo = user?.type === "collector";
-  const descontoBase: DescontoBase = externo ? "encargos" : "total";
+  // Desconto so em multa e juros para todos (07/12).
+  const descontoBase: DescontoBase = "encargos";
+  // Acrescimo de parcelamento e limite de parcelas (07/12): do padrao do gestor.
+  const regraAcrescimo = useMemo(
+    () => regraAcrescimoDoPadrao(acordoConfiguracaoPadrao),
+    [acordoConfiguracaoPadrao],
+  );
+  const maxParcelasCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
   // So o externo fecha direto na forma de pagamento; os demais (interno
   // etc.) seguem as etapas de sempre a partir da 1a, ja preenchidas.
   const fluxoCompleto = !externo;
@@ -202,24 +213,39 @@ const SimularAcordoModal: React.FC<{
   const entradaInvalida = !(entrada > 0) || entrada >= conta.total;
 
   // Planos prontos: todos com parcela de pelo menos
-  // PARCELA_MINIMA (decisao 01/12: "16x R$ 8,51" nao serve), no maximo 120.
+  // PARCELA_MINIMA (decisao 01/12: "16x R$ 8,51" nao serve), no maximo o
+  // limite do gestor (24 fora a entrada, 07/12).
   // A lista mostra 4 e o marcado; "ver mais" abre todos.
   const restoPlanos = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
   const maxPlanos = Math.max(
     1,
-    Math.min(120, Math.floor(restoPlanos / PARCELA_MINIMA)),
+    Math.min(maxParcelasCfg, Math.floor(restoPlanos / PARCELA_MINIMA)),
   );
   const planos = useMemo(() => {
     return Array.from({ length: maxPlanos }, (_, i) => {
       const n = i + 1;
       const valores = dividirEmParcelas(restoPlanos, n);
+      // Acrescimo do plano (da parcela de corte em diante), so para mostrar.
+      const comAcrescimo = aplicarAcrescimo(
+        [
+          { numero: 1, valor: 0, data: hoje },
+          ...valores.map((v, k) => ({
+            numero: k + 2,
+            valor: v,
+            data: dataDaParcela(primeiraData, k, periodicidade),
+          })),
+        ],
+        regraAcrescimo,
+      );
+      const acrescimo = comAcrescimo.reduce((s, p) => s + p.multa + p.juros, 0);
       return {
         n,
         valor: valores[0] ?? 0,
+        acrescimo: Math.round(acrescimo * 100) / 100,
         ultima: dataDaParcela(primeiraData, n - 1, periodicidade),
       };
     });
-  }, [maxPlanos, restoPlanos, primeiraData, periodicidade]);
+  }, [maxPlanos, restoPlanos, primeiraData, periodicidade, hoje, regraAcrescimo]);
   // Plano marcado acima do possivel (entrada maior, desconto): cai no maior.
   useEffect(() => {
     if (nParcelas > maxPlanos) setNParcelas(maxPlanos);
@@ -250,7 +276,20 @@ const SimularAcordoModal: React.FC<{
         : [],
     [conta.total, entrada, entradaInvalida, nParcelas, periodicidade, primeiraData, hoje],
   );
-  const demais = cronograma.filter((p) => !p.entrada);
+  // O que o cliente paga: base + acrescimo de parcelamento (07/12). O
+  // cronograma acima (base) e o que segue para o Fazer acordo.
+  const cronogramaFinal = useMemo(() => {
+    const ac = aplicarAcrescimo(cronograma, regraAcrescimo);
+    return cronograma.map((p, i) => ({
+      ...p,
+      valor: ac[i].valor,
+      acrescimo: Math.round((ac[i].multa + ac[i].juros) * 100) / 100,
+    }));
+  }, [cronograma, regraAcrescimo]);
+  const acrescimoTotal =
+    Math.round(cronogramaFinal.reduce((s, p) => s + p.acrescimo, 0) * 100) / 100;
+  const totalComAcrescimo = Math.round((conta.total + acrescimoTotal) * 100) / 100;
+  const demais = cronogramaFinal.filter((p) => !p.entrada);
   const valoresDemais = Array.from(new Set(demais.map((p) => p.valor)));
 
   const textoCliente = useMemo(() => {
@@ -258,14 +297,17 @@ const SimularAcordoModal: React.FC<{
     const ultima = demais[demais.length - 1];
     const linhas = [
       `Proposta de acordo – ${client.client}`,
-      `Total: ${formatCurrency(conta.total)}${conta.descontoValor > 0 ? ` (com ${formatCurrency(conta.descontoValor)} de desconto)` : ""}`,
+      `Total: ${formatCurrency(totalComAcrescimo)}${conta.descontoValor > 0 ? ` (com ${formatCurrency(conta.descontoValor)} de desconto na multa e juros)` : ""}`,
+      acrescimoTotal > 0
+        ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (da ${regraAcrescimo.aPartirParcela}ª parcela em diante).`
+        : "",
       `Entrada hoje: ${formatCurrency(entrada)}`,
       `+ ${nParcelas > 1 ? `${nParcelas} parcelas ${PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(demais[0]?.valor ?? 0)}${valoresDemais.length > 1 ? ` (a última de ${formatCurrency(ultima.valor)})` : ""}`,
       `1ª parcela em ${formatDate(primeiraData)}${ultima && nParcelas > 1 ? `, última em ${formatDate(ultima.data)}` : ""}.`,
       `Valores válidos para hoje (${formatDate(hoje)}).`,
     ];
-    return linhas.join("\n");
-  }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nParcelas, periodicidade, primeiraData, hoje]);
+    return linhas.filter(Boolean).join("\n");
+  }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nParcelas, periodicidade, primeiraData, hoje, acrescimoTotal, totalComAcrescimo, regraAcrescimo.aPartirParcela]);
 
   const [copiado, setCopiado] = useState(false);
   const copiar = async () => {
@@ -351,7 +393,7 @@ const SimularAcordoModal: React.FC<{
               Total do acordo
             </div>
             <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
-              {formatCurrency(conta.total)}
+              {formatCurrency(totalComAcrescimo)}
             </div>
             <button
               type="button"
@@ -363,6 +405,11 @@ const SimularAcordoModal: React.FC<{
               {conta.descontoValor > 0 && (
                 <span className="text-green-700 dark:text-green-400">
                   {" "}− {formatCurrency(conta.descontoValor)}
+                </span>
+              )}
+              {acrescimoTotal > 0 && (
+                <span className="text-amber-700 dark:text-amber-400">
+                  {" "}+ {formatCurrency(acrescimoTotal)} do parcelamento
                 </span>
               )}
               <ChevronDown
@@ -428,7 +475,7 @@ const SimularAcordoModal: React.FC<{
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                {externo ? "Desconto na multa e juros" : "Desconto no total"}
+                Desconto na multa e juros
               </div>
               {!externo && (
                 <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
@@ -585,6 +632,14 @@ const SimularAcordoModal: React.FC<{
                             />
                             <strong className="flex-1 tabular-nums text-gray-900 dark:text-dark-text">
                               {pl.n}× {formatCurrency(pl.valor)}
+                              {pl.acrescimo > 0 && (
+                                <span
+                                  className="ml-1.5 text-xs font-medium text-amber-700 dark:text-amber-400"
+                                  title={`Multa e juros do parcelamento, da ${regraAcrescimo.aPartirParcela}ª parcela em diante`}
+                                >
+                                  + {formatCurrency(pl.acrescimo)}
+                                </span>
+                              )}
                             </strong>
                             <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
                               até {formatDate(pl.ultima)}
@@ -596,7 +651,9 @@ const SimularAcordoModal: React.FC<{
                   </ListaRolavel>
                 </div>
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)}.
+                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · até {maxParcelasCfg} parcelas.
+                  {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
+                    ` Da ${regraAcrescimo.aPartirParcela}ª em diante a parcela tem multa e juros do parcelamento.`}
                 </p>
               </div>
             )}
@@ -662,6 +719,13 @@ const SimularAcordoModal: React.FC<{
                     <span className="text-gray-500">
                       {nParcelas > 1 ? PLURAL[periodicidade] : ""}
                     </span>
+                    {acrescimoTotal > 0 && (
+                      <span className="block text-xs text-amber-700 dark:text-amber-400">
+                        + {formatCurrency(acrescimoTotal)} de multa e juros da{" "}
+                        {regraAcrescimo.aPartirParcela}ª parcela em diante · total{" "}
+                        {formatCurrency(totalComAcrescimo)}
+                      </span>
+                    )}
                   </>
                 ) : (
                   <span className="text-gray-500">
@@ -723,7 +787,7 @@ const SimularAcordoModal: React.FC<{
               <div className="p-4">
                 <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
                   <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[50vh] md:max-h-[22rem] text-sm">
-                    {cronograma.map((p) => (
+                    {cronogramaFinal.map((p) => (
                       <li
                         key={p.numero}
                         className="flex items-center justify-between px-3 py-2"
@@ -734,8 +798,13 @@ const SimularAcordoModal: React.FC<{
                           </span>
                           {formatDate(p.data)}
                         </span>
-                        <span className="tabular-nums font-medium text-gray-900 dark:text-dark-text">
+                        <span className="text-right tabular-nums font-medium text-gray-900 dark:text-dark-text">
                           {formatCurrency(p.valor)}
+                          {p.acrescimo > 0 && (
+                            <span className="block text-[11px] font-normal text-amber-700 dark:text-amber-400">
+                              inclui {formatCurrency(p.acrescimo)} de multa e juros
+                            </span>
+                          )}
                         </span>
                       </li>
                     ))}

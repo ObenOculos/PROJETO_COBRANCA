@@ -564,6 +564,10 @@ export interface CollectionContextType {
     empresaEndereco: string;
     empresaChavePix: string;
     whatsappFinanceiro?: string;
+    acrescimoAPartirParcela: number;
+    acrescimoMultaPercentual: number;
+    acrescimoJurosPercentualAm: number;
+    maxParcelas: number;
   }) => Promise<AcordoConfiguracaoPadrao>;
   /** Registra que o acordo foi mandado ao financeiro (uma vez so). */
   marcarAcordoEnviadoFinanceiro: (acordoId: string) => Promise<void>;
@@ -611,7 +615,10 @@ export interface CollectionContextType {
     }[];
     parcelas: {
       numero: number;
+      /** Valor devido (base + acrescimo). */
       valorParcela: number;
+      /** Valor sem o acrescimo de parcelamento (07/12). */
+      valorBase: number;
       dataVencimento: string;
     }[];
     multaPercentualAplicado: number;
@@ -894,6 +901,11 @@ export interface Acordo {
   descontoPercentualAplicado: number;
   /** Desconto sobre o total ou so sobre multa e juros (01/12). */
   descontoBase?: "total" | "encargos";
+  /** Acrescimo de parcelamento longo congelado no acordo (07/12); null em
+   * acordo anterior a regra. */
+  acrescimoAPartirParcelaAplicado?: number | null;
+  acrescimoMultaPercentualAplicado?: number | null;
+  acrescimoJurosPercentualAmAplicado?: number | null;
   /** Quando o cobrador mandou o acordo ao financeiro (01/12). */
   enviadoFinanceiroEm?: string | null;
   enviadoFinanceiroPor?: string | null;
@@ -925,7 +937,12 @@ export interface AcordoParcela {
   id: string;
   acordoId: string;
   numero: number;
+  /** Valor devido da parcela (valorBase + acrescimos). */
   valorParcela: number;
+  /** Valor sem o acrescimo de parcelamento (07/12). */
+  valorBase: number;
+  acrescimoMulta: number;
+  acrescimoJuros: number;
   dataVencimento: string;
   createdAt: string;
 }
@@ -990,6 +1007,13 @@ export interface AcordoConfiguracaoPadrao {
   empresaChavePix: string | null;
   /** WhatsApp do financeiro: o cobrador manda o acordo novo para ele. */
   whatsappFinanceiro: string | null;
+  /** Acrescimo de parcelamento (07/12): da parcela N em diante (contada
+   * depois da entrada) multa % + juros % a.m. a mais. */
+  acrescimoAPartirParcela: number;
+  acrescimoMultaPercentual: number;
+  acrescimoJurosPercentualAm: number;
+  /** Maximo de parcelas do acordo, fora a entrada (07/12). */
+  maxParcelas: number;
   vigenteDesde: string;
   vigenteAte: string | null;
   createdBy: string | null;

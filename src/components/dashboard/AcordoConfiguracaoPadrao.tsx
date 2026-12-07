@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { Save, Percent, Building2, CheckCircle2 } from "lucide-react";
+import { Save, Percent, Building2, CheckCircle2, Layers } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import MarcasLojasConfig from "./MarcasLojasConfig";
 import { mascaraTelefone } from "../../utils/whatsapp";
@@ -26,6 +26,10 @@ interface Form {
   descontoPadraoPercentual: string;
   descontoMaximoPercentual: string;
   diasEntreParcelas: string;
+  acrescimoAPartirParcela: string;
+  acrescimoMultaPercentual: string;
+  acrescimoJurosPercentualAm: string;
+  maxParcelas: string;
   empresaNome: string;
   empresaCnpj: string;
   empresaEndereco: string;
@@ -39,6 +43,10 @@ const formDe = (c: Config | null): Form => ({
   descontoPadraoPercentual: String(c?.descontoPadraoPercentual ?? 0),
   descontoMaximoPercentual: String(c?.descontoMaximoPercentual ?? 0),
   diasEntreParcelas: String(c?.diasEntreParcelas ?? 30),
+  acrescimoAPartirParcela: String(c?.acrescimoAPartirParcela ?? 7),
+  acrescimoMultaPercentual: String(c?.acrescimoMultaPercentual ?? 0),
+  acrescimoJurosPercentualAm: String(c?.acrescimoJurosPercentualAm ?? 0),
+  maxParcelas: String(c?.maxParcelas ?? 24),
   empresaNome: c?.empresaNome ?? "",
   empresaCnpj: c?.empresaCnpj ?? "",
   empresaEndereco: c?.empresaEndereco ?? "",
@@ -138,6 +146,10 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
     const descontoPadrao = Number(form.descontoPadraoPercentual);
     const descontoMaximo = Number(form.descontoMaximoPercentual);
     const dias = Number(form.diasEntreParcelas);
+    const acrescimoAPartir = Number(form.acrescimoAPartirParcela);
+    const acrescimoMulta = Number(form.acrescimoMultaPercentual);
+    const acrescimoJuros = Number(form.acrescimoJurosPercentualAm);
+    const maxParcelas = Number(form.maxParcelas);
 
     if ([multa, juros, descontoPadrao, descontoMaximo].some((v) => Number.isNaN(v) || v < 0)) {
       setError("Multa, juros e desconto precisam ser números 0 ou maiores.");
@@ -149,6 +161,18 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
     }
     if (!Number.isInteger(dias) || dias <= 0) {
       setError("Dias entre parcelas precisa ser um número inteiro maior que 0.");
+      return;
+    }
+    if ([acrescimoMulta, acrescimoJuros].some((v) => Number.isNaN(v) || v < 0)) {
+      setError("Multa e juros do parcelamento precisam ser números 0 ou maiores.");
+      return;
+    }
+    if (!Number.isInteger(acrescimoAPartir) || acrescimoAPartir < 1) {
+      setError("A parcela do acréscimo precisa ser um número inteiro maior que 0.");
+      return;
+    }
+    if (!Number.isInteger(maxParcelas) || maxParcelas < 1) {
+      setError("O máximo de parcelas precisa ser um número inteiro maior que 0.");
       return;
     }
 
@@ -165,6 +189,10 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
         empresaEndereco: form.empresaEndereco.trim(),
         empresaChavePix: form.empresaChavePix.trim(),
         whatsappFinanceiro: form.whatsappFinanceiro.trim(),
+        acrescimoAPartirParcela: acrescimoAPartir,
+        acrescimoMultaPercentual: acrescimoMulta,
+        acrescimoJurosPercentualAm: acrescimoJuros,
+        maxParcelas,
       });
       setSavedAt(Date.now());
     } catch (err) {
@@ -233,7 +261,7 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
               <CampoNumero
                 label="Desconto padrão"
                 unidade="%"
-                dica="Já vem preenchido no acordo."
+                dica="Só na multa e juros. Já vem preenchido no acordo."
                 value={form.descontoPadraoPercentual}
                 onChange={set("descontoPadraoPercentual")}
               />
@@ -247,7 +275,7 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
               <CampoNumero
                 label="Dias entre parcelas"
                 unidade="dias"
-                dica="Sugere as datas; sem limite de parcelas."
+                dica="Sugere as datas das parcelas."
                 step="1"
                 min={1}
                 value={form.diasEntreParcelas}
@@ -265,6 +293,47 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
                   este número.
                 </p>
               </div>
+            </div>
+          </ConfigSecao>
+
+          <ConfigSecao
+            icone={Layers}
+            titulo="Parcelamento"
+            descricao="Acordo longo paga a mais. O desconto não vale para este acréscimo."
+          >
+            <div className="grid grid-cols-2 gap-x-4 gap-y-3">
+              <CampoNumero
+                label="Cobrar a mais a partir da"
+                unidade="ª parcela"
+                dica="Contada depois da entrada. Antes dela, nada a mais."
+                step="1"
+                min={1}
+                value={form.acrescimoAPartirParcela}
+                onChange={set("acrescimoAPartirParcela")}
+              />
+              <CampoNumero
+                label="Máximo de parcelas"
+                unidade="parcelas"
+                dica="Fora a entrada."
+                step="1"
+                min={1}
+                value={form.maxParcelas}
+                onChange={set("maxParcelas")}
+              />
+              <CampoNumero
+                label="Multa do parcelamento"
+                unidade="%"
+                dica="Uma vez sobre cada parcela daí em diante."
+                value={form.acrescimoMultaPercentual}
+                onChange={set("acrescimoMultaPercentual")}
+              />
+              <CampoNumero
+                label="Juros do parcelamento"
+                unidade="% a.m."
+                dica="Simples, pelos dias desde a última parcela sem acréscimo."
+                value={form.acrescimoJurosPercentualAm}
+                onChange={set("acrescimoJurosPercentualAm")}
+              />
             </div>
           </ConfigSecao>
 

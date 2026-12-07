@@ -16,9 +16,9 @@ export interface TituloComEncargo {
   totalFinal: number;
 }
 
-/** Sobre o que incide o desconto do acordo: 'total' (saldo + multa + juros,
- * regra de sempre) ou 'encargos' (so multa + juros -- cobrador externo,
- * 01/12, migration 20261201000004). */
+/** Sobre o que incide o desconto do acordo: 'encargos' (so multa + juros)
+ * para TODOS desde 07/12 (migration 20261207000005 recusa 'total' em acordo
+ * novo). 'total' fica so para ler acordos antigos. */
 export type DescontoBase = "total" | "encargos";
 
 /** Descontos em botao do cobrador externo (so em multa e juros). */
@@ -241,6 +241,84 @@ export const lojasDosTitulos = (
     .map(([loja, saldo]) => ({ loja, saldo }))
     .sort((a, b) => b.saldo - a.saldo);
 };
+
+/** Acrescimo de parcelamento longo (07/12, migration 20261207000005).
+ * Da parcela `aPartirParcela` em diante -- contada DEPOIS da entrada, como
+ * o cliente ouve ("a 7a parcela") -- cada parcela paga multa % sobre o valor
+ * dela + juros simples % a.m. pelos dias desde a ultima parcela sem
+ * acrescimo. O gestor controla tudo na Configuracao padrao; o desconto do
+ * acordo nao incide aqui. O criar_acordo refaz esta conta e recusa se nao
+ * bater. */
+export interface RegraAcrescimo {
+  aPartirParcela: number;
+  multaPercentual: number;
+  jurosPercentualAm: number;
+}
+
+export const ACRESCIMO_A_PARTIR_PADRAO = 7;
+/** Maximo de parcelas fora a entrada (07/12), se a configuracao faltar. */
+export const MAX_PARCELAS_PADRAO = 24;
+
+export const regraAcrescimoDoPadrao = (
+  cfg:
+    | {
+        acrescimoAPartirParcela?: number | null;
+        acrescimoMultaPercentual?: number | null;
+        acrescimoJurosPercentualAm?: number | null;
+      }
+    | null
+    | undefined,
+): RegraAcrescimo => ({
+  aPartirParcela: cfg?.acrescimoAPartirParcela || ACRESCIMO_A_PARTIR_PADRAO,
+  multaPercentual: cfg?.acrescimoMultaPercentual || 0,
+  jurosPercentualAm: cfg?.acrescimoJurosPercentualAm || 0,
+});
+
+export const temAcrescimo = (r: RegraAcrescimo): boolean =>
+  r.multaPercentual > 0 || r.jurosPercentualAm > 0;
+
+/** Dias corridos de `de` ate `ate` (YYYY-MM-DD), sem fuso. */
+const diasEntre = (de: string, ate: string): number => {
+  const [y1, m1, d1] = de.split("-").map(Number);
+  const [y2, m2, d2] = ate.split("-").map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+};
+
+export interface ParcelaComAcrescimo {
+  /** 1 = entrada; a "Na parcela" e numero N+1. */
+  numero: number;
+  data: string;
+  /** Valor sem acrescimo (o que divide o total negociado). */
+  base: number;
+  multa: number;
+  juros: number;
+  /** base + multa + juros: o que o cliente paga. */
+  valor: number;
+}
+
+/** Aplica o acrescimo sobre o cronograma (valores = base). */
+export const aplicarAcrescimo = (
+  parcelas: { numero: number; valor: number; data: string }[],
+  regra: RegraAcrescimo,
+): ParcelaComAcrescimo[] => {
+  // Ultima parcela sem acrescimo: a (aPartirParcela - 1)a depois da entrada,
+  // isto e numero == aPartirParcela (a entrada e o numero 1).
+  const ref = parcelas.find((p) => p.numero === regra.aPartirParcela)?.data;
+  return parcelas.map((p) => {
+    const base = r2(p.valor);
+    if (!ref || p.numero <= regra.aPartirParcela || !p.data) {
+      return { numero: p.numero, data: p.data, base, multa: 0, juros: 0, valor: base };
+    }
+    const dias = Math.max(0, diasEntre(ref, p.data));
+    const multa = r2(base * ((regra.multaPercentual || 0) / 100));
+    const juros = r2(base * ((regra.jurosPercentualAm || 0) / 100) * (dias / 30));
+    return { numero: p.numero, data: p.data, base, multa, juros, valor: r2(base + multa + juros) };
+  });
+};
+
+/** Soma do acrescimo (multa + juros) de um cronograma. */
+export const totalAcrescimo = (ps: ParcelaComAcrescimo[]): number =>
+  r2(ps.reduce((s, p) => s + p.multa + p.juros, 0));
 
 /** Menor parcela dos planos do cobrador externo (decisao 01/12: planos
  * como "16x R$ 8,51" nao fazem sentido para o cliente). */

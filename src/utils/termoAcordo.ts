@@ -369,9 +369,19 @@ export const gerarTermoAcordoPdf = async ({
 
   // ---------- Faixa de resumo (3 chips) ----------
   const encargos = totais.multa + totais.juros - totais.desconto;
+  // Acrescimo de parcelamento (07/12): congelado em cada parcela.
+  const acrescimoParcelamento =
+    Math.round(
+      parcelas.reduce((s, p) => s + (p.acrescimoMulta || 0) + (p.acrescimoJuros || 0), 0) * 100,
+    ) / 100;
   const chips: Array<{ label: string; value: string; destaque?: boolean }> = [
     { label: "SALDO ORIGINAL", value: formatMoneyPdf(totais.saldo) },
-    { label: "MULTA + JUROS - DESCONTO", value: formatMoneyPdf(encargos) },
+    acrescimoParcelamento > 0
+      ? {
+          label: "ENCARGOS - DESC. + PARCELAMENTO",
+          value: formatMoneyPdf(encargos + acrescimoParcelamento),
+        }
+      : { label: "MULTA + JUROS - DESCONTO", value: formatMoneyPdf(encargos) },
     { label: "TOTAL NEGOCIADO", value: formatMoneyPdf(acordo.valorNegociado), destaque: true },
   ];
   ensureSpace(20);
@@ -412,6 +422,20 @@ export const gerarTermoAcordoPdf = async ({
     y,
   );
   y += 9;
+  if (acrescimoParcelamento > 0) {
+    const corte = acordo.acrescimoAPartirParcelaAplicado ?? 7;
+    const linhasAcrescimo = doc.splitTextToSize(
+      `Parcelamento: da ${corte}ª parcela em diante (contada após a entrada), cada parcela inclui multa de ` +
+        `${(acordo.acrescimoMultaPercentualAplicado ?? 0).toFixed(2)}% e juros simples de ` +
+        `${(acordo.acrescimoJurosPercentualAmAplicado ?? 0).toFixed(2)}% a.m. sobre o seu valor, ` +
+        `contados desde o vencimento da ${corte - 1 > 0 ? `${corte - 1}ª parcela` : "entrada"}, ` +
+        `num total de ${formatMoneyPdf(acrescimoParcelamento)} (sem desconto).`,
+      contentWidth,
+    );
+    ensureSpace(linhasAcrescimo.length * 3.5 + 4);
+    doc.text(linhasAcrescimo, marginX, y - 4);
+    y += linhasAcrescimo.length * 3.5 + 2;
+  }
 
   // ---------- Parcelas acordadas ----------
   sectionTitle("Parcelas acordadas");
