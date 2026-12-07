@@ -624,6 +624,21 @@ const RoteiroDatasProgramadas: React.FC = () => {
     }
   };
 
+  /** Reparte os bairros entre os dias que a cidade ja tem (rascunho). */
+  const dividirBairrosDaCidade = (c: LinhaCidade) => {
+    const dias = [...(diasPorLinha.get(chave(c.cidade, null))?.keys() ?? [])];
+    const divisao = dividirPorBairros(dias, c.bairros, historico, c.cidade);
+    if (divisao.size === 0) return;
+    editar(() => {
+      const m = new Map<string, Set<number>>();
+      regrasCobrador
+        .filter((r) => r.city === c.cidade && r.neighborhood)
+        .forEach((r) => m.set(chave(c.cidade, r.neighborhood), new Set()));
+      divisao.forEach((ds, b) => m.set(chave(c.cidade, b), new Set(ds)));
+      return m;
+    });
+  };
+
   /** Tira os dias da cidade inteira e de todos os bairros dela. */
   const limparCidadeToda = (cidade: string) => {
     const linhas = new Set(
@@ -681,12 +696,12 @@ const RoteiroDatasProgramadas: React.FC = () => {
     carteira.forEach((c) => {
       const dias = sugestao.get(c.cidade);
       if (!dias || mantidas.has(c.cidade)) return;
-      dividirPorBairros(dias, c.bairros).forEach((ds, bairro) =>
+      dividirPorBairros(dias, c.bairros, historico, c.cidade).forEach((ds, bairro) =>
         m.set(chave(c.cidade, bairro), ds),
       );
     });
     return m;
-  }, [sugestao, dividirBairros, carteira, mantidas]);
+  }, [sugestao, dividirBairros, carteira, mantidas, historico]);
   /** A proposta decide os bairros desta cidade? */
   const propostaNosBairros = (cidade: string) =>
     !!sugestao && dividirBairros && sugestao.has(cidade) && !mantidas.has(cidade);
@@ -833,7 +848,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
     const dica = bairroNaProposta
       ? sug
         ? `${bairro}: dia ${sug.join(", ")} pela proposta. Para mudar, use a proposta e ajuste antes de salvar.`
-        : `${bairro}: segue os dias da cidade (poucos clientes para dia separado).`
+        : `${bairro}: segue os dias da cidade.`
       : sugestao && bairro
       ? "Esta cidade não está na proposta. Ajuste o bairro depois de usar a proposta."
       : sugestao && !bairro && mantidas.has(cidade)
@@ -850,10 +865,21 @@ const RoteiroDatasProgramadas: React.FC = () => {
           foraDoMes ? ` (não existe em ${MESES[mes - 1]})` : domingo ? " (domingo)" : ""
         }${ligado && !salvoDia ? " — marcado agora (não salvo). Clique para tirar." : !ligado && salvoDia ? " — tirado agora (não salvo). Clique para voltar." : ligado ? " — dia de visita. Clique para tirar." : herdadoLigado ? " — mesmo dia da cidade. Clique para dar um dia separado ao bairro." : " — clique ou arraste para marcar."}`;
 
+    const bairrosDoDia =
+      !bairro && sugerido && propostaNosBairros(cidade)
+        ? [...sugestaoBairros.entries()]
+            .filter(([k, ds]) => k.startsWith(`${cidade}|`) && ds.includes(dia))
+            .map(([k]) => k.slice(cidade.length + 1))
+        : [];
+    const dicaFinal = bairrosDoDia.length
+      ? `${dica}
+Bairros neste dia: ${bairrosDoDia.join(", ")}`
+      : dica;
+
     return (
       <td
         key={dia}
-        title={dica}
+        title={dicaFinal}
         onMouseDown={(e) => {
           e.preventDefault();
           iniciarArrasto(cidade, bairro, dia);
@@ -1042,6 +1068,31 @@ const RoteiroDatasProgramadas: React.FC = () => {
             )}
           </td>
         </tr>
+        {aberta && !sugestao && (() => {
+          const diasCidade = [...(diasPorLinha.get(chave(c.cidade, null))?.keys() ?? [])].sort((a, b) => a - b);
+          const podeDividir = diasCidade.length >= 2 && c.bairros.filter((b) => b.clientes > 0).length >= 2;
+          return (
+            <tr className="bg-indigo-50/40 dark:bg-indigo-900/10">
+              <td colSpan={DIAS.length + 4} className="py-1 pl-8 text-xs">
+                {podeDividir ? (
+                  <button
+                    type="button"
+                    onClick={() => dividirBairrosDaCidade(c)}
+                    disabled={salvando}
+                    title="Cada bairro vai para um dos dias da cidade, com número parecido de clientes por dia. Bairros que ele costuma visitar juntos ficam no mesmo dia. Fica no rascunho até salvar."
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-dark-bg dark:text-indigo-300"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" /> Dividir os bairros nos dias da cidade ({diasCidade.join(", ")})
+                  </button>
+                ) : (
+                  <span className="text-gray-400">
+                    Para dividir os bairros entre os dias, a cidade precisa ter 2 dias ou mais.
+                  </span>
+                )}
+              </td>
+            </tr>
+          );
+        })()}
         {aberta &&
           c.bairros
             .filter(
@@ -1387,7 +1438,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
                   </div>
                   <div className="mt-1.5 text-[11px] leading-snug text-gray-500">
                     {dividirBairros
-                      ? "Cada dia da cidade cobre um grupo de bairros. Bairro pequeno segue a cidade."
+                      ? "Cada dia da cidade fica com um grupo de bairros; cada bairro vai num dia só."
                       : "Só a cidade inteira; bairros com dia separado não mudam."}
                   </div>
                 </div>
@@ -1423,7 +1474,7 @@ const RoteiroDatasProgramadas: React.FC = () => {
                   existem em todo mês). Cidades que {cobradorNome} costuma visitar
                   juntas ficam no mesmo dia.{" "}
                   {dividirBairros
-                    ? "Cidade com 2 dias ou mais é dividida: bairro com 5 clientes ou mais ganha dia próprio, equilibrando os clientes de cada dia; os outros bairros e quem não tem bairro seguem os dias da cidade."
+                    ? "Cidade com 2 dias ou mais é dividida: cada bairro vai para um dia (bairro muito grande pode ficar com mais de um), com número parecido de clientes por dia; bairros que ele costuma visitar juntos ficam no mesmo dia. Cliente sem bairro segue os dias da cidade."
                     : "Bairros com dia separado não mudam."}
                   Na grade, use “não mexer” para deixar uma cidade como está.
                 </InfoDica>

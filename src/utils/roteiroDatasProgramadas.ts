@@ -136,45 +136,63 @@ export const sugerirRoteiro = (
   return resultado;
 };
 
-/** Bairro com menos clientes que isto fica com os dias da cidade. */
-export const MIN_CLIENTES_BAIRRO = 5;
-
 /**
- * Divide os dias de uma cidade entre os bairros (07/12/2026): cada dia cobre
- * uma parte da cidade com um numero parecido de clientes. Bairro grande pode
- * ficar com mais de um dia, mas nunca com todos. Bairro pequeno (menos de
- * MIN_CLIENTES_BAIRRO) nao entra: continua com os dias da cidade, que
- * tambem valem para cliente sem bairro.
- * Retorna bairro -> dias (so os bairros que ganham dia separado).
+ * Divide os dias de uma cidade entre os bairros (07/12/2026, pedido do
+ * usuario: "cidade grande melhor segmentada entre os dias"). TODO bairro vai
+ * para um dia so (bairro muito grande pode ficar com mais de um, nunca com
+ * todos), equilibrando os clientes de cada dia. Bairros que o cobrador
+ * costuma visitar no mesmo dia tendem a ficar juntos. Cliente sem bairro
+ * continua com os dias da cidade.
+ * Retorna bairro -> dias.
  */
 export const dividirPorBairros = (
   diasCidade: number[],
   bairros: { bairro: string; clientes: number }[],
+  historico: VisitaFeita[] = [],
+  cidade = "",
 ): Map<string, number[]> => {
   const out = new Map<string, number[]>();
   const dias = [...diasCidade].sort((a, b) => a - b);
   const k = dias.length;
-  const grandes = bairros
-    .filter((b) => b.bairro && b.clientes >= MIN_CLIENTES_BAIRRO)
+  const lista = bairros
+    .filter((b) => b.bairro && b.clientes > 0)
     .sort((a, b) => b.clientes - a.clientes || a.bairro.localeCompare(b.bairro, "pt-BR"));
-  if (k < 2 || grandes.length < 2) return out;
-  const total = grandes.reduce((s, b) => s + b.clientes, 0);
+  if (k < 2 || lista.length < 2) return out;
+
+  // Bairros da cidade visitados no mesmo dia (historico).
+  const porData = new Map<string, Set<string>>();
+  historico.forEach((v) => {
+    if (v.cidade !== cidade || !v.bairro) return;
+    if (!porData.has(v.data)) porData.set(v.data, new Set());
+    porData.get(v.data)!.add(v.bairro.trim());
+  });
+  const pares = new Map<string, number>();
+  porData.forEach((bs) => {
+    const l = [...bs];
+    for (let a = 0; a < l.length; a++)
+      for (let b = a + 1; b < l.length; b++) {
+        const kk = [l[a], l[b]].sort().join("|");
+        pares.set(kk, (pares.get(kk) ?? 0) + 1);
+      }
+  });
+  const juntos = (a: string, b: string) => pares.get([a, b].sort().join("|")) ?? 0;
+
+  const total = lista.reduce((s, b) => s + b.clientes, 0);
+  const media = total / k;
   const carga = dias.map(() => 0);
-  const distancia = (i: number, j: number) => {
-    const d = Math.abs(i - j);
-    return Math.min(d, k - d);
-  };
-  grandes.forEach((b, rank) => {
-    const q = Math.max(1, Math.min(k - 1, Math.round((b.clientes / total) * k)));
+  const noDia: string[][] = dias.map(() => []);
+  lista.forEach((b) => {
+    const q = Math.max(1, Math.min(k - 1, Math.round(b.clientes / media)));
     const usados = new Set<number>();
     for (let j = 0; j < q; j++) {
-      // Dia menos cheio; entre parecidos, o mais perto de um ponto espalhado.
-      const alvo = Math.round((j * k) / q + rank * 0.618 * (k / q)) % k;
       let melhor = -1;
       let melhorNota = Infinity;
       for (let i = 0; i < k; i++) {
         if (usados.has(i)) continue;
-        const nota = carga[i] * 100 + distancia(i, alvo);
+        const afinidade = noDia[i].reduce((s, o) => s + juntos(b.bairro, o), 0);
+        // Equilibrar clientes primeiro; visitados juntos pesam como
+        // ate meio dia de clientes.
+        const nota = carga[i] - Math.min(afinidade, 3) * (media / 6) + i * 0.001;
         if (nota < melhorNota) {
           melhorNota = nota;
           melhor = i;
@@ -182,11 +200,9 @@ export const dividirPorBairros = (
       }
       usados.add(melhor);
       carga[melhor] += b.clientes / q;
+      noDia[melhor].push(b.bairro);
     }
-    out.set(
-      b.bairro,
-      [...usados].map((i) => dias[i]).sort((x, y) => x - y),
-    );
+    out.set(b.bairro, [...usados].map((i) => dias[i]).sort((x, y) => x - y));
   });
   return out;
 };
