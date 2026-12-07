@@ -1842,47 +1842,80 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                   </div>
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
-                  <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
+                  <div className="mb-2 flex items-center gap-1 text-xs font-bold text-gray-700 dark:text-dark-text">
                     4. Distância no mesmo dia
+                    <InfoDica>
+                      Cidades a mais de {limiteKm} km uma da outra não ficam no mesmo dia.
+                      {toleranciaKm
+                        ? ` A folga só vale para a cidade que ficaria sem nenhum dia: ela ganha 1 dia com cidades até ${limiteKm + toleranciaKm} km (selo laranja na grade).`
+                        : " Sem folga, a cidade que não cabe fica \"longe da rota\"."}
+                    </InfoDica>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
-                    <span className="w-14">Limite</span>
-                    {OPCOES_LIMITE_KM.map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => setLimiteKm(v)}
-                        className={`rounded-lg border px-2.5 py-1 text-sm font-semibold ${
-                          limiteKm === v
-                            ? "border-violet-600 bg-violet-600 text-white"
-                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
-                        }`}
-                      >
-                        {v} km
-                      </button>
-                    ))}
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-gray-500">
-                    <span className="w-14">Tolerância</span>
-                    {OPCOES_TOLERANCIA_KM.map((v) => (
-                      <button
-                        key={v}
-                        onClick={() => setToleranciaKm(v)}
-                        className={`rounded-lg border px-2.5 py-1 text-sm font-semibold ${
-                          toleranciaKm === v
-                            ? "border-violet-600 bg-violet-600 text-white"
-                            : "border-gray-200 text-gray-600 hover:border-violet-300 dark:border-dark-border dark:text-dark-text"
-                        }`}
-                      >
-                        {v ? `+${v}` : "Nenhuma"}
-                      </button>
-                    ))}
-                  </div>
-                  <div className="mt-1.5 text-[11px] leading-snug text-gray-500">
-                    Cidades a mais de {limiteKm} km não ficam no mesmo dia.
-                    {toleranciaKm
-                      ? ` Se uma cidade ficaria sem dia, aceita até ${limiteKm + toleranciaKm} km (1 dia, marcado em laranja).`
-                      : " Cidade que não cabe fica \"longe da rota\"."}
-                  </div>
+                  {(
+                    [
+                      ["Até", OPCOES_LIMITE_KM, limiteKm, setLimiteKm, (v: number) => `${v} km`],
+                      ["Folga", OPCOES_TOLERANCIA_KM, toleranciaKm, setToleranciaKm, (v: number) => (v ? `+${v}` : "0")],
+                    ] as const
+                  ).map(([rotulo, opcoes, atual, definir, texto]) => (
+                    <div key={rotulo} className="mb-1.5 flex items-center gap-2">
+                      <span className="w-10 text-[11px] font-semibold text-gray-500">{rotulo}</span>
+                      <div className="flex flex-1 divide-x divide-gray-200 overflow-hidden rounded-lg border border-gray-200 dark:divide-dark-border dark:border-dark-border">
+                        {opcoes.map((v) => (
+                          <button
+                            key={v}
+                            onClick={() => definir(v)}
+                            className={`flex-1 py-1 text-xs font-semibold transition-colors ${
+                              atual === v
+                                ? "bg-violet-600 text-white"
+                                : "text-gray-600 hover:bg-violet-50 dark:text-dark-text dark:hover:bg-dark-bg-tertiary"
+                            }`}
+                          >
+                            {texto(v)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                  {(() => {
+                    // Regua: verde = mesmo dia; laranja = so se faltar dia;
+                    // vermelho = longe da rota. Escala ate 150 km.
+                    const escala = 150;
+                    const pv = Math.min(100, (limiteKm / escala) * 100);
+                    const pa = Math.min(100 - pv, (toleranciaKm / escala) * 100);
+                    return (
+                      <div className="mt-2">
+                        <div className="flex h-2 overflow-hidden rounded-full">
+                          <div className="bg-green-500" style={{ width: `${pv}%` }} title={`Até ${limiteKm} km: mesmo dia`} />
+                          {pa > 0 && (
+                            <div
+                              className="bg-amber-400"
+                              style={{ width: `${pa}%` }}
+                              title={`${limiteKm}–${limiteKm + toleranciaKm} km: só se a cidade ficaria sem dia`}
+                            />
+                          )}
+                          <div className="flex-1 bg-red-300 dark:bg-red-900/60" title={`Mais de ${limiteKm + toleranciaKm} km: longe da rota`} />
+                        </div>
+                        <div className="relative mt-0.5 h-3 text-[10px] font-semibold text-gray-400">
+                          <span className="absolute left-0">0</span>
+                          <span className="absolute -translate-x-1/2 text-green-600" style={{ left: `${pv}%` }}>
+                            {limiteKm}
+                          </span>
+                          {pa >= 10 && (
+                            <span className="absolute -translate-x-1/2 text-amber-600" style={{ left: `${pv + pa}%` }}>
+                              {limiteKm + toleranciaKm}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-1 flex flex-wrap gap-x-2.5 text-[10px] text-gray-500">
+                          <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-green-500" />mesmo dia</span>
+                          {toleranciaKm > 0 && (
+                            <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-400" />até {limiteKm + toleranciaKm} se faltar dia</span>
+                          )}
+                          <span className="flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-red-300" />longe da rota</span>
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </div>
                 <div className="rounded-xl bg-white p-3 dark:bg-dark-bg">
                   <div className="mb-2 text-xs font-bold text-gray-700 dark:text-dark-text">
