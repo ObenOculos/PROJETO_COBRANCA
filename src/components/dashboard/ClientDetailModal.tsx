@@ -2,6 +2,10 @@ import React, { useState, useEffect } from "react";
 import AddressHistoryViewer from "./AddressHistoryViewer";
 import ContatosCliente, { ApelidoEditavel } from "./ContatosCliente";
 import ObservacoesCliente from "./ObservacoesCliente";
+import {
+  Unificacao,
+  unificacoesDoCliente,
+} from "../../services/clientesUnificacoes";
 import CadastroClienteModal, { AbaCadastro } from "./CadastroClienteModal";
 import {
   X,
@@ -718,6 +722,28 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // muda a cada gravacao para os blocos da aba Dados recarregarem.
   const [cadastroAba, setCadastroAba] = useState<AbaCadastro | null>(null);
   const [versaoCadastro, setVersaoCadastro] = useState(0);
+  // CPF provisório juntado a este cadastro (clientes_unificacoes; só gestor).
+  const [cadastrosAnteriores, setCadastrosAnteriores] = useState<
+    Unificacao[]
+  >([]);
+  const documentoFicha = clientGroup?.document;
+  useEffect(() => {
+    if (user?.type !== "manager" || !documentoFicha) {
+      setCadastrosAnteriores([]);
+      return;
+    }
+    let vivo = true;
+    unificacoesDoCliente(documentoFicha)
+      .then((lista) => {
+        if (vivo) setCadastrosAnteriores(lista);
+      })
+      .catch(() => {
+        if (vivo) setCadastrosAnteriores([]);
+      });
+    return () => {
+      vivo = false;
+    };
+  }, [documentoFicha, user?.type]);
   const fichaMinimizada =
     cadastroAba !== null ||
     isGeneralPaymentModalOpen ||
@@ -1339,6 +1365,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         documento={clientGroup.document}
                         apelido={cadastroErp?.apelido ?? clientGroup.apelido}
                       />
+                      {user?.type === "manager" &&
+                        cadastrosAnteriores.map((u) => (
+                          <p
+                            key={u.documento_origem}
+                            className="text-[11px] text-gray-400"
+                            title="Cadastro com CPF provisório (controle interno) juntado a este. O provisório continua guardado."
+                          >
+                            Antes cadastrado como {u.documento_origem} (CPF
+                            provisório), unificado em{" "}
+                            {new Date(u.feito_em).toLocaleDateString("pt-BR")}
+                          </p>
+                        ))}
                     </div>
                   </div>
                   {/* Campos sempre visiveis, em caixa cinza; sem dado: "Nao informado". */}

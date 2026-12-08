@@ -1214,6 +1214,23 @@ export type Database = {
         };
         Relationships: [];
       };
+      clientes_unificacoes: {
+        Row: {
+          id: string;
+          documento_origem: string;
+          documento_destino: string;
+          motivo: string;
+          evidencia: string;
+          parcelas_movidas: number;
+          campos_completados: string[];
+          codigo_ssotica: string | null;
+          feito_por: string | null;
+          feito_em: string;
+        };
+        Insert: never;
+        Update: never;
+        Relationships: [];
+      };
       clientes_observacoes: {
         Row: {
           cliente_documento: string;

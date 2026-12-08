@@ -44,6 +44,7 @@ import {
 } from "../types";
 import { supabase } from "../lib/supabase";
 import { avisarPendenciasMudaram } from "../services/pendenciasCorrecoes";
+import { carregarUnificacoes } from "../services/clientesUnificacoes";
 import {
   situacoesOutsideProfile,
   assignmentSituacaoRule,
@@ -1037,6 +1038,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
             fetchCadastroCredor(),
             fetchCollectorOverdueRanges(),
             fetchManagerCollectorLinks(),
+            // CPF provisório -> real (busca pelo CPF antigo). Só o gestor lê;
+            // falha aqui não impede o resto de carregar.
+            user.type === "manager"
+              ? carregarUnificacoes().catch((e) =>
+                  console.error("Erro ao carregar unificações de cadastro:", e),
+                )
+              : Promise.resolve(),
           ]);
 
           // Gestor: nada de BANCO_DADOS agora. Ver `collectionsRequested`.

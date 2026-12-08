@@ -19,6 +19,28 @@ const MIN_DIGITOS = 3;
  * - Termo com letras ("otica 2") nao entra na comparacao por digitos, senao
  *   o "2" acharia metade da carteira.
  */
+const combinaUm = (doc: string, t: string): boolean => {
+  if (doc.toLowerCase().includes(t.toLowerCase())) return true;
+  if (!PARECE_DOCUMENTO.test(t)) return false;
+  const digitos = t.replace(/\D/g, "");
+  return (
+    digitos.length >= MIN_DIGITOS && doc.replace(/\D/g, "").includes(digitos)
+  );
+};
+
+/**
+ * CPF real -> CPFs provisórios (000.000...) que foram unificados nele
+ * (`clientes_unificacoes`, ver services/clientesUnificacoes). Assim a busca
+ * pelo CPF antigo ainda acha o cliente, em todas as telas.
+ */
+let anteriores = new Map<string, string[]>();
+
+export const registrarDocumentosAnteriores = (
+  porDestino: Map<string, string[]>,
+): void => {
+  anteriores = porDestino;
+};
+
 export const documentoCombina = (
   documento: string | null | undefined,
   termo: string | null | undefined,
@@ -26,10 +48,6 @@ export const documentoCombina = (
   const doc = (documento ?? "").trim();
   const t = (termo ?? "").trim();
   if (!doc || !t) return false;
-  if (doc.toLowerCase().includes(t.toLowerCase())) return true;
-  if (!PARECE_DOCUMENTO.test(t)) return false;
-  const digitos = t.replace(/\D/g, "");
-  return (
-    digitos.length >= MIN_DIGITOS && doc.replace(/\D/g, "").includes(digitos)
-  );
+  if (combinaUm(doc, t)) return true;
+  return (anteriores.get(doc) ?? []).some((velho) => combinaUm(velho, t));
 };
