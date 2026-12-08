@@ -2960,6 +2960,21 @@ export type Database = {
         Args: { p_inicio: string; p_fim: string };
         Returns: { collector_id: string; documento: string }[];
       };
+      contas_receber_faixas: {
+        Args: {
+          p_de: string;
+          p_ate: string;
+          p_lojas?: string[] | null;
+          p_cobradores?: string[] | null;
+        };
+        Returns: {
+          tipo: string;
+          mes: string | null;
+          faixa: number;
+          valor: number;
+          parcelas: number;
+        }[];
+      };
       contas_receber_periodo: {
         Args: {
           p_agrupar?: string;

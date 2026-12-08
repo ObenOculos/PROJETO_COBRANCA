@@ -21,6 +21,7 @@ import {
 } from "../../hooks/useInadimplenciaHistorico";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { CardSimples, InfoDica } from "./ResumoEmpresa";
+import ContasReceberFaixas from "./ContasReceberFaixas";
 
 // Contas a receber por período (30/11, item 100): a tabela do Power BI da
 // Focco ("Acompanhamento Contas a Receber por Período") dentro do app, no
@@ -628,6 +629,14 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           ver o que ela soma.
         </p>
       </section>
+
+      {/* Por faixa de atraso (08/12): atraso de hoje + recebido por faixa. */}
+      <ContasReceberFaixas
+        dateFrom={dateFrom}
+        dateTo={dateTo}
+        lojas={lojasFiltro}
+        cobradores={cobFiltro}
+      />
     </div>
   );
 };

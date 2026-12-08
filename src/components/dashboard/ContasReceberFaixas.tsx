@@ -1,0 +1,262 @@
+import React, { useMemo } from "react";
+import { supabase } from "../../lib/supabase";
+import {
+  formatCurrency,
+  formatValorCurto as fmtValorCurto,
+} from "../../utils/formatters";
+import { useConsultaCache } from "../../hooks/useInadimplenciaHistorico";
+import { InfoDica } from "./ResumoEmpresa";
+
+// Contas a receber por faixa de atraso (08/12, anotacoes: "incluir rec por
+// faixa historico"). RPC contas_receber_faixas (migration 20261208000014),
+// mesma base e filtros da aba:
+//  - Atraso de hoje: saldo em aberto por faixa (foto de hoje).
+//  - Recebido por faixa: dinheiro que entrou no periodo, por mes, pela faixa
+//    de atraso no dia do pagamento (em dia, 1-30, 31-60...).
+
+interface LinhaRpc {
+  tipo: "recebido" | "aberto";
+  mes: string | null;
+  faixa: number;
+  valor: number | string;
+  parcelas: number;
+}
+
+const FAIXAS: { id: number; rotulo: string; curto: string }[] = [
+  { id: 0, rotulo: "Em dia ou antecipado", curto: "Em dia" },
+  { id: 1, rotulo: "1 a 30 dias", curto: "1–30" },
+  { id: 31, rotulo: "31 a 60 dias", curto: "31–60" },
+  { id: 61, rotulo: "61 a 90 dias", curto: "61–90" },
+  { id: 91, rotulo: "91 a 180 dias", curto: "91–180" },
+  { id: 181, rotulo: "181 a 365 dias", curto: "181–365" },
+  { id: 366, rotulo: "Mais de 1 ano", curto: "+1 ano" },
+];
+const FAIXAS_ATRASO = FAIXAS.filter((f) => f.id > 0);
+
+const MESES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const rotuloMes = (ym: string): string => {
+  const [a, m] = ym.split("-");
+  return `${MESES[Number(m) - 1]}/${a.slice(2)}`;
+};
+
+const num = (v: number | string | null | undefined): number =>
+  Number(v ?? 0) || 0;
+
+/** Valor da tabela: inteiro, sem "R$" (como a tabela do BI); vazio se zero. */
+const v = (n: number): string =>
+  Math.abs(n) < 0.5 ? "" : Math.round(n).toLocaleString("pt-BR");
+
+const pct = (parte: number, total: number): string =>
+  total > 0 ? `${Math.round((parte / total) * 100)}%` : "";
+
+const chaveLista = (l: string[] | null) => (l ? [...l].sort().join(",") : "*");
+
+const ContasReceberFaixas: React.FC<{
+  dateFrom: string;
+  dateTo: string;
+  lojas: string[] | null;
+  cobradores: string[] | null;
+}> = ({ dateFrom, dateTo, lojas, cobradores }) => {
+  const consulta = useConsultaCache<LinhaRpc[]>(
+    `contasReceberFaixas|${dateFrom}|${dateTo}|${chaveLista(lojas)}|${chaveLista(cobradores)}`,
+    async () => {
+      const { data, error } = await supabase.rpc("contas_receber_faixas", {
+        p_de: dateFrom,
+        p_ate: dateTo,
+        ...(lojas ? { p_lojas: lojas } : {}),
+        ...(cobradores ? { p_cobradores: cobradores } : {}),
+      });
+      if (error) throw error;
+      return (data ?? []) as LinhaRpc[];
+    },
+    !!dateFrom && !!dateTo && dateFrom <= dateTo,
+    "Erro ao buscar o contas a receber por faixa:",
+  );
+
+  const { aberto, aVencer, vencido, meses, totalPorFaixa, totalGeral } =
+    useMemo(() => {
+      const rows = consulta.dados ?? [];
+      const ab = new Map<number, { valor: number; parcelas: number }>();
+      const porMes = new Map<string, Map<number, number>>();
+      rows.forEach((r) => {
+        if (r.tipo === "aberto") {
+          ab.set(r.faixa, { valor: num(r.valor), parcelas: r.parcelas });
+        } else if (r.mes) {
+          const m = porMes.get(r.mes) ?? new Map<number, number>();
+          m.set(r.faixa, (m.get(r.faixa) ?? 0) + num(r.valor));
+          porMes.set(r.mes, m);
+        }
+      });
+      const mesesOrd = [...porMes.entries()].sort((a, b) =>
+        a[0].localeCompare(b[0]),
+      );
+      const tf = new Map<number, number>();
+      mesesOrd.forEach(([, m]) =>
+        m.forEach((val, f) => tf.set(f, (tf.get(f) ?? 0) + val)),
+      );
+      return {
+        aberto: ab,
+        aVencer: ab.get(-1)?.valor ?? 0,
+        vencido: FAIXAS_ATRASO.reduce((s, f) => s + (ab.get(f.id)?.valor ?? 0), 0),
+        meses: mesesOrd,
+        totalPorFaixa: tf,
+        totalGeral: [...tf.values()].reduce((s, x) => s + x, 0),
+      };
+    }, [consulta.dados]);
+
+  const maxAtraso = Math.max(
+    1,
+    ...FAIXAS_ATRASO.map((f) => aberto.get(f.id)?.valor ?? 0),
+  );
+  const carregando = !consulta.dados && !consulta.erro;
+
+  if (consulta.erro) {
+    return (
+      <div className="rounded-lg bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">
+        Não foi possível carregar o contas a receber por faixa de atraso.
+      </div>
+    );
+  }
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-4">
+      {/* Foto de hoje: saldo em aberto por faixa de atraso */}
+      <section className="space-y-2">
+        <h3 className="flex items-center gap-1.5 text-base font-bold text-gray-900 dark:text-dark-text">
+          Atraso de hoje por faixa
+          <InfoDica>
+            Saldo em aberto hoje (a carteira toda nos filtros de loja e
+            cobrador; não depende do período), pela idade do atraso.
+          </InfoDica>
+        </h3>
+        <div className="rounded-xl border border-gray-200 dark:border-dark-border p-3 space-y-3">
+          <div className="flex flex-wrap gap-x-5 gap-y-1">
+            <div title={formatCurrency(vencido, false)}>
+              <div className={`text-xl font-extrabold tabular-nums text-red-600 dark:text-red-400 ${carregando ? "animate-pulse" : ""}`}>
+                {carregando ? "…" : fmtValorCurto(vencido)}
+              </div>
+              <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">vencido</div>
+            </div>
+            <div title={formatCurrency(aVencer, false)}>
+              <div className={`text-xl font-extrabold tabular-nums text-gray-900 dark:text-dark-text ${carregando ? "animate-pulse" : ""}`}>
+                {carregando ? "…" : fmtValorCurto(aVencer)}
+              </div>
+              <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">a vencer</div>
+            </div>
+          </div>
+          <div className="space-y-1.5 border-t border-gray-200 dark:border-dark-border/60 pt-2.5">
+            {FAIXAS_ATRASO.map((f) => {
+              const a = aberto.get(f.id);
+              const val = a?.valor ?? 0;
+              return (
+                <div
+                  key={f.id}
+                  className="grid grid-cols-[5.5rem_1fr_4.5rem] items-center gap-2 text-xs"
+                  title={`${f.rotulo}: ${formatCurrency(val, false)} em ${a?.parcelas ?? 0} parcelas`}
+                >
+                  <span className="text-gray-700 dark:text-dark-text">{f.rotulo}</span>
+                  <div className="h-2.5 rounded-full bg-gray-100 dark:bg-dark-bg">
+                    {val > 0.5 && (
+                      <div
+                        className="h-full rounded-full bg-red-500"
+                        style={{ width: `${Math.max((val / maxAtraso) * 100, 2)}%` }}
+                      />
+                    )}
+                  </div>
+                  <span className="text-right font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                    {val > 0.5 ? fmtValorCurto(val) : "—"}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Recebido no periodo, por mes e faixa de atraso no pagamento */}
+      <section className="space-y-2 min-w-0">
+        <h3 className="flex items-center gap-1.5 text-base font-bold text-gray-900 dark:text-dark-text">
+          Recebido por faixa de atraso
+          <InfoDica>
+            Dinheiro que entrou no período, pela idade do atraso no dia do
+            pagamento. Mostra se a cobrança está trazendo atraso recente ou
+            antigo. Parcela paga em partes conta na data da última baixa.
+          </InfoDica>
+        </h3>
+        {carregando ? (
+          <div className="py-8 text-center text-sm text-gray-500">Carregando…</div>
+        ) : meses.length === 0 ? (
+          <div className="py-8 text-center text-sm text-gray-500">
+            Nenhum recebimento no período.
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-gray-300 dark:border-dark-border">
+            <table className="w-full min-w-[720px] text-[13px] tabular-nums">
+              <thead>
+                <tr className="bg-teal-700 text-xs text-white">
+                  <th className="px-3 py-2 text-left font-semibold">Mês do pagamento</th>
+                  {FAIXAS.map((f) => (
+                    <th key={f.id} title={f.rotulo} className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                      {f.curto}
+                    </th>
+                  ))}
+                  <th className="px-3 py-2 text-right font-semibold">Total</th>
+                </tr>
+              </thead>
+              <tbody className="text-gray-800 dark:text-dark-text">
+                {meses.map(([ym, m], n) => {
+                  const tot = [...m.values()].reduce((s, x) => s + x, 0);
+                  return (
+                    <tr
+                      key={ym}
+                      className={n % 2 ? "bg-gray-50 dark:bg-dark-bg/40" : "bg-white dark:bg-dark-bg-secondary"}
+                    >
+                      <td className="px-3 py-1.5 font-semibold whitespace-nowrap">{rotuloMes(ym)}</td>
+                      {FAIXAS.map((f) => {
+                        const val = m.get(f.id) ?? 0;
+                        return (
+                          <td
+                            key={f.id}
+                            className="px-3 py-1.5 text-right whitespace-nowrap"
+                            title={val > 0.5 ? `${formatCurrency(val, false)} (${pct(val, tot)} do mês)` : undefined}
+                          >
+                            {v(val)}
+                            {val > 0.5 && (
+                              <span className="ml-1 text-[10px] text-gray-400">{pct(val, tot)}</span>
+                            )}
+                          </td>
+                        );
+                      })}
+                      <td className="px-3 py-1.5 text-right font-semibold whitespace-nowrap">{v(tot)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="bg-slate-800 font-bold text-white">
+                  <td className="px-3 py-2">Total</td>
+                  {FAIXAS.map((f) => {
+                    const val = totalPorFaixa.get(f.id) ?? 0;
+                    return (
+                      <td key={f.id} className="px-3 py-2 text-right whitespace-nowrap">
+                        {v(val)}
+                        {val > 0.5 && (
+                          <span className="ml-1 text-[10px] font-normal text-white/70">
+                            {pct(val, totalGeral)}
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="px-3 py-2 text-right whitespace-nowrap">{v(totalGeral)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+};
+
+export default ContasReceberFaixas;
