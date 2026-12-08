@@ -259,3 +259,49 @@ export const definirApelidoCliente = async (
   });
   if (error) throw error;
 };
+
+// ---------------------------------------------------------------------------
+// Observacoes do cobrador sobre o cliente (migration 20261208000004).
+// Nao se apagam: "tirar da lista" marca removida_em (quem escreveu ou gestor).
+// ---------------------------------------------------------------------------
+
+export interface ObservacaoCliente {
+  id: string;
+  cliente_documento: string;
+  texto: string;
+  criado_por: string;
+  criado_em: string;
+  removida_em: string | null;
+  removida_por: string | null;
+}
+
+export const carregarObservacoesCliente = async (
+  documento: string,
+): Promise<ObservacaoCliente[]> => {
+  const { data, error } = await supabase
+    .from("clientes_observacoes")
+    .select("*")
+    .eq("cliente_documento", documento)
+    .order("criado_em", { ascending: false })
+    .order("id", { ascending: false });
+  if (error) throw error;
+  return (data as ObservacaoCliente[]) || [];
+};
+
+export const adicionarObservacaoCliente = async (
+  documento: string,
+  texto: string,
+) => {
+  const { error } = await supabase.rpc("adicionar_observacao_cliente", {
+    p_documento: documento,
+    p_texto: texto,
+  });
+  if (error) throw error;
+};
+
+export const removerObservacaoCliente = async (id: string) => {
+  const { error } = await supabase.rpc("remover_observacao_cliente", {
+    p_id: id,
+  });
+  if (error) throw error;
+};

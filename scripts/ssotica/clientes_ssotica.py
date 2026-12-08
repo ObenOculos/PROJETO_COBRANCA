@@ -16,7 +16,11 @@ Cadastro de clientes da SSÓtica -> cadastro do cliente no app (a cada 14 dias).
        - telefone da SSÓtica que o app não tem (comparado pelos 8 últimos
          dígitos) vai para o 1º campo VAZIO entre telefone, celular,
          celular1, celular2; sem campo vazio, fica de fora (relatório);
-       - data de nascimento e e-mail só quando vazios no app.
+       - data de nascimento, e-mail e apelido só quando vazios no app
+         (apelido igual ao nome não conta -- em empresa é o nome fantasia);
+  4. espelha a loja de cadastro e a observação da SSÓtica
+     (clientes.loja_cadastro_ssotica / observacao_ssotica, migration
+     20261208000004): sempre iguais à SSÓtica, inclusive apagando.
 
 Sem --gravar é só leitura (relatório em saida/clientes_ssotica_<data>.csv).
 O sumidas_ssotica.py usa o Cliente ID para abrir a ficha direto.
@@ -153,8 +157,18 @@ def coluna_codigo_existe(url: str, chave: str) -> bool:
     return r.status_code == 200
 
 
-def clientes_do_app(url: str, chave: str, com_codigo: bool) -> list[dict]:
-    campos = ("id,nome,documento,data_nascimento,email," + ("codigo_cliente_ssotica," if com_codigo else "")
+def coluna_espelho_existe(url: str, chave: str) -> bool:
+    """loja_cadastro_ssotica/observacao_ssotica só existem depois da migration 20261208000004."""
+    h = {"apikey": chave, "Authorization": f"Bearer {chave}"}
+    r = requests.get(f"{url}/rest/v1/clientes", headers=h,
+                     params={"select": "loja_cadastro_ssotica,observacao_ssotica", "limit": "1"}, timeout=60)
+    return r.status_code == 200
+
+
+def clientes_do_app(url: str, chave: str, com_codigo: bool, com_espelho: bool = False) -> list[dict]:
+    campos = ("id,nome,documento,data_nascimento,email,apelido,"
+              + ("codigo_cliente_ssotica," if com_codigo else "")
+              + ("loja_cadastro_ssotica,observacao_ssotica," if com_espelho else "")
               + ",".join(CAMPOS_FONE_APP))
     linhas, ultimo = [], 0
     while True:
@@ -215,7 +229,12 @@ def ligar_ids(app: list[dict], base: pd.DataFrame, lojas_gen: dict[str, set[str]
     return {k: v for k, v in ligado.items() if v[0] not in repetidos}
 
 
-def mudancas(app: list[dict], base: pd.DataFrame, ligado: dict[int, tuple[str, str]]) -> list[dict]:
+def _texto(v) -> str | None:
+    return None if _vazio(v) else re.sub(r"[ \t]+", " ", str(v)).strip()
+
+
+def mudancas(app: list[dict], base: pd.DataFrame, ligado: dict[int, tuple[str, str]],
+             com_espelho: bool = False) -> list[dict]:
     por_id = {str(r["Cliente ID"]): r for _, r in base.iterrows()}
     saida = []
     for c in app:
@@ -247,6 +266,19 @@ def mudancas(app: list[dict], base: pd.DataFrame, ligado: dict[int, tuple[str, s
         email = b.get("email")
         if _vazio(c.get("email")) and not _vazio(email) and "@" in str(email):
             upd["email"] = str(email).strip()
+        # Apelido: só quando o app não tem, e não sendo o próprio nome.
+        apelido = _texto(b.get("Apelido / Nome Fantasia"))
+        # Com 1-2 letras ou sem letra nenhuma ("." / "-" / "1"): lixo de digitação.
+        if (_vazio(c.get("apelido")) and apelido
+                and len(re.sub(r"[^A-Za-z]", "", _nome(apelido))) >= 3
+                and _nome(apelido) not in (_nome(c.get("nome")), _nome(b.get("Nome / Razão Social")))):
+            upd["apelido"] = apelido
+        # Espelho da SSÓtica: sempre igual a ela (inclusive apagando).
+        if com_espelho:
+            for coluna, campo in (("loja_cadastro_ssotica", "Cadastrado Em"), ("observacao_ssotica", "Observação")):
+                novo = _texto(b.get(campo))
+                if (c.get(coluna) or None) != novo:
+                    upd[coluna] = novo
         if upd or sobrou:
             saida.append({"id": c["id"], "documento": c["documento"], "nome": c["nome"], "cliente_id_ssotica": cid,
                           "ligado_por": como, "mudancas": upd, "telefones_sem_campo_vazio": sobrou})
@@ -340,14 +372,18 @@ def main() -> int:
             return 1
         log.warning("Coluna clientes.codigo_cliente_ssotica ainda não existe (migration 20261112000004): "
                     "relatório sem ela.")
-    app = clientes_do_app(url, chave, com_codigo)
+    com_espelho = coluna_espelho_existe(url, chave)
+    if not com_espelho:
+        log.warning("Colunas loja_cadastro_ssotica/observacao_ssotica ainda não existem (migration "
+                    "20261208000004): loja e observação da SSÓtica ficam de fora.")
+    app = clientes_do_app(url, chave, com_codigo, com_espelho)
     ligado = ligar_ids(app, base, lojas_dos_genericos(url, chave))
     como = collections.Counter(v[1] for v in ligado.values())
     gen = [c for c in app if (c["documento"] or "").startswith("000.000")]
     log.info("App: %d clientes; ligados ao Cliente ID: %d (%s); CPF genérico: %d, sem ligação: %d",
              len(app), len(ligado), dict(como), len(gen), sum(1 for c in gen if c["id"] not in ligado))
 
-    lista = mudancas(app, base, ligado)
+    lista = mudancas(app, base, ligado, com_espelho)
     cont = collections.Counter()
     for m in lista:
         for k in m["mudancas"]:

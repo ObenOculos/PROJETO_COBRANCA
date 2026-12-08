@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import AddressHistoryViewer from "./AddressHistoryViewer";
 import ContatosCliente, { ApelidoEditavel } from "./ContatosCliente";
+import ObservacoesCliente from "./ObservacoesCliente";
 import CadastroClienteModal, { AbaCadastro } from "./CadastroClienteModal";
 import {
   X,
@@ -21,6 +22,7 @@ import {
   Clock,
   Percent,
   FileText,
+  StickyNote,
 } from "lucide-react";
 import {
   ClientGroup,
@@ -101,6 +103,37 @@ interface ClientDetailModalProps {
 // ============================================
 
 // Formatar data no padrão brasileiro
+// Campo da faixa de identificacao da Ficha: caixa cinza, sempre visivel;
+// sem valor mostra o texto de vazio em vez de sumir (pedido 08/12).
+const CampoFicha: React.FC<{
+  rotulo: string;
+  children?: React.ReactNode;
+  vazio?: string;
+  /** De onde vem o dado ("do Ciclone" / "da SSÓtica"): vira a dica do campo. */
+  fonte?: string;
+  className?: string;
+}> = ({ rotulo, children, vazio = "Não informado", fonte, className = "" }) => {
+  const temValor =
+    children !== null && children !== undefined && children !== "";
+  return (
+    <div
+      className={`rounded-lg bg-gray-100 border border-gray-200 px-3 py-2 min-w-0 ${className}`}
+      title={fonte ? `Vem ${fonte}; correções são feitas lá` : undefined}
+    >
+      <dt className="text-[11px] text-gray-500">{rotulo}</dt>
+      <dd
+        className={
+          temValor
+            ? "font-semibold text-gray-900 break-words"
+            : "text-xs italic text-gray-400"
+        }
+      >
+        {temValor ? children : vazio}
+      </dd>
+    </div>
+  );
+};
+
 const formatDate = (dateString: string | null): string => {
   if (!dateString) return "-";
 
@@ -278,6 +311,23 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     clientGroup.client,
   );
   const codigoErp = cadastroErp?.codigo_cliente_erp?.trim() || undefined;
+  // Cliente da SSOtica: o codigo da loja e o Cliente ID de la.
+  const codigoSsotica =
+    cadastroErp?.codigo_cliente_ssotica?.trim() || undefined;
+  const observacaoLoja =
+    (codigoErp
+      ? cadastroErp?.observacao_erp
+      : cadastroErp?.observacao_ssotica ?? cadastroErp?.observacao_erp
+    )?.trim() || undefined;
+  // "do Ciclone" / "da SSÓtica": usado na dica dos campos do sistema da loja.
+  const sistemaLoja = codigoErp
+    ? "do Ciclone"
+    : codigoSsotica
+      ? "da SSÓtica"
+      : undefined;
+  // CPF tem 11 digitos; CNPJ (empresa) nao tem data de nascimento.
+  const ehPessoaFisica =
+    (clientGroup.document || "").replace(/\D/g, "").length === 11;
   const iniciaisCliente =
     (clientGroup.client || "")
       .split(/\s+/)
@@ -287,12 +337,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       .map((p) => p[0]?.toUpperCase())
       .join("") || "?";
 
-  const temDadosErp = Boolean(
-    codigoErp ||
-      cadastroErp?.vendedor_responsavel ||
-      cadastroErp?.regiao ||
-      cadastroErp?.observacao_erp,
-  );
 
   const [isGeneralPaymentModalOpen, setIsGeneralPaymentModalOpen] =
     useState(false);
@@ -1274,119 +1318,126 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               />
             </div>
           ) : view === "dados" ? (
-            <div className="flex-1 min-h-0 overflow-y-auto p-3 lg:p-6 bg-gray-50/70">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 lg:p-6 bg-gray-50/70 space-y-4">
+              {/* Faixa de identificacao: cliente + dados do Ciclone juntos */}
+              <section className="bg-white rounded-2xl border border-gray-200 p-4">
                 <div className="space-y-4">
-                  {/* Quem e o cliente */}
-                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
-                    <div className="flex items-start gap-3">
-                      <div className="h-11 w-11 shrink-0 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-bold">
-                        {iniciaisCliente}
-                      </div>
-                      <div className="min-w-0 flex-1 space-y-0.5">
-                        <p className="text-base font-bold text-gray-900 leading-tight break-words">
-                          {clientGroup.client || "-"}
-                        </p>
-                        {razaoSocial && (
-                          <p className="text-xs text-gray-500 break-words">
-                            {razaoSocial}
-                          </p>
-                        )}
-                        <ApelidoEditavel
-                          documento={clientGroup.document}
-                          apelido={cadastroErp?.apelido ?? clientGroup.apelido}
-                        />
-                      </div>
+                  <div className="flex items-start gap-3 min-w-0">
+                    <div className="h-11 w-11 shrink-0 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-bold">
+                      {iniciaisCliente}
                     </div>
-                    <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
-                      <div>
-                        <dt className="text-[11px] text-gray-500">CPF / CNPJ</dt>
-                        <dd className="font-semibold text-gray-900 break-all">
-                          {clientGroup.document || "-"}
-                        </dd>
-                      </div>
-                      <div>
-                        <dt className="text-[11px] text-gray-500">Nascimento</dt>
-                        <dd className="font-semibold text-gray-900">
-                          {birthDate ? formatDate(birthDate) : "-"}
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="text-base font-bold text-gray-900 leading-tight break-words">
+                        {clientGroup.client || "-"}
+                      </p>
+                      {razaoSocial && (
+                        <p className="text-xs text-gray-500 break-words">
+                          {razaoSocial}
+                        </p>
+                      )}
+                      <ApelidoEditavel
+                        documento={clientGroup.document}
+                        apelido={cadastroErp?.apelido ?? clientGroup.apelido}
+                      />
+                    </div>
+                  </div>
+                  {/* Campos sempre visiveis, em caixa cinza; sem dado: "Nao informado". */}
+                  <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2 text-sm">
+                    <CampoFicha rotulo={ehPessoaFisica ? "CPF" : "CNPJ"}>
+                      {clientGroup.document}
+                    </CampoFicha>
+                    <CampoFicha
+                      rotulo="Nascimento"
+                      vazio={ehPessoaFisica ? "Não informado" : "Não se aplica"}
+                    >
+                      {ehPessoaFisica && birthDate ? (
+                        <>
+                          {formatDate(birthDate)}
                           {idadeCliente !== null && (
                             <span className="ml-1 text-xs font-normal text-gray-500">
                               ({idadeCliente} anos)
                             </span>
                           )}
-                        </dd>
-                      </div>
-                    </dl>
-                  </section>
-
-                  {/* Contatos: loja + cadastrados no app */}
-                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
-                    <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                      <Phone className="h-4 w-4 text-blue-600" />
-                      Contatos
-                    </h3>
-                    <ContatosCliente
-                      documento={clientGroup.document}
-                      cadastro={cadastroErp}
-                      onAdicionar={() => setCadastroAba("telefone")}
-                      versao={versaoCadastro}
-                    />
-                  </section>
+                        </>
+                      ) : null}
+                    </CampoFicha>
+                    <CampoFicha
+                      rotulo={
+                        codigoErp
+                          ? "Código no Ciclone"
+                          : codigoSsotica
+                            ? "Código na SSÓtica"
+                            : "Código na loja"
+                      }
+                      fonte={sistemaLoja}
+                    >
+                      {codigoErp ?? codigoSsotica}
+                    </CampoFicha>
+                    <CampoFicha rotulo="Vendedor" fonte={sistemaLoja}>
+                      {cadastroErp?.vendedor_responsavel}
+                    </CampoFicha>
+                    {/* SSOtica nao tem regiao: a loja de cadastro faz o papel. */}
+                    {codigoErp || !codigoSsotica ? (
+                      <CampoFicha rotulo="Região" fonte={sistemaLoja}>
+                        {cadastroErp?.regiao}
+                      </CampoFicha>
+                    ) : (
+                      <CampoFicha rotulo="Loja de cadastro" fonte={sistemaLoja}>
+                        {cadastroErp?.loja_cadastro_ssotica}
+                      </CampoFicha>
+                    )}
+                    <CampoFicha
+                      rotulo="Observação do cadastro"
+                      fonte={sistemaLoja}
+                      vazio="Sem observação"
+                      className="col-span-2 sm:col-span-3 lg:col-span-5"
+                    >
+                      {observacaoLoja ? (
+                        <span className="font-normal whitespace-pre-line">
+                          {observacaoLoja}
+                        </span>
+                      ) : null}
+                    </CampoFicha>
+                  </dl>
                 </div>
+              </section>
 
-                <div className="space-y-4">
-                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
-                    <AddressHistoryViewer
-                      clientDocument={clientGroup.document}
-                      initialData={clientGroup}
-                      onAlterar={() => setCadastroAba("endereco")}
-                      versao={versaoCadastro}
-                    />
-                  </section>
-
-                  {/* Dados comerciais (ERP Ciclone, somente leitura) */}
-                  {temDadosErp && (
-                    <section className="bg-white rounded-2xl border border-gray-200 p-4">
-                      <h3 className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                        <Store className="h-4 w-4 text-blue-600" />
-                        No sistema da loja
-                      </h3>
-                      <dl className="grid grid-cols-2 gap-3 text-sm">
-                        {codigoErp && (
-                          <div>
-                            <dt className="text-[11px] text-gray-500">Código do cliente</dt>
-                            <dd className="font-semibold text-gray-900">{codigoErp}</dd>
-                          </div>
-                        )}
-                        {cadastroErp?.vendedor_responsavel && (
-                          <div>
-                            <dt className="text-[11px] text-gray-500">Vendedor</dt>
-                            <dd className="font-semibold text-gray-900">
-                              {cadastroErp.vendedor_responsavel}
-                            </dd>
-                          </div>
-                        )}
-                        {cadastroErp?.regiao && (
-                          <div>
-                            <dt className="text-[11px] text-gray-500">Região</dt>
-                            <dd className="font-semibold text-gray-900">
-                              {cadastroErp.regiao}
-                            </dd>
-                          </div>
-                        )}
-                      </dl>
-                      {cadastroErp?.observacao_erp && (
-                        <p className="mt-3 rounded-xl bg-gray-50 p-2 text-xs text-gray-700 whitespace-pre-line break-words">
-                          {cadastroErp.observacao_erp}
-                        </p>
-                      )}
-                      <p className="mt-2 text-[11px] text-gray-400">
-                        Vem do Ciclone; correções são feitas lá.
-                      </p>
-                    </section>
-                  )}
-                </div>
+              {/* Contatos | Endereco, com a mesma altura */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-stretch">
+                <section className="h-full bg-white rounded-2xl border border-gray-200 p-4">
+                  <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    <Phone className="h-4 w-4 text-blue-600" />
+                    Contatos
+                  </h3>
+                  <ContatosCliente
+                    documento={clientGroup.document}
+                    cadastro={cadastroErp}
+                    onAdicionar={() => setCadastroAba("telefone")}
+                    versao={versaoCadastro}
+                  />
+                </section>
+                <section className="h-full bg-white rounded-2xl border border-gray-200 p-4">
+                  <AddressHistoryViewer
+                    clientDocument={clientGroup.document}
+                    initialData={clientGroup}
+                    onAlterar={() => setCadastroAba("endereco")}
+                    versao={versaoCadastro}
+                  />
+                </section>
               </div>
+
+              {/* Anotacoes do cobrador/gestor sobre o cliente */}
+              <section className="bg-white rounded-2xl border border-gray-200 p-4">
+                <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                  <StickyNote className="h-4 w-4 text-amber-500" />
+                  Observações
+                </h3>
+                <ObservacoesCliente
+                  documento={clientGroup.document}
+                  onAdicionar={() => setCadastroAba("observacao")}
+                  versao={versaoCadastro}
+                />
+              </section>
             </div>
           ) : (
             <div className="flex-1 min-h-0 overflow-y-auto">

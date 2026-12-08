@@ -1214,6 +1214,36 @@ export type Database = {
         };
         Relationships: [];
       };
+      clientes_observacoes: {
+        Row: {
+          cliente_documento: string;
+          criado_em: string;
+          criado_por: string;
+          id: string;
+          removida_em: string | null;
+          removida_por: string | null;
+          texto: string;
+        };
+        Insert: {
+          cliente_documento: string;
+          criado_em?: string;
+          criado_por: string;
+          id?: string;
+          removida_em?: string | null;
+          removida_por?: string | null;
+          texto: string;
+        };
+        Update: {
+          cliente_documento?: string;
+          criado_em?: string;
+          criado_por?: string;
+          id?: string;
+          removida_em?: string | null;
+          removida_por?: string | null;
+          texto?: string;
+        };
+        Relationships: [];
+      };
       clientes: {
         Row: {
           apelido: string | null;
@@ -1222,6 +1252,8 @@ export type Database = {
           celular2: string | null;
           codigo_cliente_erp: string | null;
           codigo_cliente_ssotica: string | null;
+          loja_cadastro_ssotica: string | null;
+          observacao_ssotica: string | null;
           contato_nome: string | null;
           contato_telefone: string | null;
           contato_telefone2: string | null;
@@ -1247,6 +1279,8 @@ export type Database = {
           celular2?: string | null;
           codigo_cliente_erp?: string | null;
           codigo_cliente_ssotica?: string | null;
+          loja_cadastro_ssotica?: string | null;
+          observacao_ssotica?: string | null;
           contato_nome?: string | null;
           contato_telefone?: string | null;
           contato_telefone2?: string | null;
@@ -1272,6 +1306,8 @@ export type Database = {
           celular2?: string | null;
           codigo_cliente_erp?: string | null;
           codigo_cliente_ssotica?: string | null;
+          loja_cadastro_ssotica?: string | null;
+          observacao_ssotica?: string | null;
           contato_nome?: string | null;
           contato_telefone?: string | null;
           contato_telefone2?: string | null;
@@ -3275,6 +3311,14 @@ export type Database = {
           p_tipo: string;
           p_valor: string;
         };
+        Returns: undefined;
+      };
+      adicionar_observacao_cliente: {
+        Args: { p_documento: string; p_texto: string };
+        Returns: string;
+      };
+      remover_observacao_cliente: {
+        Args: { p_id: string };
         Returns: undefined;
       };
       definir_saida_rota: {

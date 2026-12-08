@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { Mail, MapPin, MessageCircle, Phone } from "lucide-react";
+import { Mail, MapPin, MessageCircle, Phone, StickyNote } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import { Modal } from "../Modal";
 import {
   adicionarContatoCliente,
+  adicionarObservacaoCliente,
   DE_QUEM_ROTULO,
   DeQuem,
 } from "../../services/clienteContatos";
 import { mascaraTelefone } from "../../utils/whatsapp";
 
 // ---------------------------------------------------------------------------
-// Cadastro do cliente: UM modal para telefone, e-mail e endereço (pedido do
+// Cadastro do cliente: UM modal para telefone, e-mail, endereço e observação (pedido do
 // usuário 08/12: "como se fosse a mesma ficha e o mesmo modal"). Abre na aba
 // de quem chamou (Adicionar contato -> Telefone; Alterar endereço ->
 // Endereço). A Ficha fica minimizada enquanto ele está aberto.
 // ---------------------------------------------------------------------------
 
-export type AbaCadastro = "telefone" | "email" | "endereco";
+export type AbaCadastro = "telefone" | "email" | "endereco" | "observacao";
 
 interface Props {
   documento: string;
@@ -32,6 +33,7 @@ const ABAS: { id: AbaCadastro; rotulo: string; Icone: typeof Phone }[] = [
   { id: "telefone", rotulo: "Telefone", Icone: Phone },
   { id: "email", rotulo: "E-mail", Icone: Mail },
   { id: "endereco", rotulo: "Endereço", Icone: MapPin },
+  { id: "observacao", rotulo: "Observação", Icone: StickyNote },
 ];
 
 const MOTIVOS_ENDERECO = [
@@ -100,6 +102,8 @@ const CadastroClienteModal: React.FC<Props> = ({
   const [email, setEmail] = useState("");
   const [deQuem, setDeQuem] = useState<DeQuem>("cliente");
   const [observacao, setObservacao] = useState("");
+  // --- observação sobre o cliente (aba Observação)
+  const [nota, setNota] = useState("");
 
   // --- endereço (carregado ao abrir a aba pela 1a vez)
   const [endereco, setEndereco] = useState<Endereco>(ENDERECO_VAZIO);
@@ -195,9 +199,16 @@ const CadastroClienteModal: React.FC<Props> = ({
     !!endereco.cidade.trim() &&
     !!motivoFinal;
 
+  const notaOk = nota.trim().length > 0 && nota.trim().length <= 1000;
   const podeSalvar =
     !salvando &&
-    (aba === "telefone" ? telefoneOk : aba === "email" ? emailOk : enderecoOk);
+    (aba === "telefone"
+      ? telefoneOk
+      : aba === "email"
+        ? emailOk
+        : aba === "observacao"
+          ? notaOk
+          : enderecoOk);
 
   const salvar = async () => {
     if (!podeSalvar) return;
@@ -217,6 +228,8 @@ const CadastroClienteModal: React.FC<Props> = ({
           p_motivo: motivoFinal,
         });
         if (error) throw error;
+      } else if (aba === "observacao") {
+        await adicionarObservacaoCliente(documento, nota);
       } else {
         await adicionarContatoCliente({
           documento,
@@ -299,7 +312,7 @@ const CadastroClienteModal: React.FC<Props> = ({
         <p className="-mt-2 text-xs text-gray-500 truncate">{nomeCliente}</p>
 
         {/* Abas: o que vai cadastrar */}
-        <div className="grid grid-cols-3 gap-1 rounded-xl bg-gray-100 p-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 rounded-xl bg-gray-100 p-1">
           {ABAS.map(({ id, rotulo, Icone }) => (
             <button
               key={id}
@@ -369,6 +382,27 @@ const CadastroClienteModal: React.FC<Props> = ({
               />
             </div>
             {deQuemEObs}
+          </div>
+        )}
+
+        {aba === "observacao" && (
+          <div className="space-y-1">
+            <label htmlFor="cad-nota" className={labelClass}>
+              O que vale saber sobre este cliente?
+            </label>
+            <textarea
+              id="cad-nota"
+              value={nota}
+              onChange={(e) => setNota(e.target.value)}
+              rows={4}
+              maxLength={1000}
+              placeholder="ex.: trabalha à noite, melhor ir depois das 18h; procurar a mãe no mercado"
+              className={`${inputClass} resize-none`}
+              autoFocus
+            />
+            <p className="text-right text-[11px] text-gray-400">
+              {nota.length}/1000
+            </p>
           </div>
         )}
 
@@ -458,7 +492,9 @@ const CadastroClienteModal: React.FC<Props> = ({
                 ? "Salvar endereço"
                 : aba === "email"
                   ? "Salvar e-mail"
-                  : "Salvar telefone"}
+                  : aba === "observacao"
+                    ? "Salvar observação"
+                    : "Salvar telefone"}
           </button>
         </div>
       </div>

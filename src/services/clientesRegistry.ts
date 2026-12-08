@@ -47,6 +47,12 @@ export interface ClienteCadastro {
   // Codigo do cliente no Ciclone (migration 20261109000001); mais de um
   // codigo para o mesmo documento vem separado por virgula.
   codigo_cliente_erp?: string | null;
+  // Cliente ID da SSOtica (migration 20261112000004); espelho da SSOtica.
+  codigo_cliente_ssotica?: string | null;
+  // Espelho da SSOtica (migration 20261208000004): loja de cadastro e
+  // observacao. Somente leitura no app.
+  loja_cadastro_ssotica?: string | null;
+  observacao_ssotica?: string | null;
 }
 
 /** Campos do cadastro que vem do ERP Ciclone (ver ClienteCadastro). */
@@ -100,6 +106,13 @@ const REGISTRY_COLUMNS =
 // + codigo do cliente no Ciclone (migration 20261109000001).
 const REGISTRY_CODIGO_COLUMNS = REGISTRY_COLUMNS + ", codigo_cliente_erp";
 
+// + Cliente ID da SSOtica (migration 20261112000004).
+const REGISTRY_SSOTICA_COLUMNS = REGISTRY_CODIGO_COLUMNS + ", codigo_cliente_ssotica";
+
+// + loja de cadastro e observacao da SSOtica (migration 20261208000004).
+const REGISTRY_SSOTICA_ESPELHO_COLUMNS =
+  REGISTRY_SSOTICA_COLUMNS + ", loja_cadastro_ssotica, observacao_ssotica";
+
 // Colunas que `clientes` sempre teve. Usadas quando as novas ainda nao existem
 // (codigo publicado antes da migration): o app continua funcionando lendo
 // apelido/contatos de BANCO_DADOS, que e o fallback de `mapRowToCollection`.
@@ -138,6 +151,11 @@ export const fetchClientesRegistry = async (): Promise<ClientesRegistry> => {
   // Do conjunto mais novo para o mais antigo: front publicado antes da
   // migration correspondente continua carregando o que existe.
   const tiers: Array<[string, string]> = [
+    [
+      REGISTRY_SSOTICA_ESPELHO_COLUMNS,
+      "20261208000004 (loja e observacao da SSOtica)",
+    ],
+    [REGISTRY_SSOTICA_COLUMNS, "20261112000004 (Cliente ID da SSOtica)"],
     [REGISTRY_CODIGO_COLUMNS, "20261109000001 (codigo do cliente no ERP)"],
     [REGISTRY_COLUMNS, "20261106000011 (dados do ERP)"],
     [CADASTRO_COLUMNS, "20260904000001 (apelido/contatos)"],
