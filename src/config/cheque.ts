@@ -20,11 +20,15 @@ export type GrupoCheque =
   | "cheque_conferir"
   | "cheque_carteira"
   | "paga_em_cheque"
-  | "sugestao";
+  | "sugestao"
+  /** Gestor disse "não é cheque": segue na cobrança, fora das Sugestões
+   * (volta sozinho se o Ciclone trouxer baixa em cheque mais nova). 08/12. */
+  | "dispensada";
 
 export const GRUPO_CHEQUE_LABEL: Record<GrupoCheque, string> = {
   cheque_conferir: "Conferir com o financeiro",
   cheque_carteira: "Cheque em carteira",
   paga_em_cheque: "Paga em cheque",
   sugestao: "Sugestões",
+  dispensada: "Mantidos na cobrança",
 };

@@ -5,6 +5,7 @@ import {
   Lightbulb,
   Loader2,
   Tag,
+  UserCheck,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
@@ -28,6 +29,7 @@ import {
 import {
   LinhaPainelCheque,
   carregarPainelCheques,
+  dispensarSugestaoCheque,
   mensagemErroCheque,
 } from "../../utils/cheques";
 import MarcarChequeInline from "./MarcarChequeInline";
@@ -39,6 +41,9 @@ import MarcarChequeInline from "./MarcarChequeInline";
 // 02/12 (kit de Correções): busca, filtro por loja, maior valor primeiro,
 // 20 por pagina; o nome abre a Ficha (antes o botao sumia quando a carteira
 // ainda nao tinha carregado).
+// 08/12 ("cheques para manter na cobranca"): Sugestoes ganham "Manter na
+// cobranca" -- o gestor diz que nao e cheque, o cliente segue com o cobrador
+// e vai para "Mantidos na cobranca" (volta se o Ciclone trouxer cheque novo).
 
 const dataBR = (iso: string | null) =>
   iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
@@ -48,6 +53,7 @@ const ORDEM: GrupoCheque[] = [
   "cheque_carteira",
   "paga_em_cheque",
   "sugestao",
+  "dispensada",
 ];
 
 const CHAVE_CACHE_CHEQUES = "correcoes|cheques";
@@ -65,6 +71,7 @@ const PainelCheques: React.FC = () => {
   const [busca, setBusca] = useState("");
   const [loja, setLoja] = useState("");
   const [pagina, setPagina] = useState(1);
+  const [gravandoDoc, setGravandoDoc] = useState<string | null>(null);
 
   const nomePorId = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
@@ -171,6 +178,26 @@ const PainelCheques: React.FC = () => {
       carregar(),
       r.retirado_da_carteira ? refreshCollections() : Promise.resolve(),
     ]);
+  };
+
+  // Manter na cobranca / voltar as Sugestoes: um clique (desfaz pela lista
+  // "Mantidos na cobranca"). Nao mexe na carteira.
+  const manterNaCobranca = async (l: LinhaPainelCheque, manter: boolean) => {
+    setGravandoDoc(l.documento);
+    setErro(null);
+    try {
+      await dispensarSugestaoCheque(l.documento, manter);
+      setAviso(
+        manter
+          ? `${l.cliente} continua na cobrança e saiu das Sugestões. Só volta se pagar em cheque de novo no Ciclone.`
+          : `${l.cliente} voltou para as Sugestões.`,
+      );
+      await carregar();
+    } catch (e) {
+      setErro(mensagemErroCheque(e));
+    } finally {
+      setGravandoDoc(null);
+    }
   };
 
   return (
@@ -293,9 +320,27 @@ const PainelCheques: React.FC = () => {
           </div>
 
           <section className="space-y-2">
-            <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-              {GRUPO_CHEQUE_LABEL[grupo]} ({lista.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                {GRUPO_CHEQUE_LABEL[grupo]} ({lista.length})
+              </h3>
+              {grupo === "sugestao" && qtd("dispensada") > 0 && (
+                <button
+                  onClick={() => setGrupo("dispensada")}
+                  className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
+                >
+                  Ver os mantidos na cobrança ({qtd("dispensada")})
+                </button>
+              )}
+              {grupo === "dispensada" && (
+                <button
+                  onClick={() => setGrupo("sugestao")}
+                  className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
+                >
+                  ← Voltar às Sugestões
+                </button>
+              )}
+            </div>
             {doGrupo.length > 0 && (
               <div className="space-y-2">
                 <CampoBusca
@@ -331,7 +376,14 @@ const PainelCheques: React.FC = () => {
               <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
                 Pagaram alguma vez em cheque, mas o Ciclone não diz se a dívida
                 de agora também vai ser em cheque. Confira antes de marcar: quem
-                deve de verdade precisa continuar na cobrança.
+                deve de verdade precisa continuar na cobrança — use &quot;Manter
+                na cobrança&quot; e ele sai desta lista.
+              </p>
+            )}
+            {grupo === "dispensada" && lista.length > 0 && (
+              <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                O gestor disse que não é cheque: seguem na cobrança normal. Voltam
+                sozinhos para as Sugestões se pagarem em cheque de novo no Ciclone.
               </p>
             )}
             {lista.length === 0 ? (
@@ -400,7 +452,22 @@ const PainelCheques: React.FC = () => {
                             </div>
                           )}
 
-                          {l.grupo === "sugestao" && l.ultima_baixa_cheque && (
+                          {l.grupo === "dispensada" && (
+                            <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                              <span className="font-semibold text-teal-700 dark:text-teal-300">
+                                Mantido na cobrança
+                              </span>{" "}
+                              por{" "}
+                              {(l.marcado_por && nomePorId.get(l.marcado_por)) || "gestor"}{" "}
+                              em {dataBR(l.marcado_em)}
+                              {l.motivo && (
+                                <span className="italic"> — “{l.motivo}”</span>
+                              )}
+                            </div>
+                          )}
+
+                          {(l.grupo === "sugestao" || l.grupo === "dispensada") &&
+                            l.ultima_baixa_cheque && (
                             <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
                               Última baixa em cheque no Ciclone:{" "}
                               {dataBR(l.ultima_baixa_cheque)}
@@ -422,7 +489,7 @@ const PainelCheques: React.FC = () => {
                             />
                           </div>
 
-                          {l.grupo !== "sugestao" && l.saiu_de && (
+                          {l.grupo !== "sugestao" && l.grupo !== "dispensada" && l.saiu_de && (
                             <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
                               Saiu da carteira de{" "}
                               {nomePorId.get(l.saiu_de) ?? "cobrador"} em{" "}
@@ -440,6 +507,33 @@ const PainelCheques: React.FC = () => {
                               >
                                 <Tag className="h-3.5 w-3.5" />
                                 Marcar &quot;Paga em cheque&quot;
+                              </button>
+                            )}
+                            {l.grupo === "sugestao" && (
+                              <button
+                                onClick={() => void manterNaCobranca(l, true)}
+                                disabled={gravandoDoc !== null}
+                                title="Não é cheque: o cliente continua com o cobrador e sai das Sugestões"
+                                className="inline-flex items-center gap-1 rounded-lg border border-teal-200 dark:border-teal-800 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50 dark:text-teal-300 dark:hover:bg-teal-900/20"
+                              >
+                                {gravandoDoc === l.documento ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <UserCheck className="h-3.5 w-3.5" />
+                                )}
+                                Manter na cobrança
+                              </button>
+                            )}
+                            {l.grupo === "dispensada" && (
+                              <button
+                                onClick={() => void manterNaCobranca(l, false)}
+                                disabled={gravandoDoc !== null}
+                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:text-dark-text dark:hover:bg-dark-bg"
+                              >
+                                {gravandoDoc === l.documento && (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                )}
+                                Voltar às Sugestões
                               </button>
                             )}
                             {podeDesmarcar && (

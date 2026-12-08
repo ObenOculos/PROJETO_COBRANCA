@@ -3549,6 +3549,10 @@ export type Database = {
         Args: { p_lote: string; p_motivo: string };
         Returns: Json;
       };
+      dispensar_sugestao_cheque: {
+        Args: { p_documento: string; p_dispensar: boolean; p_motivo?: string | null };
+        Returns: undefined;
+      };
       desvincular_cobrador: {
         Args: { p_collector_id: string };
         Returns: undefined;

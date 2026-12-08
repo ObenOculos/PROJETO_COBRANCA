@@ -60,3 +60,20 @@ export async function marcarPagaEmCheque(
   if (error) throw error;
   return data as { retirado_da_carteira: boolean; segue_em_condicao: boolean };
 }
+
+/** Sugestao de cheque: o gestor mantem o cliente na cobranca (dispensar =
+ * true) ou devolve as Sugestoes (false). So INSERT no banco; a sugestao volta
+ * sozinha se o Ciclone trouxer baixa em cheque mais nova. Migration
+ * 20261208000011. */
+export async function dispensarSugestaoCheque(
+  documento: string,
+  dispensar: boolean,
+  motivo?: string,
+): Promise<void> {
+  const { error } = await supabase.rpc("dispensar_sugestao_cheque", {
+    p_documento: documento,
+    p_dispensar: dispensar,
+    p_motivo: motivo?.trim() || null,
+  });
+  if (error) throw error;
+}
