@@ -1136,6 +1136,84 @@ export type Database = {
         };
         Relationships: [];
       };
+      clientes_cadastro_alteracoes: {
+        Row: {
+          alterado_em: string;
+          alterado_por: string;
+          campo: string;
+          cliente_documento: string;
+          id: string;
+          valor_anterior: string | null;
+          valor_novo: string | null;
+        };
+        Insert: {
+          alterado_em?: string;
+          alterado_por: string;
+          campo: string;
+          cliente_documento: string;
+          id?: string;
+          valor_anterior?: string | null;
+          valor_novo?: string | null;
+        };
+        Update: {
+          alterado_em?: string;
+          alterado_por?: string;
+          campo?: string;
+          cliente_documento?: string;
+          id?: string;
+          valor_anterior?: string | null;
+          valor_novo?: string | null;
+        };
+        Relationships: [];
+      };
+      clientes_contatos: {
+        Row: {
+          cliente_documento: string;
+          criado_em: string;
+          criado_por: string;
+          de_quem: string;
+          id: string;
+          invalidado_em: string | null;
+          invalidado_motivo: string | null;
+          invalidado_por: string | null;
+          observacao: string | null;
+          origem: string;
+          tipo: string;
+          valor: string;
+          whatsapp: boolean;
+        };
+        Insert: {
+          cliente_documento: string;
+          criado_em?: string;
+          criado_por: string;
+          de_quem?: string;
+          id?: string;
+          invalidado_em?: string | null;
+          invalidado_motivo?: string | null;
+          invalidado_por?: string | null;
+          observacao?: string | null;
+          origem?: string;
+          tipo: string;
+          valor: string;
+          whatsapp?: boolean;
+        };
+        Update: {
+          cliente_documento?: string;
+          criado_em?: string;
+          criado_por?: string;
+          de_quem?: string;
+          id?: string;
+          invalidado_em?: string | null;
+          invalidado_motivo?: string | null;
+          invalidado_por?: string | null;
+          observacao?: string | null;
+          origem?: string;
+          tipo?: string;
+          valor?: string;
+          whatsapp?: boolean;
+        };
+        Relationships: [];
+      };
       clientes: {
         Row: {
           apelido: string | null;
@@ -3174,6 +3252,30 @@ export type Database = {
           p_type: string;
         };
         Returns: string;
+      };
+      adicionar_contato_cliente: {
+        Args: {
+          p_de_quem?: string;
+          p_documento: string;
+          p_observacao?: string;
+          p_tipo: string;
+          p_valor: string;
+          p_whatsapp?: boolean;
+        };
+        Returns: string;
+      };
+      definir_apelido_cliente: {
+        Args: { p_apelido: string; p_documento: string };
+        Returns: undefined;
+      };
+      invalidar_contato_cliente: {
+        Args: {
+          p_documento: string;
+          p_motivo: string;
+          p_tipo: string;
+          p_valor: string;
+        };
+        Returns: undefined;
       };
       definir_saida_rota: {
         Args: { p_collector_id: string; p_cidade: string; p_uf?: string };

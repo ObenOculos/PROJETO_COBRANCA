@@ -150,29 +150,28 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
 
   return (
     <>
-      <div className="space-y-4">
+      <div className="space-y-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-gray-900 flex items-center">
-            <MapPin className="h-5 w-5 mr-2 text-blue-600" />
+          <h3 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+            <MapPin className="h-4 w-4 text-blue-600" />
             Endereço
           </h3>
           <button
             onClick={() => setIsUpdateAddressModalOpen(true)}
-            className="px-3 py-1 text-xs font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
+            className="text-xs font-semibold text-blue-600 hover:text-blue-700"
           >
-            Atualizar endereço
+            Alterar
           </button>
         </div>
-        <div className="bg-gray-50 p-4 rounded-2xl space-y-4 text-sm border border-gray-200">
+        <div className="space-y-3 text-sm">
           <div className="flex items-start">
-            <MapPin className="h-4 w-4 text-gray-400 mr-2 mt-1 flex-shrink-0" />
             {addressLoading && !displayAddress ? (
               <div className="text-gray-800 animate-pulse">
                 Carregando endereço...
               </div>
             ) : displayAddress ? (
               <div className="text-gray-800">
-                <p className="font-semibold">
+                <p className="text-base font-semibold text-gray-900">
                   {displayAddress.logradouro || "Rua não informada"},{" "}
                   {displayAddress.numero || "s/n"}
                 </p>
@@ -196,7 +195,7 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
               <div className="text-gray-800">
                 <p>Nenhum endereço cadastrado.</p>
                 <p className="text-xs text-gray-500">
-                  Toque em "Atualizar endereço" para adicionar.
+                  Toque em "Alterar" para adicionar.
                 </p>
               </div>
             )}
@@ -220,8 +219,8 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
           )}
 
           {anteriores.length > 0 && (
-            <div className="pt-4 mt-4 border-t border-gray-200">
-              <h4 className="text-sm font-semibold text-gray-700 mb-2">
+            <div className="pt-3 border-t border-gray-100">
+              <h4 className="text-[11px] font-semibold text-gray-500 mb-2">
                 Endereços anteriores
               </h4>
               <div className="space-y-3 max-h-32 overflow-y-auto pr-2">

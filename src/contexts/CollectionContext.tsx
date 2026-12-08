@@ -82,6 +82,7 @@ import { documentoCombina } from "../filters/documento";
 import { cidadeCombina } from "../filters/predicates";
 import { toYYYYMMDD } from "../filters/dates";
 import {
+  ClienteCadastro,
   ClientesRegistry,
   fetchClientesRegistry,
 } from "../services/clientesRegistry";
@@ -378,6 +379,19 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   const clientesRegistryRef = React.useRef<ClientesRegistry>(clientesRegistry);
   // Carga em voo, compartilhada entre os chamadores concorrentes.
   const registryLoadRef = React.useRef<Promise<ClientesRegistry> | null>(null);
+  // Correcao feita na tela (ex.: apelido): atualiza o cadastro em memoria
+  // sem recarregar a tabela inteira. `collections` so pega na proxima carga.
+  const atualizarCadastroLocal = React.useCallback(
+    (documento: string, patch: Partial<ClienteCadastro>) => {
+      const atual = clientesRegistryRef.current.get(documento);
+      if (!atual) return;
+      const novo = new Map(clientesRegistryRef.current);
+      novo.set(documento, { ...atual, ...patch });
+      clientesRegistryRef.current = novo;
+      setClientesRegistry(novo);
+    },
+    [],
+  );
 
   // Quando a carteira terminou de carregar pela ultima vez (0 = nunca).
   const collectionsCarregadasEmRef = React.useRef(0);
@@ -5695,6 +5709,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     reincidenciaResets,
     clientesRegistry,
     enderecosAtuais: activeAddressByDoc,
+    atualizarCadastroLocal,
     recarregarEnderecosAtuais: fetchActiveAddressHistory,
     salePayments,
     scheduledVisits,

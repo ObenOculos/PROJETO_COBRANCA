@@ -431,6 +431,11 @@ export interface CollectionContextType {
   enderecosAtuais: Map<string, EnderecoAtual>;
   /** Recarrega `enderecosAtuais` (depois de gravar um endereço). */
   recarregarEnderecosAtuais: () => Promise<void>;
+  /** Atualiza um cliente do `clientesRegistry` em memória (correção feita na tela). */
+  atualizarCadastroLocal: (
+    documento: string,
+    patch: Partial<import("../services/clientesRegistry").ClienteCadastro>,
+  ) => void;
   salePayments: SalePayment[];
   scheduledVisits: ScheduledVisit[];
   monthlyGoals: MonthlyGoal[]; // Added

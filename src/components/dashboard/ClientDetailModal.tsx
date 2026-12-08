@@ -1,15 +1,14 @@
 import React, { useState, useEffect } from "react";
 import AddressHistoryViewer from "./AddressHistoryViewer";
+import ContatosCliente, { ApelidoEditavel } from "./ContatosCliente";
 import {
   X,
   ChevronDown,
   ChevronRight,
-  User,
   Edit,
   CreditCard,
   AlertTriangle,
   Phone,
-  MessageCircle,
   PhoneCall,
   Handshake,
   Calculator,
@@ -50,6 +49,7 @@ import {
 } from "../../filters/encargos";
 import { tituloDaParcela } from "../../filters/sales";
 import { useCollection } from "../../contexts/CollectionContext";
+import { todayLocalStr } from "../../config/visitStatus";
 import { useClientBirthDate } from "../../hooks/useClientBirthDate";
 import { razaoSocialDistinta } from "../../utils/clienteNome";
 import { useAuth } from "../../contexts/AuthContext";
@@ -275,11 +275,15 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     cadastroErp?.razao_social,
     clientGroup.client,
   );
-  const telefonesContato = [
-    cadastroErp?.contato_telefone,
-    cadastroErp?.contato_telefone2,
-  ].filter((t): t is string => Boolean(t?.trim()));
   const codigoErp = cadastroErp?.codigo_cliente_erp?.trim() || undefined;
+  const iniciaisCliente =
+    (clientGroup.client || "")
+      .split(/s+/)
+      .filter((p) => p.length > 2 || /^[A-Z]/.test(p))
+      .slice(0, 2)
+      .map((p) => p[0]?.toUpperCase())
+      .join("") || "?";
+
   const temDadosErp = Boolean(
     codigoErp ||
       cadastroErp?.vendedor_responsavel ||
@@ -297,6 +301,16 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   );
   const [refreshKey, setRefreshKey] = useState(0);
   const birthDate = useClientBirthDate(clientGroup.document);
+  // Idade pela data de calendario (YYYY-MM-DD), sem passar por Date/UTC.
+  const idadeCliente = (() => {
+    const m = /^(d{4})-(d{2})-(d{2})/.exec(birthDate || "");
+    if (!m) return null;
+    const [ha, hm, hd] = todayLocalStr().split("-").map(Number);
+    const idade =
+      ha - Number(m[1]) - (hm * 100 + hd < Number(m[2]) * 100 + Number(m[3]) ? 1 : 0);
+    return idade >= 0 && idade < 120 ? idade : null;
+  })();
+
 
   // Desabilitar scroll do body quando o modal estiver aberto
   React.useEffect(() => {
@@ -1254,208 +1268,115 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
               />
             </div>
           ) : view === "dados" ? (
-            <div className="flex-1 min-h-0 overflow-y-auto p-4 lg:p-6">
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* Column 1: Basic and Contact Info */}
+            <div className="flex-1 min-h-0 overflow-y-auto p-3 lg:p-6 bg-gray-50/70">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
                 <div className="space-y-4">
-                  <h3 className="text-lg font-semibold text-gray-900 flex items-center">
-                    <User className="h-5 w-5 mr-2 text-blue-600" />
-                    Informações Básicas e de Contato
-                  </h3>
-                  <div className="bg-gray-50 p-4 rounded-2xl space-y-3 text-sm border border-gray-200">
-                    {/* Client Info */}
-                    <div className="flex justify-between">
-                      <span className="font-medium text-gray-600">
-                        {razaoSocial ? "Nome fantasia:" : "Nome:"}
-                      </span>
-                      <span className="font-semibold text-gray-900 text-right">
-                        {clientGroup.client || "-"}
-                      </span>
-                    </div>
-                    {razaoSocial && (
-                      <div className="flex justify-between gap-4">
-                        <span className="font-medium text-gray-600 shrink-0">
-                          Razão social:
-                        </span>
-                        <span className="font-semibold text-gray-900 text-right">
-                          {razaoSocial}
-                        </span>
+                  {/* Quem e o cliente */}
+                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
+                    <div className="flex items-start gap-3">
+                      <div className="h-11 w-11 shrink-0 rounded-full bg-blue-100 text-blue-700 flex items-center justify-center text-sm font-bold">
+                        {iniciaisCliente}
                       </div>
-                    )}
-                    {clientGroup.apelido && (
-                      <div className="flex justify-between">
-                        <span className="font-medium text-gray-600">
-                          Apelido:
-                        </span>
-                        <span className="font-semibold text-gray-900 text-right">
-                          {clientGroup.apelido}
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex justify-between">
-                      <span className="font-medium text-gray-600">
-                        Documento:
-                      </span>
-                      <span className="font-semibold text-gray-900 text-right">
-                        {clientGroup.document || "-"}
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="font-medium text-gray-600">
-                        Data de Nascimento:
-                      </span>
-                      <span className="font-semibold text-gray-900 text-right">
-                        {birthDate ? formatDate(birthDate) : "-"}
-                      </span>
-                    </div>
-
-                    {/* Contacts */}
-                    <div className="pt-4 mt-4 border-t border-gray-200">
-                      <h4 className="text-sm font-semibold text-gray-700 mb-2">
-                        Contatos
-                      </h4>
-                      <div className="space-y-2">
-                        {clientGroup.phone && (
-                          <div className="flex items-center justify-between text-sm">
-                            <div className="flex items-center">
-                              <Phone className="h-4 w-4 text-gray-400 mr-2" />
-                              <span>{clientGroup.phone}</span>
-                            </div>
-                            <button
-                              onClick={() =>
-                                window.open(`tel:${clientGroup.phone}`, "_self")
-                              }
-                              className="text-[10px] font-bold text-blue-600"
-                            >
-                              Ligar
-                            </button>
-                          </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="text-base font-bold text-gray-900 leading-tight break-words">
+                          {clientGroup.client || "-"}
+                        </p>
+                        {razaoSocial && (
+                          <p className="text-xs text-gray-500 break-words">
+                            {razaoSocial}
+                          </p>
                         )}
-                        {clientGroup.mobile && (
-                          <div className="flex items-center justify-between text-sm">
-                            <div className="flex items-center">
-                              <MessageCircle className="h-4 w-4 text-gray-400 mr-2" />
-                              <span>{clientGroup.mobile}</span>
-                            </div>
-                            <button
-                              onClick={() =>
-                                window.open(`tel:${clientGroup.mobile}`, "_self")
-                              }
-                              className="text-[10px] font-bold text-blue-600"
-                            >
-                              Ligar
-                            </button>
-                          </div>
-                        )}
-                        {!clientGroup.phone &&
-                          !clientGroup.mobile &&
-                          telefonesContato.length === 0 && (
-                            <p className="text-xs text-gray-500">
-                              Nenhum telefone cadastrado.
-                            </p>
-                          )}
+                        <ApelidoEditavel
+                          documento={clientGroup.document}
+                          apelido={cadastroErp?.apelido ?? clientGroup.apelido}
+                        />
                       </div>
                     </div>
-
-                    {/* Pessoa de contato (ERP Ciclone) */}
-                    {(cadastroErp?.contato_nome ||
-                      telefonesContato.length > 0) && (
-                      <div className="pt-4 mt-4 border-t border-gray-200">
-                        <h4 className="text-sm font-semibold text-gray-700 mb-2">
-                          Falar com
-                        </h4>
-                        <div className="space-y-2">
-                          {cadastroErp?.contato_nome && (
-                            <div className="flex items-center text-sm">
-                              <User className="h-4 w-4 text-gray-400 mr-2" />
-                              <span className="font-semibold text-gray-900">
-                                {cadastroErp.contato_nome}
-                              </span>
-                            </div>
-                          )}
-                          {telefonesContato.map((telefone) => (
-                            <div
-                              key={telefone}
-                              className="flex items-center justify-between text-sm"
-                            >
-                              <div className="flex items-center">
-                                <Phone className="h-4 w-4 text-gray-400 mr-2" />
-                                <span>{telefone}</span>
-                              </div>
-                              <button
-                                onClick={() =>
-                                  window.open(`tel:${telefone}`, "_self")
-                                }
-                                className="text-[10px] font-bold text-blue-600"
-                              >
-                                Ligar
-                              </button>
-                            </div>
-                          ))}
-                        </div>
+                    <dl className="mt-4 grid grid-cols-2 gap-3 text-sm">
+                      <div>
+                        <dt className="text-[11px] text-gray-500">CPF / CNPJ</dt>
+                        <dd className="font-semibold text-gray-900 break-all">
+                          {clientGroup.document || "-"}
+                        </dd>
                       </div>
-                    )}
+                      <div>
+                        <dt className="text-[11px] text-gray-500">Nascimento</dt>
+                        <dd className="font-semibold text-gray-900">
+                          {birthDate ? formatDate(birthDate) : "-"}
+                          {idadeCliente !== null && (
+                            <span className="ml-1 text-xs font-normal text-gray-500">
+                              ({idadeCliente} anos)
+                            </span>
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
+                  </section>
 
-                    {/* Dados comerciais (ERP Ciclone) */}
-                    {temDadosErp && (
-                      <div className="pt-4 mt-4 border-t border-gray-200 space-y-2">
-                        <h4 className="text-sm font-semibold text-gray-700">
-                          Dados do Ciclone
-                        </h4>
+                  {/* Contatos: loja + cadastrados no app */}
+                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
+                    <h3 className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      <Phone className="h-4 w-4 text-blue-600" />
+                      Contatos
+                    </h3>
+                    <ContatosCliente
+                      documento={clientGroup.document}
+                      cadastro={cadastroErp}
+                    />
+                  </section>
+                </div>
+
+                <div className="space-y-4">
+                  <section className="bg-white rounded-2xl border border-gray-200 p-4">
+                    <AddressHistoryViewer
+                      clientDocument={clientGroup.document}
+                      initialData={clientGroup}
+                      onEditandoChange={setEditandoEndereco}
+                    />
+                  </section>
+
+                  {/* Dados comerciais (ERP Ciclone, somente leitura) */}
+                  {temDadosErp && (
+                    <section className="bg-white rounded-2xl border border-gray-200 p-4">
+                      <h3 className="mb-3 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                        <Store className="h-4 w-4 text-blue-600" />
+                        No sistema da loja
+                      </h3>
+                      <dl className="grid grid-cols-2 gap-3 text-sm">
                         {codigoErp && (
-                          <div className="flex justify-between gap-4">
-                            <span className="font-medium text-gray-600 shrink-0">
-                              Código do cliente:
-                            </span>
-                            <span className="font-semibold text-gray-900 text-right">
-                              {codigoErp}
-                            </span>
+                          <div>
+                            <dt className="text-[11px] text-gray-500">Código do cliente</dt>
+                            <dd className="font-semibold text-gray-900">{codigoErp}</dd>
                           </div>
                         )}
                         {cadastroErp?.vendedor_responsavel && (
-                          <div className="flex justify-between gap-4">
-                            <span className="font-medium text-gray-600 shrink-0">
-                              Vendedor:
-                            </span>
-                            <span className="font-semibold text-gray-900 text-right">
+                          <div>
+                            <dt className="text-[11px] text-gray-500">Vendedor</dt>
+                            <dd className="font-semibold text-gray-900">
                               {cadastroErp.vendedor_responsavel}
-                            </span>
+                            </dd>
                           </div>
                         )}
                         {cadastroErp?.regiao && (
-                          <div className="flex justify-between gap-4">
-                            <span className="font-medium text-gray-600 shrink-0">
-                              Região:
-                            </span>
-                            <span className="font-semibold text-gray-900 text-right">
-                              {cadastroErp.regiao}
-                            </span>
-                          </div>
-                        )}
-                        {cadastroErp?.observacao_erp && (
                           <div>
-                            <span className="font-medium text-gray-600">
-                              Observação do cadastro:
-                            </span>
-                            <p className="mt-1 text-gray-900 whitespace-pre-line break-words">
-                              {cadastroErp.observacao_erp}
-                            </p>
+                            <dt className="text-[11px] text-gray-500">Região</dt>
+                            <dd className="font-semibold text-gray-900">
+                              {cadastroErp.regiao}
+                            </dd>
                           </div>
                         )}
-                        <p className="text-[11px] text-gray-500">
-                          Vem do cadastro do Ciclone; correções são feitas lá.
+                      </dl>
+                      {cadastroErp?.observacao_erp && (
+                        <p className="mt-3 rounded-xl bg-gray-50 p-2 text-xs text-gray-700 whitespace-pre-line break-words">
+                          {cadastroErp.observacao_erp}
                         </p>
-                      </div>
-                    )}
-                  </div>
+                      )}
+                      <p className="mt-2 text-[11px] text-gray-400">
+                        Vem do Ciclone; correções são feitas lá.
+                      </p>
+                    </section>
+                  )}
                 </div>
-
-                {/* Column 2: Address History */}
-                <AddressHistoryViewer
-                  clientDocument={clientGroup.document}
-                  initialData={clientGroup}
-                  onEditandoChange={setEditandoEndereco}
-                />
               </div>
             </div>
           ) : (
