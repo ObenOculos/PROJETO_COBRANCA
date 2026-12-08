@@ -1542,6 +1542,26 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   <h4 className="text-sm font-medium text-gray-900">
                                     {rotuloVenda}
                                   </h4>
+                                  {(() => {
+                                    // Data da compra = data de lancamento do
+                                    // titulo (emissao no Ciclone, "Data
+                                    // Lancamento" na SSOtica); igual em todas
+                                    // as parcelas da venda. No grupo sem
+                                    // numero (titulos avulsos) nao se aplica.
+                                    if (sale.saleNumber === 0) return null;
+                                    const datas = sale.installments
+                                      .map((i) => i.data_lancamento?.slice(0, 10))
+                                      .filter((d): d is string => !!d)
+                                      .sort();
+                                    return datas.length > 0 ? (
+                                      <span
+                                        className="text-xs text-gray-500"
+                                        title="Data da compra"
+                                      >
+                                        Compra {formatDate(datas[0])}
+                                      </span>
+                                    ) : null;
+                                  })()}
                                   {sale.saleNumber !== 0 && (
                                     <button
                                       type="button"
