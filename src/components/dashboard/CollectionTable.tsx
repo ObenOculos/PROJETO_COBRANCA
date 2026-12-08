@@ -2,11 +2,9 @@ import React, {
   useState,
   useMemo,
   useImperativeHandle,
-  useEffect,
 } from "react";
 import * as XLSX from "xlsx";
 import { createPortal } from "react-dom";
-import { supabase } from "../../lib/supabase";
 import {
   Eye,
   Clock,
@@ -81,38 +79,12 @@ export const CollectionTable = React.forwardRef<
       cancelarVendas,
       cancelarClientes,
       acordoAtivoOverdueMap,
+      enderecosAtuais,
     } = useCollection();
-    const [currentAddresses, setCurrentAddresses] = useState<Map<string, any>>(
-      new Map(),
-    );
-
-    // Fetch all current addresses once
-    useEffect(() => {
-      const fetchAllCurrentAddresses = async () => {
-        // Since this component is complex, let's make sure we don't run this unnecessarily.
-        if (userType !== "manager") return;
-
-        const { data, error } = await supabase
-          .from("enderecos_historico")
-          .select(
-            "cliente_documento, logradouro, numero, bairro, cidade, estado, cep",
-          )
-          .eq("is_atual", true);
-
-        if (error) {
-          console.error("Failed to fetch addresses:", error);
-          return;
-        }
-
-        const addressMap = new Map();
-        for (const address of data) {
-          addressMap.set(address.cliente_documento, address);
-        }
-        setCurrentAddresses(addressMap);
-      };
-
-      fetchAllCurrentAddresses();
-    }, [userType]); // Refetch if userType changes, though it's unlikely.
+    // Endereco atual (enderecos_historico) vem do contexto, ja paginado.
+    // Antes esta tela fazia a propria consulta, sem paginar: so os 1.000
+    // primeiros clientes (de ~15 mil) ganhavam o endereco atualizado.
+    const currentAddresses = enderecosAtuais;
 
     const [selectedClientGroup, setSelectedClientGroup] =
       useState<ClientGroup | null>(null);

@@ -392,6 +392,21 @@ export interface AtribuicaoResultado {
   bloqueados: string[];
 }
 
+/** Endereço atual do cliente em `enderecos_historico`. */
+export interface EnderecoAtual {
+  cliente_documento: string;
+  created_at: string;
+  logradouro?: string;
+  numero?: string;
+  bairro?: string;
+  cidade?: string;
+  estado?: string;
+  cep?: string;
+  complemento?: string;
+  /** app | erp | importacao */
+  origem?: string;
+}
+
 export interface CollectionContextType {
   collections: Collection[];
   users: User[];
@@ -409,6 +424,13 @@ export interface CollectionContextType {
    * (data de nascimento, data de cadastro).
    */
   clientesRegistry: ClientesRegistry;
+  /**
+   * Endereço atual de cada cliente (`enderecos_historico.is_atual`), por
+   * documento. Cliente sem linha aqui usa o endereço das parcelas.
+   */
+  enderecosAtuais: Map<string, EnderecoAtual>;
+  /** Recarrega `enderecosAtuais` (depois de gravar um endereço). */
+  recarregarEnderecosAtuais: () => Promise<void>;
   salePayments: SalePayment[];
   scheduledVisits: ScheduledVisit[];
   monthlyGoals: MonthlyGoal[]; // Added

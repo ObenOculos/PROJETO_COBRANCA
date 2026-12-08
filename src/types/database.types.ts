@@ -1537,6 +1537,7 @@ export type Database = {
       };
       enderecos_historico: {
         Row: {
+          alterado_por: string | null;
           bairro: string | null;
           cep: string | null;
           cidade: string | null;
@@ -1547,9 +1548,12 @@ export type Database = {
           id: string;
           is_atual: boolean;
           logradouro: string | null;
+          motivo: string | null;
           numero: string | null;
+          origem: string;
         };
         Insert: {
+          alterado_por?: string | null;
           bairro?: string | null;
           cep?: string | null;
           cidade?: string | null;
@@ -1560,9 +1564,12 @@ export type Database = {
           id?: string;
           is_atual?: boolean;
           logradouro?: string | null;
+          motivo?: string | null;
           numero?: string | null;
+          origem?: string;
         };
         Update: {
+          alterado_por?: string | null;
           bairro?: string | null;
           cep?: string | null;
           cidade?: string | null;
@@ -1573,7 +1580,9 @@ export type Database = {
           id?: string;
           is_atual?: boolean;
           logradouro?: string | null;
+          motivo?: string | null;
           numero?: string | null;
+          origem?: string;
         };
         Relationships: [];
       };
@@ -3961,32 +3970,20 @@ export type Database = {
           result: string;
         }[];
       };
-      update_client_address:
-        | {
-            Args: {
-              p_bairro: string;
-              p_cep: string;
-              p_cidade: string;
-              p_cliente_documento: string;
-              p_estado: string;
-              p_logradouro: string;
-              p_numero: string;
-            };
-            Returns: undefined;
-          }
-        | {
-            Args: {
-              p_bairro: string;
-              p_cep: string;
-              p_cidade: string;
-              p_cliente_documento: string;
-              p_complemento?: string;
-              p_estado: string;
-              p_logradouro: string;
-              p_numero: string;
-            };
-            Returns: undefined;
-          };
+      update_client_address: {
+        Args: {
+          p_bairro: string;
+          p_cep: string;
+          p_cidade: string;
+          p_cliente_documento: string;
+          p_complemento?: string;
+          p_estado: string;
+          p_logradouro: string;
+          p_motivo?: string;
+          p_numero: string;
+        };
+        Returns: undefined;
+      };
       vincular_cobrador_a_gerente: {
         Args: { p_collector_id: string; p_manager_id: string };
         Returns: {

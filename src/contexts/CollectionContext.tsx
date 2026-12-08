@@ -358,6 +358,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       estado?: string;
       cep?: string;
       complemento?: string;
+      // app | erp | importacao (migration 20261208000001).
+      origem?: string;
     }[]
   >([]);
   const [clientDataCache, setClientDataCache] = useState<Map<string, any>>(
@@ -943,7 +945,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         supabase
           .from("enderecos_historico")
           .select(
-            "cliente_documento, created_at, logradouro, numero, bairro, cidade, estado, cep, complemento",
+            "cliente_documento, created_at, logradouro, numero, bairro, cidade, estado, cep, complemento, origem",
           )
           .eq("is_atual", true)
           .order("cliente_documento", { ascending: true })
@@ -4690,7 +4692,12 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           const addressHistory = activeAddressByDoc.get(doc);
 
           let addressUpdateDays: number | undefined;
-          if (addressHistory?.created_at) {
+          // "Endereço novo" so para mudanca real (tela ou sistema da loja);
+          // o 1o endereco de cliente importado nao e mudanca.
+          if (
+            addressHistory?.created_at &&
+            addressHistory.origem !== "importacao"
+          ) {
             const updateDate = new Date(addressHistory.created_at);
             const today = new Date();
             const todayMidnight = new Date(
@@ -5339,7 +5346,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       const addressHistory = activeAddressByDoc.get(clientDocument);
       let addressUpdateDays: number | undefined;
 
-      if (addressHistory?.created_at) {
+      if (
+        addressHistory?.created_at &&
+        addressHistory.origem !== "importacao"
+      ) {
         const updateDate = new Date(addressHistory.created_at);
         const today = new Date();
 
@@ -5684,6 +5694,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     users,
     reincidenciaResets,
     clientesRegistry,
+    enderecosAtuais: activeAddressByDoc,
+    recarregarEnderecosAtuais: fetchActiveAddressHistory,
     salePayments,
     scheduledVisits,
     monthlyGoals,

@@ -653,7 +653,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Um modal ativo por vez: com Receber pagamento / Editar pagamentos /
   // Atender / Acordo aberto por cima, a Ficha fica minimizada (escondida,
   // mas montada -- volta na mesma aba e rolagem ao fechar).
+  const [editandoEndereco, setEditandoEndereco] = useState(false);
   const fichaMinimizada =
+    editandoEndereco ||
     isGeneralPaymentModalOpen ||
     isGeneralEditModalOpen ||
     isAtenderOpen ||
@@ -1452,6 +1454,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 <AddressHistoryViewer
                   clientDocument={clientGroup.document}
                   initialData={clientGroup}
+                  onEditandoChange={setEditandoEndereco}
                 />
               </div>
             </div>
