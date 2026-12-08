@@ -1548,7 +1548,38 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                     // Lancamento" na SSOtica); igual em todas
                                     // as parcelas da venda. No grupo sem
                                     // numero (titulos avulsos) nao se aplica.
-                                    if (sale.saleNumber === 0) return null;
+                                    if (sale.saleNumber === 0) {
+                                      // Venda Renegociada: a SSOtica nao
+                                      // diz a venda de origem. Algumas lojas
+                                      // anotam o numero dela na descricao;
+                                      // vale quando e uma venda deste cliente.
+                                      if (vendaCiclone) return null;
+                                      const numerosCliente = new Set(
+                                        clientSales.map((s) => String(s.saleNumber)),
+                                      );
+                                      const origens = [
+                                        ...new Set(
+                                          sale.installments
+                                            .map((i) => (i.descricao ?? "").trim())
+                                            .filter(
+                                              (d) =>
+                                                /^\d+$/.test(d) &&
+                                                d !== "0" &&
+                                                numerosCliente.has(d),
+                                            ),
+                                        ),
+                                      ];
+                                      return (
+                                        <span
+                                          className="text-xs text-gray-500"
+                                          title="Venda que deu origem à renegociação"
+                                        >
+                                          {origens.length > 0
+                                            ? `origem ${origens.join(", ")}`
+                                            : "origem não informada"}
+                                        </span>
+                                      );
+                                    }
                                     const datas = sale.installments
                                       .map((i) => i.data_lancamento?.slice(0, 10))
                                       .filter((d): d is string => !!d)
