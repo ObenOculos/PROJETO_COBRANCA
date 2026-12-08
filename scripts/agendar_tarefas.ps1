@@ -8,7 +8,7 @@
 #   Cobranca_Sync_Financeiro_Ciclone  5h,8h30,12h,17h  Ciclone -> app (Focco)
 #   Cobranca_Atualizar_SSOtica        6h          SSOtica -> app + Power BI (contas a receber,
 #                                                 cancelados, parcelas sumidas)
-#   Cobranca_Clientes_SSOtica         14 em 14 d  cadastro de clientes SSOtica -> app
+#   Cobranca_Clientes_SSOtica         7h30        cadastro de clientes SSOtica -> app
 #   BI_ContasReceber_Focco            19h         planilha da Focco -> Power BI
 #   BI_DRE_Diario                     22h         DRE Focco (Ciclone) + DRE oticas (SSOtica) -> Power BI,
 #                                                 mes atual ate hoje (dias 1-6 tambem fecha o mes anterior)
@@ -53,13 +53,12 @@ Registrar 'Cobranca_Atualizar_SSOtica' 'ssotica\atualizar_ssotica.py' '' `
   (New-ScheduledTaskTrigger -Daily -At 6:00) 2 `
   'SSOtica -> Power BI e Sistema de Cobranca: contas a receber, cancelados, parcelas sumidas (PROJETO_COBRANCA/scripts/ssotica).'
 
-# A cada 14 dias: preserva a data da proxima rodada se a tarefa ja existe.
-$inicio = Get-Date '07:30'
-$existente = Get-ScheduledTask -TaskName 'Cobranca_Clientes_SSOtica' -ErrorAction SilentlyContinue
-if ($existente) { $inicio = [datetime]$existente.Triggers[0].StartBoundary }
+# Diario (08/12/2026, pedido do usuario; antes a cada 14 dias). 7h30: depois
+# da Cobranca_Atualizar_SSOtica (6h), sem disputar a sessao da SSOtica. A
+# exportacao leva ~30 s; rodada sem mudanca nao grava nada.
 Registrar 'Cobranca_Clientes_SSOtica' 'ssotica\clientes_ssotica.py' '--gravar' `
-  (New-ScheduledTaskTrigger -Daily -DaysInterval 14 -At $inicio) 1 `
-  'SSOtica -> Sistema de Cobranca: cadastro de clientes (Cliente ID, telefones, nascimento) a cada 14 dias.'
+  (New-ScheduledTaskTrigger -Daily -At 7:30) 1 `
+  'SSOtica -> Sistema de Cobranca: cadastro de clientes (Cliente ID, telefones, nascimento, apelido, loja de cadastro, observacao) todo dia.'
 
 Registrar 'BI_ContasReceber_Focco' 'focco\contas_receber_bi.py' '' `
   (New-ScheduledTaskTrigger -Daily -At 19:00) 1 `

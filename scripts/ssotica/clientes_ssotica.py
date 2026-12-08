@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Cadastro de clientes da SSÓtica -> cadastro do cliente no app (a cada 14 dias).
+Cadastro de clientes da SSÓtica -> cadastro do cliente no app (todo dia, 7h30).
 
   1. pede a exportação "Exportar Clientes" (Cadastro > Clientes, ativos e
      inativos) -- a SSÓtica gera em segundo plano; o script acompanha e baixa;
