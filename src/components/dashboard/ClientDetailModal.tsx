@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import AddressHistoryViewer from "./AddressHistoryViewer";
 import ContatosCliente, { ApelidoEditavel } from "./ContatosCliente";
+import CadastroClienteModal, { AbaCadastro } from "./CadastroClienteModal";
 import {
   X,
   ChevronDown,
@@ -261,6 +262,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     clientesRegistry,
     acordoAtivoOverdueMap,
     cadastroCredor,
+    recarregarEnderecosAtuais,
   } = useCollection();
   const { user } = useAuth();
   const nomePorUsuario = React.useMemo(
@@ -278,8 +280,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const codigoErp = cadastroErp?.codigo_cliente_erp?.trim() || undefined;
   const iniciaisCliente =
     (clientGroup.client || "")
-      .split(/s+/)
-      .filter((p) => p.length > 2 || /^[A-Z]/.test(p))
+      .split(/\s+/)
+      // "da", "de", "e" nao entram nas iniciais.
+      .filter((p) => p.length > 2)
       .slice(0, 2)
       .map((p) => p[0]?.toUpperCase())
       .join("") || "?";
@@ -303,7 +306,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const birthDate = useClientBirthDate(clientGroup.document);
   // Idade pela data de calendario (YYYY-MM-DD), sem passar por Date/UTC.
   const idadeCliente = (() => {
-    const m = /^(d{4})-(d{2})-(d{2})/.exec(birthDate || "");
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(birthDate || "");
     if (!m) return null;
     const [ha, hm, hd] = todayLocalStr().split("-").map(Number);
     const idade =
@@ -667,9 +670,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Um modal ativo por vez: com Receber pagamento / Editar pagamentos /
   // Atender / Acordo aberto por cima, a Ficha fica minimizada (escondida,
   // mas montada -- volta na mesma aba e rolagem ao fechar).
-  const [editandoEndereco, setEditandoEndereco] = useState(false);
+  // Modal unico de cadastro (telefone, e-mail, endereco). `versaoCadastro`
+  // muda a cada gravacao para os blocos da aba Dados recarregarem.
+  const [cadastroAba, setCadastroAba] = useState<AbaCadastro | null>(null);
+  const [versaoCadastro, setVersaoCadastro] = useState(0);
   const fichaMinimizada =
-    editandoEndereco ||
+    cadastroAba !== null ||
     isGeneralPaymentModalOpen ||
     isGeneralEditModalOpen ||
     isAtenderOpen ||
@@ -1322,6 +1328,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     <ContatosCliente
                       documento={clientGroup.document}
                       cadastro={cadastroErp}
+                      onAdicionar={() => setCadastroAba("telefone")}
+                      versao={versaoCadastro}
                     />
                   </section>
                 </div>
@@ -1331,7 +1339,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     <AddressHistoryViewer
                       clientDocument={clientGroup.document}
                       initialData={clientGroup}
-                      onEditandoChange={setEditandoEndereco}
+                      onAlterar={() => setCadastroAba("endereco")}
+                      versao={versaoCadastro}
                     />
                   </section>
 
@@ -2102,6 +2111,19 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           onClose={() => setIsAtenderOpen(false)}
           onSuccess={() => setIsAtenderOpen(false)}
           onRegistrarPagamento={abrirRegistroDePagamento}
+        />
+      )}
+      {cadastroAba && (
+        <CadastroClienteModal
+          documento={clientGroup.document}
+          nomeCliente={clientGroup.client}
+          abaInicial={cadastroAba}
+          onClose={() => setCadastroAba(null)}
+          onSalvo={(aba) => {
+            setVersaoCadastro((v) => v + 1);
+            // Agenda, rota e tabelas usam o endereco do contexto.
+            if (aba === "endereco") recarregarEnderecosAtuais();
+          }}
         />
       )}
       {cancelarContato && (

@@ -4,35 +4,40 @@ import {
   ChevronDown,
   Mail,
   MessageCircle,
-  MoreHorizontal,
   Pencil,
   Phone,
   Plus,
+  Trash2,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import type { ClienteCadastro } from "../../services/clientesRegistry";
 import {
-  adicionarContatoCliente,
   carregarContatosCliente,
   ContatoCliente,
   definirApelidoCliente,
   DE_QUEM_ROTULO,
-  DeQuem,
   invalidarContatoCliente,
   LinhaContato,
   montarContatos,
   MOTIVOS_NAO_USAR,
-  TipoContato,
 } from "../../services/clienteContatos";
-import { abrirWhatsApp, mascaraTelefone } from "../../utils/whatsapp";
+import { abrirWhatsApp } from "../../utils/whatsapp";
 
 interface Props {
   documento: string;
   cadastro: ClienteCadastro | undefined;
+  /** Abre o modal unico de cadastro (CadastroClienteModal) na aba Telefone. */
+  onAdicionar: () => void;
+  /** Muda quando o modal grava: recarrega a lista. */
+  versao: number;
 }
 
 const dataBr = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("pt-BR") : "";
+
+// Botao de acao: circulo pequeno com fundo da cor da acao e anel delicado.
+const BOTAO =
+  "flex h-8 w-8 items-center justify-center rounded-full ring-1 transition-colors";
 
 const chip = (ativo: boolean) =>
   `px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
@@ -41,19 +46,17 @@ const chip = (ativo: boolean) =>
       : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
   }`;
 
-const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
+const ContatosCliente: React.FC<Props> = ({
+  documento,
+  cadastro,
+  onAdicionar,
+  versao,
+}) => {
   const { users } = useCollection();
   const [linhas, setLinhas] = useState<LinhaContato[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [erroCarga, setErroCarga] = useState(false);
 
-  // Formulario de novo contato (na propria tela, sem modal).
-  const [novoAberto, setNovoAberto] = useState(false);
-  const [tipo, setTipo] = useState<TipoContato>("telefone");
-  const [valor, setValor] = useState("");
-  const [whatsapp, setWhatsapp] = useState(true);
-  const [deQuem, setDeQuem] = useState<DeQuem>("cliente");
-  const [observacao, setObservacao] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
 
@@ -79,7 +82,7 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
 
   useEffect(() => {
     carregar();
-  }, [carregar]);
+  }, [carregar, versao]);
 
   const contatos = useMemo(
     () => montarContatos(cadastro, linhas),
@@ -90,44 +93,6 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
 
   const nome = (id: string | null) =>
     (id && users.find((u) => u.id === id)?.name?.split(" ")[0]) || "alguém";
-
-  const limparNovo = () => {
-    setNovoAberto(false);
-    setTipo("telefone");
-    setValor("");
-    setWhatsapp(true);
-    setDeQuem("cliente");
-    setObservacao("");
-    setErro(null);
-  };
-
-  const digitosValor = valor.replace(/\D/g, "");
-  const valorOk =
-    tipo === "telefone"
-      ? digitosValor.length === 10 || digitosValor.length === 11
-      : /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(valor.trim());
-
-  const salvarNovo = async () => {
-    if (!valorOk || salvando) return;
-    setSalvando(true);
-    setErro(null);
-    try {
-      await adicionarContatoCliente({
-        documento,
-        tipo,
-        valor,
-        whatsapp: tipo === "telefone" && whatsapp,
-        deQuem,
-        observacao: observacao.trim() || undefined,
-      });
-      limparNovo();
-      await carregar();
-    } catch (e) {
-      setErro((e as { message?: string })?.message || "Não foi possível salvar.");
-    } finally {
-      setSalvando(false);
-    }
-  };
 
   const confirmarNaoUsar = async (c: ContatoCliente) => {
     if (!motivo || salvando) return;
@@ -150,14 +115,21 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
     }
   };
 
-  const Icone = ({ c }: { c: ContatoCliente }) =>
-    c.tipo === "email" ? (
-      <Mail className="h-4 w-4 text-gray-400" />
-    ) : c.whatsapp ? (
-      <MessageCircle className="h-4 w-4 text-green-600" />
-    ) : (
-      <Phone className="h-4 w-4 text-gray-400" />
-    );
+  const Icone = ({ c }: { c: ContatoCliente }) => (
+    <span
+      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
+        c.whatsapp ? "bg-green-50 text-green-600" : "bg-gray-100 text-gray-500"
+      }`}
+    >
+      {c.tipo === "email" ? (
+        <Mail className="h-4 w-4" />
+      ) : c.whatsapp ? (
+        <MessageCircle className="h-4 w-4" />
+      ) : (
+        <Phone className="h-4 w-4" />
+      )}
+    </span>
+  );
 
   const legenda = (c: ContatoCliente) =>
     c.origem === "app"
@@ -195,53 +167,60 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
                     .join(" · ")}
                 </p>
               </div>
-              {c.tipo === "telefone" ? (
-                <>
-                  <a
-                    href={`tel:${c.valor.replace(/\D/g, "")}`}
-                    className="p-2 rounded-full text-blue-600 hover:bg-blue-50"
-                    title="Ligar"
-                  >
-                    <Phone className="h-4 w-4" />
-                  </a>
-                  {c.celular && (
-                    <button
-                      type="button"
-                      onClick={() => abrirWhatsApp(c.valor)}
-                      className="p-2 rounded-full text-green-600 hover:bg-green-50"
-                      title="Abrir no WhatsApp"
+              {/* Acoes juntas, cada uma num circulo na cor dela. */}
+              <div className="flex shrink-0 items-center gap-1">
+                {c.tipo === "telefone" ? (
+                  <>
+                    <a
+                      href={`tel:${c.valor.replace(/\D/g, "")}`}
+                      className={`${BOTAO} bg-blue-100 text-blue-700 ring-blue-200 hover:bg-blue-200`}
+                      title="Ligar"
                     >
-                      <MessageCircle className="h-4 w-4" />
-                    </button>
-                  )}
-                </>
-              ) : (
-                <a
-                  href={`mailto:${c.valor}`}
-                  className="p-2 rounded-full text-blue-600 hover:bg-blue-50"
-                  title="Enviar e-mail"
+                      <Phone className="h-4 w-4" />
+                    </a>
+                    {c.celular && (
+                      <button
+                        type="button"
+                        onClick={() => abrirWhatsApp(c.valor)}
+                        className={`${BOTAO} bg-green-100 text-green-700 ring-green-200 hover:bg-green-200`}
+                        title="Abrir no WhatsApp"
+                      >
+                        <MessageCircle className="h-4 w-4" />
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <a
+                    href={`mailto:${c.valor}`}
+                    className={`${BOTAO} bg-blue-100 text-blue-700 ring-blue-200 hover:bg-blue-200`}
+                    title="Enviar e-mail"
+                  >
+                    <Mail className="h-4 w-4" />
+                  </a>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMarcando(marcando === c.chave ? null : c.chave);
+                    setMotivo("");
+                    setErro(null);
+                  }}
+                  className={`${BOTAO} ${
+                    marcando === c.chave
+                      ? "bg-red-600 text-white ring-red-600"
+                      : "bg-red-50 text-red-600 ring-red-200 hover:bg-red-100"
+                  }`}
+                  title="Tirar este contato da lista"
                 >
-                  <Mail className="h-4 w-4" />
-                </a>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setMarcando(marcando === c.chave ? null : c.chave);
-                  setMotivo("");
-                  setErro(null);
-                }}
-                className="p-2 rounded-full text-gray-400 hover:bg-gray-100"
-                title="Este contato não serve"
-              >
-                <MoreHorizontal className="h-4 w-4" />
-              </button>
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {marcando === c.chave && (
-              <div className="mt-2 ml-6 rounded-xl border border-red-100 bg-red-50/60 p-3 space-y-2">
+              <div className="mt-2 ml-10 rounded-xl border border-red-100 bg-red-50/60 p-3 space-y-2">
                 <p className="text-xs font-medium text-red-800">
-                  Parar de usar este contato? Por quê?
+                  Tirar este contato da lista? Por quê?
                 </p>
                 <div className="flex flex-wrap gap-1.5">
                   {MOTIVOS_NAO_USAR.map((m) => (
@@ -269,7 +248,7 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
                     onClick={() => confirmarNaoUsar(c)}
                     className="px-3 py-1.5 text-xs font-medium text-white bg-red-600 rounded-lg disabled:opacity-50"
                   >
-                    {salvando ? "Salvando..." : "Não usar mais"}
+                    {salvando ? "Salvando..." : "Tirar da lista"}
                   </button>
                 </div>
               </div>
@@ -278,115 +257,24 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
         ))}
       </ul>
 
-      {erro && !novoAberto && <p className="text-xs text-red-600">{erro}</p>}
+      {erro && <p className="text-xs text-red-600">{erro}</p>}
       {erroCarga && (
         <p className="text-[11px] text-amber-700">
           Não foi possível carregar os contatos do app; mostrando só os da loja.
         </p>
       )}
 
-      {novoAberto ? (
-        <div className="rounded-xl border border-blue-100 bg-blue-50/50 p-3 space-y-3">
-          <div className="flex gap-1.5">
-            {(["telefone", "email"] as const).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => {
-                  setTipo(t);
-                  setValor("");
-                }}
-                className={chip(tipo === t)}
-              >
-                {t === "telefone" ? "Telefone" : "E-mail"}
-              </button>
-            ))}
-          </div>
-          <input
-            type={tipo === "email" ? "email" : "tel"}
-            inputMode={tipo === "email" ? "email" : "tel"}
-            value={valor}
-            onChange={(e) =>
-              setValor(
-                tipo === "telefone"
-                  ? mascaraTelefone(e.target.value)
-                  : e.target.value,
-              )
-            }
-            placeholder={tipo === "telefone" ? "(88) 9 9999-9999" : "nome@email.com"}
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-            autoFocus
-          />
-          {tipo === "telefone" && (
-            <button
-              type="button"
-              onClick={() => setWhatsapp((w) => !w)}
-              aria-pressed={whatsapp}
-              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-                whatsapp
-                  ? "bg-green-600 border-green-600 text-white"
-                  : "bg-white border-gray-300 text-gray-600"
-              }`}
-            >
-              <MessageCircle className="h-3.5 w-3.5" />
-              {whatsapp ? "Tem WhatsApp" : "Sem WhatsApp"}
-            </button>
-          )}
-          <div>
-            <p className="text-[11px] font-medium text-gray-600 mb-1">De quem é</p>
-            <div className="flex flex-wrap gap-1.5">
-              {(Object.keys(DE_QUEM_ROTULO) as DeQuem[]).map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  onClick={() => setDeQuem(d)}
-                  className={chip(deQuem === d)}
-                >
-                  {DE_QUEM_ROTULO[d]}
-                </button>
-              ))}
-            </div>
-          </div>
-          <input
-            type="text"
-            value={observacao}
-            onChange={(e) => setObservacao(e.target.value)}
-            placeholder="Observação (opcional): ex. irmã, ligar à noite"
-            className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-          />
-          {erro && <p className="text-xs text-red-600">{erro}</p>}
-          <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              onClick={limparNovo}
-              className="px-3 py-1.5 text-xs font-medium text-gray-700 bg-white border border-gray-300 rounded-lg"
-            >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={!valorOk || salvando}
-              onClick={salvarNovo}
-              className="px-3 py-1.5 text-xs font-medium text-white bg-blue-600 rounded-lg disabled:opacity-50"
-            >
-              {salvando ? "Salvando..." : "Salvar contato"}
-            </button>
-          </div>
-        </div>
-      ) : (
-        <button
-          type="button"
-          onClick={() => {
-            setNovoAberto(true);
-            setMarcando(null);
-            setErro(null);
-          }}
-          className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
-        >
-          <Plus className="h-4 w-4" />
-          Adicionar contato
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => {
+          setMarcando(null);
+          onAdicionar();
+        }}
+        className="flex items-center gap-1.5 text-xs font-semibold text-blue-600 hover:text-blue-700"
+      >
+        <Plus className="h-4 w-4" />
+        Adicionar telefone ou e-mail
+      </button>
 
       {invalidos.length > 0 && (
         <div className="pt-2 border-t border-gray-100">
@@ -396,7 +284,7 @@ const ContatosCliente: React.FC<Props> = ({ documento, cadastro }) => {
             className="flex items-center gap-1 text-[11px] font-medium text-gray-500"
           >
             <Ban className="h-3.5 w-3.5" />
-            Não usar ({invalidos.length})
+            Tirados da lista ({invalidos.length})
             <ChevronDown
               className={`h-3.5 w-3.5 transition-transform ${verInvalidos ? "rotate-180" : ""}`}
             />

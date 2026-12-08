@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from "react";
 import { supabase } from "../../lib/supabase";
-import UpdateAddressModal from "./UpdateAddressModal";
 import { MapPin, AlertTriangle } from "lucide-react";
 import { ClientGroup } from "../../types";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -9,8 +8,10 @@ import { useAuth } from "../../contexts/AuthContext";
 interface AddressHistoryViewerProps {
   clientDocument: string;
   initialData?: ClientGroup;
-  /** Avisa a Ficha para se minimizar enquanto o modal de edicao esta aberto. */
-  onEditandoChange?: (editando: boolean) => void;
+  /** Abre o modal unico de cadastro (CadastroClienteModal) na aba Endereco. */
+  onAlterar: () => void;
+  /** Muda quando o modal grava: recarrega o historico. */
+  versao: number;
 }
 
 interface LinhaEndereco {
@@ -48,18 +49,13 @@ const chaveEndereco = (rua?: string | null, numero?: string | null) =>
 const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
   clientDocument,
   initialData,
-  onEditandoChange,
+  onAlterar,
+  versao,
 }) => {
-  const { users, recarregarEnderecosAtuais } = useCollection();
+  const { users } = useCollection();
   const { user } = useAuth();
   const [addressHistory, setAddressHistory] = useState<LinhaEndereco[]>([]);
   const [addressLoading, setAddressLoading] = useState(true);
-  const [isUpdateAddressModalOpen, setIsUpdateAddressModalOpen] =
-    useState(false);
-
-  useEffect(() => {
-    onEditandoChange?.(isUpdateAddressModalOpen);
-  }, [isUpdateAddressModalOpen, onEditandoChange]);
 
   const fetchAddress = useCallback(async () => {
     if (!clientDocument) return;
@@ -87,7 +83,7 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
 
   useEffect(() => {
     fetchAddress();
-  }, [fetchAddress]);
+  }, [fetchAddress, versao]);
 
   const nomeUsuario = (id: string | null) =>
     (id && users.find((u) => u.id === id)?.name) || null;
@@ -157,7 +153,7 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
             Endereço
           </h3>
           <button
-            onClick={() => setIsUpdateAddressModalOpen(true)}
+            onClick={onAlterar}
             className="text-xs font-semibold text-blue-600 hover:text-blue-700"
           >
             Alterar
@@ -249,19 +245,6 @@ const AddressHistoryViewer: React.FC<AddressHistoryViewerProps> = ({
         </div>
       </div>
 
-      {isUpdateAddressModalOpen && (
-        <UpdateAddressModal
-          isOpen={isUpdateAddressModalOpen}
-          onClose={() => setIsUpdateAddressModalOpen(false)}
-          clientDocumento={clientDocument}
-          onSuccess={() => {
-            fetchAddress();
-            // Agenda, rota e tabelas usam o mapa do contexto.
-            recarregarEnderecosAtuais();
-            setIsUpdateAddressModalOpen(false);
-          }}
-        />
-      )}
     </>
   );
 };
