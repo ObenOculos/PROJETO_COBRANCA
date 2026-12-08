@@ -24,6 +24,11 @@ import { resumoEmpresa } from "../../filters/resumoEmpresa";
 import { fimDoMes } from "../../filters/periodo";
 import { useCollection } from "../../contexts/CollectionContext";
 import { Collection } from "../../types";
+import {
+  carregarMudancasCarteira,
+  MudancasCarteira,
+  titulosNoDia,
+} from "../../services/carteiraNoDia";
 
 /**
  * "Meu desempenho" do cobrador de carteira: mesmo formato de card do Resumo
@@ -41,6 +46,44 @@ import { Collection } from "../../types";
  */
 
 const fmtNum = (n: number): string => n.toLocaleString("pt-BR");
+
+/**
+ * Titulos da carteira do cobrador no fim de `dia` (passado); `dia` null =
+ * carteira de hoje. Enquanto busca (ou se falhar), usa a de hoje -- como era
+ * antes, sem travar o card.
+ */
+const useTitulosNoDia = (
+  userId: string,
+  dia: string | null,
+  atuais: Collection[],
+): Collection[] => {
+  const { mapearParcelas } = useCollection();
+  const [mudancas, setMudancas] = useState<{
+    chave: string;
+    m: MudancasCarteira;
+    sairam: Collection[];
+  } | null>(null);
+  const chave = dia ? `${userId}|${dia}` : "";
+  useEffect(() => {
+    if (!dia || !userId) return;
+    let vivo = true;
+    carregarMudancasCarteira(userId, dia)
+      .then((m) => {
+        if (vivo) setMudancas({ chave: `${userId}|${dia}`, m, sairam: mapearParcelas(m.sairam) });
+      })
+      .catch((e) => console.error("Erro ao carregar a carteira do dia:", e));
+    return () => {
+      vivo = false;
+    };
+  }, [userId, dia, mapearParcelas]);
+  return useMemo(
+    () =>
+      dia && mudancas?.chave === chave
+        ? titulosNoDia(atuais, mudancas.m, mudancas.sairam)
+        : atuais,
+    [dia, chave, mudancas, atuais],
+  );
+};
 
 /** Atalhos dos cards para a Carteira completa ja filtrada. */
 export type FiltroDesempenho = "todos" | "semAtendimento";
@@ -415,17 +458,24 @@ const MeuDesempenho: React.FC<Props> = ({
     janela === "mes" || (calendarData && calendarData.inicio !== calendarData.fim)
       ? fimDoMes(inicioFiltro)
       : fimFiltro;
+  // Periodo ja encerrado (ex.: novembro no calendario): a carteira e a do
+  // ultimo dia dele, nao a de hoje (08/12 -- o mes fechado "so diminuia").
+  const titulosPrevisao = useTitulosNoDia(
+    userId,
+    previsaoAte < hoje ? previsaoAte : null,
+    myCollections,
+  );
   const previsao = useMemo(
     () =>
       resumoEmpresa({
-        collections: myCollections,
+        collections: titulosPrevisao,
         scheduledVisits,
         acordoAtivoParcelas: acordoAtivoOverdueMap,
         dateFrom: inicioFiltro,
         dateTo: previsaoAte,
         today: hoje,
       }).previsao,
-    [myCollections, scheduledVisits, acordoAtivoOverdueMap, inicioFiltro, previsaoAte, hoje],
+    [titulosPrevisao, scheduledVisits, acordoAtivoOverdueMap, inicioFiltro, previsaoAte, hoje],
   );
   const previsaoFrase =
     previsao.de === previsao.ate
@@ -440,9 +490,15 @@ const MeuDesempenho: React.FC<Props> = ({
     () => inadimplenciaFotoEm(myCollections, hoje),
     [myCollections, hoje],
   );
+  // Fim do mes passado com a carteira DAQUELE dia (08/12).
+  const titulosFimMesPassado = useTitulosNoDia(
+    userId,
+    fimMesPassado,
+    myCollections,
+  );
   const inadAntes = useMemo(
-    () => inadimplenciaFotoEm(myCollections, fimMesPassado),
-    [myCollections, fimMesPassado],
+    () => inadimplenciaFotoEm(titulosFimMesPassado, fimMesPassado),
+    [titulosFimMesPassado, fimMesPassado],
   );
   const inadVariacao =
     inad.venceu > 0 && inadAntes.venceu > 0 ? inad.pct - inadAntes.pct : null;

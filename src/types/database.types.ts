@@ -3321,6 +3321,10 @@ export type Database = {
         Args: { p_apelido: string; p_documento: string };
         Returns: undefined;
       };
+      carteira_mudancas_desde: {
+        Args: { p_dia: string; p_collector?: string };
+        Returns: Json;
+      };
       invalidar_contato_cliente: {
         Args: {
           p_documento: string;

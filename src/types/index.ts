@@ -436,6 +436,8 @@ export interface CollectionContextType {
     documento: string,
     patch: Partial<import("../services/clientesRegistry").ClienteCadastro>,
   ) => void;
+  /** Linhas de BANCO_DADOS (de RPC) no formato da carteira carregada. */
+  mapearParcelas: (linhas: Record<string, unknown>[]) => Collection[];
   salePayments: SalePayment[];
   scheduledVisits: ScheduledVisit[];
   monthlyGoals: MonthlyGoal[]; // Added

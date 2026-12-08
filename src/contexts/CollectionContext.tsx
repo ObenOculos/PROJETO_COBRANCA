@@ -394,6 +394,16 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     [],
   );
 
+  // Linhas de BANCO_DADOS vindas de RPC (ex.: carteira_mudancas_desde) no
+  // mesmo formato da carteira carregada (cadastro aplicado pelo registry).
+  const mapearParcelas = React.useCallback(
+    (linhas: Record<string, unknown>[]): Collection[] =>
+      linhas.map((l) =>
+        mapRowToCollection(l as unknown as BancoDadosRow, clientesRegistryRef.current),
+      ),
+    [],
+  );
+
   // Quando a carteira terminou de carregar pela ultima vez (0 = nunca).
   const collectionsCarregadasEmRef = React.useRef(0);
   // Quando sale_payments foi lida do banco pela ultima vez (0 = nunca).
@@ -5718,6 +5728,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     clientesRegistry,
     enderecosAtuais: activeAddressByDoc,
     atualizarCadastroLocal,
+    mapearParcelas,
     recarregarEnderecosAtuais: fetchActiveAddressHistory,
     salePayments,
     scheduledVisits,
