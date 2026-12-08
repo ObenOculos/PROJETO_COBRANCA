@@ -24,6 +24,7 @@ import VisitTracking from "./VisitTracking";
 import CollectorsSummary from "./CollectorsSummary";
 import AcompanhamentoInadimplencia from "./AcompanhamentoInadimplencia";
 import ContasReceberPeriodo from "./ContasReceberPeriodo";
+import SafraFinanciado from "./SafraFinanciado";
 import FiltroPeriodoResumo from "./FiltroPeriodoResumo";
 import { usePeriodoResumo } from "../../hooks/usePeriodoResumo";
 import CabecalhoResumoGeral, {
@@ -35,7 +36,7 @@ import ConferenciaRecebimentos from "./ConferenciaRecebimentos";
 /** Abas que abrem só com o cabeçalho + consulta própria no banco (sem a
  * carga da base inteira): Inadimplência e Contas a receber (30/11). */
 const abaResumoLeve = (aba: AbaResumoGeral): boolean =>
-  aba === "inadimplencia" || aba === "receber";
+  aba === "inadimplencia" || aba === "receber" || aba === "financiado";
 import DailyCashReport from "./DailyCashReport";
 import AbaPedidosGestor from "./AbaPedidosGestor";
 import AcordoConfiguracaoPadrao from "./AcordoConfiguracaoPadrao";
@@ -609,12 +610,17 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 // ainda nao foi aberto -- sem a carga da base inteira).
                 <div className="space-y-4">
                   <CabecalhoResumoGeral aba={resumoAba} onAba={mudarResumoAba}>
-                    <FiltroPeriodoResumo
-                      periodo={periodoResumo}
-                      today={hojeResumo}
-                    />
+                    {/* Financiado tem o proprio periodo (meses de venda). */}
+                    {resumoAba !== "financiado" && (
+                      <FiltroPeriodoResumo
+                        periodo={periodoResumo}
+                        today={hojeResumo}
+                      />
+                    )}
                   </CabecalhoResumoGeral>
-                  {resumoAba === "receber" ? (
+                  {resumoAba === "financiado" ? (
+                    <SafraFinanciado />
+                  ) : resumoAba === "receber" ? (
                     <ContasReceberPeriodo
                       dateFrom={periodoResumo.dateFrom}
                       dateTo={periodoResumo.dateTo}

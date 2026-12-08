@@ -328,7 +328,7 @@ const COR_PARTE: Record<TomPilula, string> = {
 /** Partes que somam o total (26/11): uma barra so dividida + legenda com
  * os numeros. Mostra a proporcao sem quatro caixas coloridas disputando
  * atencao com o numero principal. */
-const BarraPartes: React.FC<{
+export const BarraPartes: React.FC<{
   partes: (Pilula & { qtd: number })[];
   total: number;
   /** So a barra: os numeros vao nas metricas do card (Clientes, 03/12). */

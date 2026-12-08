@@ -4082,6 +4082,22 @@ export type Database = {
         Returns: Json;
       };
       resolve_auth_email: { Args: { p_login: string }; Returns: string };
+      safra_financiado: {
+        Args: { p_meses?: number; p_lojas?: string[] | null };
+        Returns: {
+          dim: string;
+          chave: string | null;
+          vendas: number | null;
+          financiado: number | null;
+          pago: number | null;
+          desconto: number | null;
+          vencido: number | null;
+          a_vencer: number | null;
+          venceu: number | null;
+          sem_pagar: number | null;
+          renegociado: number | null;
+        }[];
+      };
       saldo_acordo_parcela: { Args: { p_parcela_id: string }; Returns: number };
       reportar_tentativas_gestor: {
         Args: { p_documento: string; p_observacao?: string };

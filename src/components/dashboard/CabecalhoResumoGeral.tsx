@@ -4,6 +4,7 @@ import {
   Gauge,
   HandCoins,
   Info,
+  Landmark,
   Store,
   TrendingDown,
   Users,
@@ -19,7 +20,8 @@ export type AbaResumoGeral =
   | "cobrador"
   | "loja"
   | "inadimplencia"
-  | "receber";
+  | "receber"
+  | "financiado";
 
 const CHAVE = "resumoGeralAba";
 
@@ -29,7 +31,8 @@ export const lerAbaResumoGeral = (): AbaResumoGeral => {
     return salva === "cobrador" ||
       salva === "loja" ||
       salva === "inadimplencia" ||
-      salva === "receber"
+      salva === "receber" ||
+      salva === "financiado"
       ? salva
       : "geral";
   } catch {
@@ -51,6 +54,7 @@ const ABAS = [
   ["loja", "Por loja", Store],
   ["inadimplencia", "Inadimplência", TrendingDown],
   ["receber", "Contas a receber", HandCoins],
+  ["financiado", "Financiado", Landmark],
 ] as const;
 
 const CabecalhoResumoGeral: React.FC<{
@@ -102,6 +106,10 @@ const CabecalhoResumoGeral: React.FC<{
                 <strong>Contas a receber</strong>: a tabela do Power BI da Focco
                 (título, recebido, a receber e comportamento, mês a mês e dia a
                 dia).
+                <br />
+                <strong>Financiado</strong>: as vendas a prazo por mês da venda
+                (safra), quanto está sem pagar, por quantidade de parcelas, e o
+                que vence nos próximos meses.
                 <br />
                 <strong>Clientes</strong> e <strong>Carteira</strong>: a
                 situação de hoje. <strong>Previsão</strong>: o que vence de hoje
