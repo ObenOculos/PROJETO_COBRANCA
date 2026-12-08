@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ListaRolavel from "../common/ListaRolavel";
+import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
   CalendarDays,
@@ -198,6 +199,9 @@ const SimularAcordoModal: React.FC<{
   }, [titulosDaLoja, selecionados, multa, juros, desconto, descontoBase]);
 
   const [nParcelas, setNParcelas] = useState(3);
+  // Quantidade escolhida a mao pelo gestor (08/12): acima do limite do padrao
+  // e da parcela minima. null = so os planos prontos.
+  const [nManual, setNManual] = useState<number | null>(null);
   const [periodicidade, setPeriodicidade] = useState<Periodicidade>("mensal");
   const [primeiraData, setPrimeiraData] = useState(() =>
     primeiraDataSugerida(hoje, "mensal"),
@@ -227,8 +231,9 @@ const SimularAcordoModal: React.FC<{
     Math.min(maxParcelasCfg, Math.floor(restoPlanos / PARCELA_MINIMA)),
   );
   const planos = useMemo(() => {
-    return Array.from({ length: maxPlanos }, (_, i) => {
-      const n = i + 1;
+    const ns = Array.from({ length: maxPlanos }, (_, i) => i + 1);
+    if (isGestor && nManual !== null && nManual > maxPlanos) ns.push(nManual);
+    return ns.map((n) => {
       const valores = dividirEmParcelas(restoPlanos, n);
       // Acrescimo do plano (plano longo: todas as parcelas), so para mostrar.
       const comAcrescimo = aplicarAcrescimo(
@@ -250,11 +255,11 @@ const SimularAcordoModal: React.FC<{
         ultima: dataDaParcela(primeiraData, n - 1, periodicidade),
       };
     });
-  }, [maxPlanos, restoPlanos, primeiraData, periodicidade, hoje, regraAcrescimo]);
+  }, [maxPlanos, isGestor, nManual, restoPlanos, primeiraData, periodicidade, hoje, regraAcrescimo]);
   // Plano marcado acima do possivel (entrada maior, desconto): cai no maior.
   useEffect(() => {
-    if (nParcelas > maxPlanos) setNParcelas(maxPlanos);
-  }, [nParcelas, maxPlanos]);
+    if (nParcelas > maxPlanos && !(isGestor && nParcelas === nManual)) setNParcelas(maxPlanos);
+  }, [nParcelas, maxPlanos, isGestor, nManual]);
   const [titulosAbertos, setTitulosAbertos] = useState(false);
   const [verDatas, setVerDatas] = useState(false);
   // Leva o plano marcado para a vista (ao usar o + / −).
@@ -669,6 +674,18 @@ const SimularAcordoModal: React.FC<{
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
+                {isGestor && (
+                  <div className="mt-1.5">
+                    <OutraQuantidadeParcelas
+                      atual={nParcelas}
+                      limitePadrao={maxParcelasCfg}
+                      onEscolher={(n) => {
+                        setNManual(n);
+                        setNParcelas(n);
+                      }}
+                    />
+                  </div>
+                )}
               </div>
             )}
           </div>

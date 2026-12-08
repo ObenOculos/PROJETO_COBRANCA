@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ListaRolavel from "../common/ListaRolavel";
+import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import QRCode from "qrcode";
@@ -538,7 +539,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   );
   const planos = useMemo(() => {
     const ns = Array.from({ length: maxPlanos }, (_, k) => k + 1);
-    if (numeroParcelas > maxPlanos && numeroParcelas <= maxParcelasCfg) ns.push(numeroParcelas);
+    // Gestor (08/12): a quantidade que ele escolheu a mao entra mesmo acima
+    // do limite do padrao e da parcela minima.
+    if (numeroParcelas > maxPlanos && (numeroParcelas <= maxParcelasCfg || isGestor)) ns.push(numeroParcelas);
     return ns.map((n) => {
       const valores = dividirEmParcelas(restoPlanos, n);
       const ac = aplicarAcrescimo(
@@ -559,7 +562,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         ultima: dataDaParcela(dataPrimeiraParcela, n - 1, periodicidade),
       };
     });
-  }, [maxPlanos, maxParcelasCfg, numeroParcelas, restoPlanos, dataPrimeiraParcela, periodicidade, hoje, regraAcrescimo]);
+  }, [maxPlanos, maxParcelasCfg, isGestor, numeroParcelas, restoPlanos, dataPrimeiraParcela, periodicidade, hoje, regraAcrescimo]);
   const planoMarcadoRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (step === 3) planoMarcadoRef.current?.scrollIntoView({ block: "nearest" });
@@ -912,7 +915,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         return;
       }
     }
-    if (parcelas.length - 1 > maxParcelasCfg) {
+    // O limite do padrao vale so para os cobradores (08/12; o banco confere).
+    if (!isGestor && parcelas.length - 1 > maxParcelasCfg) {
       setError(
         `O acordo vai até ${maxParcelasCfg} parcelas, fora a entrada. Hoje são ${parcelas.length - 1}.`,
       );
@@ -1661,6 +1665,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
+                {isGestor && (
+                  <div className="mt-1.5">
+                    <OutraQuantidadeParcelas
+                      atual={numeroParcelas}
+                      limitePadrao={maxParcelasCfg}
+                      onEscolher={setNumeroParcelas}
+                    />
+                  </div>
+                )}
                 {acrescimoTotal > 0 && (
                   <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
                     + {formatCurrency(acrescimoTotal)} de multa e juros do parcelamento · total{" "}
