@@ -7,12 +7,15 @@ import {
   AlertCircle,
   Ban,
   ChevronRight,
+  Clock,
   Download,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
-import { formatCurrency } from "../../utils/formatters";
+import { calculateOverdueDays, formatCurrency } from "../../utils/formatters";
 import { nomeJuridicoCliente } from "../../utils/clienteNome";
 import { todayLocalStr } from "../../config/visitStatus";
+import { clientBalanceSplit } from "../../filters/clientStatus";
+import { SaldoAberto } from "../common/SaldoAberto";
 import {
   ACORDO_CANCEL_REASONS,
   ACORDO_CANCEL_REASON_OTHER,
@@ -95,7 +98,6 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const [trocandoId, setTrocandoId] = useState<string | null>(null);
   const [trocaPara, setTrocaPara] = useState<string | null>(null);
   const [trocaMotivo, setTrocaMotivo] = useState("");
-  const [showPagamentos, setShowPagamentos] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -316,6 +318,72 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     }
   };
 
+  // Redesenho 09/12: uma lista de parcelas (entrada inclusive) com os
+  // pagamentos de cada uma, e o dinheiro num quadro só, com o saldo em
+  // Vencido x A vencer (clientBalanceSplit, a mesma regra da carteira).
+  const hojeStr = todayLocalStr();
+  const linhasParcelas = [...parcelas]
+    .sort((a, b) => a.numero - b.numero)
+    .map((p) => {
+      const saldo = saldoDaParcela(p.id, p.valorParcela);
+      const paga = saldo <= 0.01;
+      const pagsDaParcela = pagamentos
+        .filter((pg) => pg.acordoParcelaId === p.id && !pg.estornoDe)
+        .sort((a, b) =>
+          (a.dataPagamento + a.createdAt).localeCompare(
+            b.dataPagamento + b.createdAt,
+          ),
+        );
+      return {
+        parcela: p,
+        saldo,
+        paga,
+        pago: p.valorParcela - saldo,
+        atraso: paga ? 0 : calculateOverdueDays(p.dataVencimento),
+        pagamentos: pagsDaParcela,
+        ultimaData:
+          pagsDaParcela.length > 0
+            ? pagsDaParcela[pagsDaParcela.length - 1].dataPagamento
+            : null,
+      };
+    });
+  type LinhaParcela = (typeof linhasParcelas)[number];
+  const totalParcelas = linhasParcelas.reduce(
+    (s, l) => s + l.parcela.valorParcela,
+    0,
+  );
+  const linhasPagas = linhasParcelas.filter((l) => l.paga);
+  // Muitas pagas: agrupa numa linha que abre (as em aberto ficam à vista).
+  const agrupaPagas = linhasPagas.length > 2;
+  const saldoSplit = acordo
+    ? clientBalanceSplit(
+        { document: acordo.clientDocument, sales: [] },
+        new Map([
+          [
+            acordo.clientDocument,
+            linhasParcelas
+              .filter((l) => !l.paga)
+              .map((l) => ({
+                dataVencimento: l.parcela.dataVencimento,
+                saldo: l.saldo,
+              })),
+          ],
+        ]),
+      )
+    : { vencido: 0, aVencer: 0 };
+  // Cancelado/cumprido: o que falta não é mais cobrado no acordo.
+  const mostraSaldo =
+    acordo?.status === "ativo" || acordo?.status === "quebrado";
+  const proximaParcela = linhasParcelas.find((l) => !l.paga);
+  const pctDoTotal = (v: number) =>
+    totalParcelas > 0 ? Math.max(0, Math.min(100, (v / totalParcelas) * 100)) : 0;
+  const estornadoDe = (id: string) =>
+    pagamentos
+      .filter((e) => e.estornoDe === id)
+      .reduce((s, e) => s + e.valorPago, 0);
+  const dataBr = (d: string) =>
+    new Date(d + "T00:00:00").toLocaleDateString("pt-BR");
+
   // Formulário de cancelamento abre no fim da rolagem: leva até ele.
   const cancelFormRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -392,6 +460,27 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                 </span>
               </div>
             )}
+            {acordo && (
+              <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary mt-1">
+                Responsável{" "}
+                <strong className="text-gray-700 dark:text-dark-text">
+                  {nomeUsuario(acordo.collectorId)}
+                </strong>
+                {" · criado em "}
+                {new Date(acordo.createdAt).toLocaleDateString("pt-BR")}
+                {acordo.createdById && acordo.createdById !== acordo.collectorId
+                  ? ` por ${nomeUsuario(acordo.createdById)}`
+                  : ""}
+                {acordo.formaPagamentoParcelas
+                  ? ` · ${acordo.formaPagamentoParcelas}`
+                  : ""}
+              </p>
+            )}
+            {acordo?.motivoCancelamento && (
+              <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary italic mt-0.5">
+                Motivo: {acordo.motivoCancelamento}
+              </p>
+            )}
           </div>
           <div className="flex items-center gap-1 shrink-0">
             {acordo && (
@@ -427,70 +516,307 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
             </div>
           ) : acordo ? (
             <>
-              <div className="grid grid-cols-2 gap-3 text-sm">
-                <div className="p-3 rounded-xl bg-gray-50 dark:bg-dark-bg-secondary">
-                  <p className="text-[11px] text-gray-400 font-bold">
-                    Valor negociado
+              {/* 1. Dinheiro do acordo num quadro só (09/12): total, barra
+                  Pago / Vencido / A vencer e a próxima parcela. */}
+              <div className="p-4 rounded-xl border border-gray-200 dark:border-dark-border space-y-3">
+                <div className="flex items-baseline justify-between gap-2">
+                  <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                    <strong className="text-lg text-gray-900 dark:text-dark-text tabular-nums">
+                      {formatCurrency(totalParcelas)}
+                    </strong>{" "}
+                    em {parcelas.length}{" "}
+                    {parcelas.length === 1 ? "parcela" : "parcelas"}
                   </p>
-                  <p className="font-bold text-gray-900 dark:text-dark-text">
-                    {formatCurrency(acordo.valorNegociado)}
-                  </p>
+                  <span className="text-xs text-gray-500 dark:text-dark-text-secondary shrink-0">
+                    {linhasPagas.length}/{parcelas.length} pagas
+                  </span>
                 </div>
-                <div className="p-3 rounded-xl bg-gray-50 dark:bg-dark-bg-secondary">
-                  <p className="text-[11px] text-gray-400 font-bold">
-                    Títulos consolidados
+                <div
+                  className="h-2.5 rounded-full bg-gray-200 dark:bg-dark-bg-tertiary overflow-hidden flex"
+                  title="Verde: pago · Vermelho: vencido · Cinza: a vencer"
+                >
+                  <div
+                    className="h-full bg-green-500"
+                    style={{ width: `${pctDoTotal(totalPagoNoAcordo)}%` }}
+                  />
+                  {mostraSaldo && (
+                    <div
+                      className="h-full bg-red-500"
+                      style={{ width: `${pctDoTotal(saldoSplit.vencido)}%` }}
+                    />
+                  )}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-400 border border-green-200/40">
+                    <CheckCircle2 className="h-3 w-3 mr-1.5" />
+                    Pago {formatCurrency(totalPagoNoAcordo)}
+                  </span>
+                  {mostraSaldo && <SaldoAberto saldo={saldoSplit} />}
+                </div>
+                {mostraSaldo && proximaParcela && (
+                  <p
+                    className={`text-xs ${
+                      proximaParcela.atraso > 0
+                        ? "text-red-600 dark:text-red-400 font-semibold"
+                        : "text-gray-600 dark:text-dark-text-secondary"
+                    }`}
+                  >
+                    Próxima: #{proximaParcela.parcela.numero} ·{" "}
+                    {dataBr(proximaParcela.parcela.dataVencimento)} ·{" "}
+                    {formatCurrency(proximaParcela.saldo)}
+                    {proximaParcela.atraso > 0 &&
+                      ` · vencida há ${proximaParcela.atraso} ${proximaParcela.atraso === 1 ? "dia" : "dias"}`}
                   </p>
-                  <p className="font-bold text-gray-900 dark:text-dark-text">
-                    {titulos.length}
+                )}
+                {acordo.status === "cancelado" && (
+                  <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                    Acordo cancelado: as parcelas em aberto não são mais
+                    cobradas por ele.
                   </p>
+                )}
+              </div>
+
+              {/* 2. Parcelas, entrada inclusive, com os pagamentos de cada
+                  uma. O gestor vê para quem cada pagamento conta e troca. */}
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-400">Parcelas</p>
+                <div className="border border-gray-200 dark:border-dark-border rounded-xl divide-y divide-gray-100 dark:divide-dark-border overflow-hidden">
+                  {agrupaPagas && (
+                    <button
+                      type="button"
+                      onClick={() => setShowQuitadas((v) => !v)}
+                      className="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-gray-500 dark:text-dark-text-secondary bg-gray-50 dark:bg-dark-bg-secondary hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary transition-colors"
+                    >
+                      <span className="flex items-center gap-1.5">
+                        <ChevronRight
+                          className={`w-3.5 h-3.5 transition-transform ${showQuitadas ? "rotate-90" : ""}`}
+                        />
+                        <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
+                        {linhasPagas.length} parcelas pagas
+                      </span>
+                      <span className="text-green-600 tabular-nums">
+                        {formatCurrency(
+                          linhasPagas.reduce((s, l) => s + l.pago, 0),
+                        )}
+                      </span>
+                    </button>
+                  )}
+                  {linhasParcelas
+                    .filter((l) => !agrupaPagas || !l.paga || showQuitadas)
+                    .map((l: LinhaParcela) => {
+                      const p = l.parcela;
+                      const vencida = l.atraso > 0;
+                      const parcial = !l.paga && l.pago > 0.01;
+                      const situacao = l.paga
+                        ? `paga${l.ultimaData ? ` em ${dataBr(l.ultimaData)}` : ""}`
+                        : [
+                            parcial
+                              ? `pago ${formatCurrency(l.pago)} · resta ${formatCurrency(l.saldo)}`
+                              : "",
+                            vencida
+                              ? `vencida há ${l.atraso} ${l.atraso === 1 ? "dia" : "dias"}`
+                              : p.dataVencimento === hojeStr
+                                ? "vence hoje"
+                                : parcial
+                                  ? ""
+                                  : "a vencer",
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                      return (
+                        <div key={p.id}>
+                          <div className="flex items-center gap-2 px-3 py-2 text-sm">
+                            {l.paga ? (
+                              <CheckCircle2 className="w-4 h-4 shrink-0 text-green-600" />
+                            ) : vencida ? (
+                              <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+                            ) : (
+                              <Clock className="w-4 h-4 shrink-0 text-gray-400" />
+                            )}
+                            <span className="w-7 shrink-0 text-xs text-gray-400">
+                              #{p.numero}
+                            </span>
+                            <span className="w-20 shrink-0 text-xs text-gray-500 dark:text-dark-text-secondary">
+                              {dataBr(p.dataVencimento)}
+                            </span>
+                            <span className="flex-1 min-w-0">
+                              <span className="font-bold text-gray-900 dark:text-dark-text tabular-nums">
+                                {formatCurrency(p.valorParcela)}
+                              </span>
+                              <span
+                                className={`block text-[11px] ${
+                                  l.paga
+                                    ? "text-green-600 dark:text-green-400"
+                                    : vencida
+                                      ? "text-red-600 dark:text-red-400"
+                                      : "text-gray-500 dark:text-dark-text-secondary"
+                                }`}
+                              >
+                                {p.numero === 1 ? "entrada · " : ""}
+                                {situacao}
+                              </span>
+                            </span>
+                            {acordo.status === "ativo" && !l.paga && (
+                              <button
+                                onClick={() => openPayForm(p)}
+                                className="shrink-0 px-2.5 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700"
+                              >
+                                Pagar
+                              </button>
+                            )}
+                          </div>
+
+                          {isGestor && l.pagamentos.length > 0 && (
+                            <div className="pl-12 pr-3 pb-2 space-y-1.5">
+                              {l.pagamentos.map((pg) => {
+                                const estornado = estornadoDe(pg.id);
+                                const opcoes = opcoesTroca(pg);
+                                return (
+                                  <div key={pg.id} className="space-y-2">
+                                    <div className="flex items-center gap-2 text-xs text-gray-500 dark:text-dark-text-secondary">
+                                      <span className="tabular-nums shrink-0">
+                                        {formatCurrency(pg.valorPago)} em{" "}
+                                        {dataBr(pg.dataPagamento)}
+                                        {estornado < -0.009 &&
+                                          ` (estornado ${formatCurrency(-estornado)})`}
+                                      </span>
+                                      <span
+                                        className="flex-1 min-w-0 truncate"
+                                        title={
+                                          pg.registradoPorId &&
+                                          pg.registradoPorId !== pg.collectorId
+                                            ? `Registrado por ${nomeUsuario(pg.registradoPorId)}`
+                                            : undefined
+                                        }
+                                      >
+                                        · conta para{" "}
+                                        <strong className="text-gray-700 dark:text-dark-text">
+                                          {nomeUsuario(pg.collectorId)}
+                                        </strong>
+                                      </span>
+                                      {opcoes.length > 0 && trocandoId !== pg.id && (
+                                        <button
+                                          type="button"
+                                          onClick={() => abrirTroca(pg)}
+                                          className="shrink-0 px-2 py-0.5 border border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-text-secondary text-[11px] font-bold rounded-lg hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                                        >
+                                          Trocar
+                                        </button>
+                                      )}
+                                    </div>
+                                    {trocandoId === pg.id && (
+                                      <div className="space-y-2">
+                                        <EscolhaCreditoAcordo
+                                          titulo="Passa a contar para:"
+                                          opcoes={opcoes}
+                                          escolhido={trocaPara}
+                                          onEscolher={setTrocaPara}
+                                        />
+                                        <input
+                                          type="text"
+                                          value={trocaMotivo}
+                                          onChange={(e) =>
+                                            setTrocaMotivo(e.target.value)
+                                          }
+                                          placeholder="Motivo da troca (obrigatório)"
+                                          className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                                        />
+                                        <p className="text-[11px] text-gray-400">
+                                          Muda só para quem o pagamento conta
+                                          (desempenho e meta). Valor e data
+                                          não mudam; a troca fica registrada.
+                                        </p>
+                                        <div className="flex justify-end gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => setTrocandoId(null)}
+                                            className="px-3 py-2 text-gray-500 text-xs font-bold"
+                                          >
+                                            Cancelar
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={confirmarTroca}
+                                            disabled={
+                                              saving ||
+                                              !trocaPara ||
+                                              !trocaMotivo.trim()
+                                            }
+                                            className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                                          >
+                                            Confirmar troca
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {payingParcelaId === p.id && escolheCreditoPagamento && (
+                            <div className="px-3 pb-2">
+                              <EscolhaCreditoAcordo
+                                titulo="Este pagamento conta para:"
+                                opcoes={opcoesCreditoPagamento}
+                                escolhido={payCredito}
+                                onEscolher={setPayCredito}
+                              />
+                            </div>
+                          )}
+                          {payingParcelaId === p.id && (
+                            <div className="px-3 pb-3 flex items-end gap-2">
+                              <div className="flex-1">
+                                <label className="text-[10px] font-bold text-gray-400">
+                                  Valor pago
+                                </label>
+                                <input
+                                  type="number"
+                                  step="0.01"
+                                  min={0}
+                                  value={payValue}
+                                  onChange={(e) => setPayValue(e.target.value)}
+                                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                                />
+                              </div>
+                              <div className="flex-1">
+                                <label className="text-[10px] font-bold text-gray-400">
+                                  Data
+                                </label>
+                                <SeletorData
+                                  campo
+                                  valor={payDate}
+                                  onChange={setPayDate}
+                                  titulo="Data do pagamento"
+                                  ariaLabel="Data do pagamento"
+                                />
+                              </div>
+                              <button
+                                onClick={confirmPayment}
+                                disabled={
+                                  saving ||
+                                  (escolheCreditoPagamento && !payCredito)
+                                }
+                                className="px-3 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 disabled:opacity-50"
+                              >
+                                Confirmar
+                              </button>
+                              <button
+                                onClick={() => setPayingParcelaId(null)}
+                                className="px-3 py-2 text-gray-500 text-xs font-bold"
+                              >
+                                Cancelar
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
 
-              <AcordoLancamentoCiclone acordoId={acordo.id} />
-              <AcordoLancamentoCiclone acordoId={acordo.id} sistema="ssotica" />
-
-              {(() => {
-                const entrada = parcelas.find((p) => p.numero === 1);
-                if (!entrada) return null;
-                const saldoEntrada = saldoDaParcela(
-                  entrada.id,
-                  entrada.valorParcela,
-                );
-                const entradaPaga = saldoEntrada <= 0.01;
-                const pagamentoEntrada = pagamentos
-                  .filter((p) => p.acordoParcelaId === entrada.id)
-                  .sort((a, b) => b.dataPagamento.localeCompare(a.dataPagamento))[0];
-                return (
-                  <div
-                    className={`flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border text-sm ${
-                      entradaPaga
-                        ? "bg-green-50 border-green-100 text-green-700"
-                        : "bg-amber-50 border-amber-100 text-amber-700"
-                    }`}
-                  >
-                    <span className="flex items-center gap-2 font-bold">
-                      {entradaPaga ? (
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <AlertCircle className="w-4 h-4 shrink-0" />
-                      )}
-                      Entrada ({formatCurrency(entrada.valorParcela)}){" "}
-                      {entradaPaga
-                        ? `paga${pagamentoEntrada ? ` em ${new Date(pagamentoEntrada.dataPagamento + "T00:00:00").toLocaleDateString("pt-BR")}` : ""}`
-                        : "ainda não paga"}
-                    </span>
-                    {!entradaPaga && acordo.status === "ativo" && (
-                      <button
-                        onClick={() => openPayForm(entrada)}
-                        className="shrink-0 px-2.5 py-1 bg-amber-600 text-white text-xs font-bold rounded-lg hover:bg-amber-700"
-                      >
-                        Registrar
-                      </button>
-                    )}
-                  </div>
-                );
-              })()}
-
+              {/* 3. Títulos de origem (uma vez só, fechado). */}
               {titulos.length > 0 && (
                 <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
                   <button
@@ -502,7 +828,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                       <ChevronRight
                         className={`w-3.5 h-3.5 transition-transform ${showTitulosOrigem ? "rotate-90" : ""}`}
                       />
-                      Títulos consolidados ({titulos.length})
+                      Títulos de origem ({titulos.length})
+                    </span>
+                    <span className="tabular-nums">
+                      negociado {formatCurrency(acordo.valorNegociado)}
                     </span>
                   </button>
                   {showTitulosOrigem && (
@@ -532,9 +861,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                     <span>
                                       Título {t.collectionId}
                                       {t.vencimentoOriginal &&
-                                        ` — venc. original ${new Date(
-                                          t.vencimentoOriginal + "T00:00:00",
-                                        ).toLocaleDateString("pt-BR")}`}
+                                        ` — venc. original ${dataBr(t.vencimentoOriginal)}`}
                                     </span>
                                     {temEncargo && (
                                       <p className="text-[10px] text-gray-400">
@@ -562,338 +889,11 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                 </div>
               )}
 
-              {acordo.motivoCancelamento && (
-                <p className="text-xs text-gray-500 italic">
-                  Motivo: {acordo.motivoCancelamento}
-                </p>
-              )}
-
-              {(() => {
-                const quitadas = parcelas.filter(
-                  (p) => saldoDaParcela(p.id, p.valorParcela) <= 0.01,
-                );
-                const pendentes = parcelas.filter(
-                  (p) => saldoDaParcela(p.id, p.valorParcela) > 0.01,
-                );
-                const totalPagoQuitadas = pagamentos
-                  .filter((pg) =>
-                    quitadas.some((q) => q.id === pg.acordoParcelaId),
-                  )
-                  .reduce((sum, pg) => sum + pg.valorPago, 0);
-                const totalAberto = pendentes.reduce(
-                  (sum, p) => sum + saldoDaParcela(p.id, p.valorParcela),
-                  0,
-                );
-                const progressPct = parcelas.length
-                  ? (quitadas.length / parcelas.length) * 100
-                  : 0;
-
-                return (
-                  <div className="space-y-3">
-                    <div className="space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-bold text-gray-500 dark:text-dark-text-secondary">
-                          {quitadas.length}/{parcelas.length} parcelas pagas
-                        </span>
-                        <span className="font-bold text-red-500">
-                          Saldo em aberto: {formatCurrency(totalAberto)}
-                        </span>
-                      </div>
-                      <div className="h-2 rounded-full bg-gray-100 dark:bg-dark-bg-tertiary overflow-hidden">
-                        <div
-                          className="h-full bg-green-500 rounded-full transition-all"
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {quitadas.length > 0 && (
-                      <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
-                        <button
-                          type="button"
-                          onClick={() => setShowQuitadas((v) => !v)}
-                          className="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-gray-500 dark:text-dark-text-secondary bg-gray-50 dark:bg-dark-bg-secondary hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary transition-colors"
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <ChevronRight
-                              className={`w-3.5 h-3.5 transition-transform ${showQuitadas ? "rotate-90" : ""}`}
-                            />
-                            {quitadas.length} parcela
-                            {quitadas.length > 1 ? "s" : ""} quitada
-                            {quitadas.length > 1 ? "s" : ""}
-                          </span>
-                          <span className="text-green-600">
-                            {formatCurrency(totalPagoQuitadas)}
-                          </span>
-                        </button>
-                        {showQuitadas && (
-                          <div className="divide-y divide-gray-100 dark:divide-dark-border">
-                            {quitadas.map((p) => (
-                              <div
-                                key={p.id}
-                                className="flex items-center gap-2 px-3 py-1.5 text-xs text-gray-500 dark:text-dark-text-secondary"
-                              >
-                                <span className="w-7 shrink-0 text-gray-400">
-                                  #{p.numero}
-                                </span>
-                                <span className="flex-1">
-                                  {new Date(
-                                    p.dataVencimento + "T00:00:00",
-                                  ).toLocaleDateString("pt-BR")}
-                                </span>
-                                <span className="font-bold text-gray-700 dark:text-dark-text">
-                                  {formatCurrency(p.valorParcela)}
-                                </span>
-                                <CheckCircle2 className="w-3.5 h-3.5 text-green-600 shrink-0" />
-                              </div>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      <label className="text-xs font-bold text-gray-400">
-                        Parcelas pendentes
-                      </label>
-                      {pendentes.length === 0 ? (
-                        <p className="text-sm text-gray-400 text-center py-4">
-                          Todas as parcelas estão quitadas.
-                        </p>
-                      ) : (
-                        <div className="border border-gray-200 dark:border-dark-border rounded-xl divide-y divide-gray-100 dark:divide-dark-border max-h-72 overflow-y-auto minimal-scrollbar">
-                          {pendentes.map((p) => {
-                            const saldo = saldoDaParcela(p.id, p.valorParcela);
-                            return (
-                              <div key={p.id}>
-                                <div className="flex items-center gap-2 px-3 py-2 text-sm">
-                                  <span className="w-7 shrink-0 text-xs text-gray-400">
-                                    #{p.numero}
-                                  </span>
-                                  <span className="w-20 shrink-0 text-xs text-gray-500 dark:text-dark-text-secondary">
-                                    {new Date(
-                                      p.dataVencimento + "T00:00:00",
-                                    ).toLocaleDateString("pt-BR")}
-                                  </span>
-                                  <span className="flex-1 font-bold text-gray-900 dark:text-dark-text">
-                                    {formatCurrency(p.valorParcela)}
-                                  </span>
-                                  {saldo < p.valorParcela - 0.01 && (
-                                    <span className="text-[11px] text-amber-600 shrink-0">
-                                      saldo {formatCurrency(saldo)}
-                                    </span>
-                                  )}
-                                  {acordo.status === "ativo" && (
-                                    <button
-                                      onClick={() => openPayForm(p)}
-                                      className="shrink-0 px-2.5 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700"
-                                    >
-                                      Pagar
-                                    </button>
-                                  )}
-                                </div>
-
-                                {payingParcelaId === p.id &&
-                                  escolheCreditoPagamento && (
-                                    <div className="px-3 pb-2">
-                                      <EscolhaCreditoAcordo
-                                        titulo="Este pagamento conta para:"
-                                        opcoes={opcoesCreditoPagamento}
-                                        escolhido={payCredito}
-                                        onEscolher={setPayCredito}
-                                      />
-                                    </div>
-                                  )}
-                                {payingParcelaId === p.id && (
-                                  <div className="px-3 pb-3 flex items-end gap-2">
-                                    <div className="flex-1">
-                                      <label className="text-[10px] font-bold text-gray-400">
-                                        Valor pago
-                                      </label>
-                                      <input
-                                        type="number"
-                                        step="0.01"
-                                        min={0}
-                                        value={payValue}
-                                        onChange={(e) =>
-                                          setPayValue(e.target.value)
-                                        }
-                                        className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                                      />
-                                    </div>
-                                    <div className="flex-1">
-                                      <label className="text-[10px] font-bold text-gray-400">
-                                        Data
-                                      </label>
-                                      <SeletorData
-                                        campo
-                                        valor={payDate}
-                                        onChange={setPayDate}
-                                        titulo="Data do pagamento"
-                                        ariaLabel="Data do pagamento"
-                                      />
-                                    </div>
-                                    <button
-                                      onClick={confirmPayment}
-                                      disabled={
-                                        saving ||
-                                        (escolheCreditoPagamento && !payCredito)
-                                      }
-                                      className="px-3 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 disabled:opacity-50"
-                                    >
-                                      Confirmar
-                                    </button>
-                                    <button
-                                      onClick={() => setPayingParcelaId(null)}
-                                      className="px-3 py-2 text-gray-500 text-xs font-bold"
-                                    >
-                                      Cancelar
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })()}
-
-              {/* Item 129: pagamentos e para quem contam (só o gestor vê e
-                  troca). Estornos seguem o original e aparecem nele. */}
-              {isGestor &&
-                (() => {
-                  const originais = pagamentos
-                    .filter((pg) => !pg.estornoDe)
-                    .sort((a, b) =>
-                      (a.dataPagamento + a.createdAt).localeCompare(
-                        b.dataPagamento + b.createdAt,
-                      ),
-                    );
-                  if (originais.length === 0) return null;
-                  const numeroParcela = new Map(
-                    parcelas.map((p) => [p.id, p.numero]),
-                  );
-                  const estornadoDe = (id: string) =>
-                    pagamentos
-                      .filter((e) => e.estornoDe === id)
-                      .reduce((s, e) => s + e.valorPago, 0);
-                  return (
-                    <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
-                      <button
-                        type="button"
-                        onClick={() => setShowPagamentos((v) => !v)}
-                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-gray-500 dark:text-dark-text-secondary bg-gray-50 dark:bg-dark-bg-secondary hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary transition-colors"
-                      >
-                        <span className="flex items-center gap-1.5">
-                          <ChevronRight
-                            className={`w-3.5 h-3.5 transition-transform ${showPagamentos ? "rotate-90" : ""}`}
-                          />
-                          Pagamentos e para quem contam ({originais.length})
-                        </span>
-                      </button>
-                      {showPagamentos && (
-                        <div className="divide-y divide-gray-100 dark:divide-dark-border">
-                          {originais.map((pg) => {
-                            const estornado = estornadoDe(pg.id);
-                            const opcoes = opcoesTroca(pg);
-                            return (
-                              <div key={pg.id} className="px-3 py-2 space-y-2">
-                                <div className="flex items-center gap-2 text-xs">
-                                  <span className="w-7 shrink-0 text-gray-400">
-                                    #{numeroParcela.get(pg.acordoParcelaId) ?? "?"}
-                                  </span>
-                                  <span className="w-20 shrink-0 text-gray-500 dark:text-dark-text-secondary">
-                                    {new Date(
-                                      pg.dataPagamento + "T00:00:00",
-                                    ).toLocaleDateString("pt-BR")}
-                                  </span>
-                                  <span className="w-24 shrink-0 font-bold text-gray-800 dark:text-dark-text tabular-nums">
-                                    {formatCurrency(pg.valorPago)}
-                                    {estornado < -0.009 && (
-                                      <span className="block font-normal text-gray-400">
-                                        estornado {formatCurrency(-estornado)}
-                                      </span>
-                                    )}
-                                  </span>
-                                  <span
-                                    className="flex-1 min-w-0 truncate text-gray-700 dark:text-dark-text"
-                                    title={
-                                      pg.registradoPorId &&
-                                      pg.registradoPorId !== pg.collectorId
-                                        ? `Registrado por ${nomeUsuario(pg.registradoPorId)}`
-                                        : undefined
-                                    }
-                                  >
-                                    conta para{" "}
-                                    <strong>{nomeUsuario(pg.collectorId)}</strong>
-                                  </span>
-                                  {opcoes.length > 0 && trocandoId !== pg.id && (
-                                    <button
-                                      type="button"
-                                      onClick={() => abrirTroca(pg)}
-                                      className="shrink-0 px-2.5 py-1 border border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-text-secondary text-xs font-bold rounded-lg hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-                                    >
-                                      Trocar
-                                    </button>
-                                  )}
-                                </div>
-                                {trocandoId === pg.id && (
-                                  <div className="space-y-2">
-                                    <EscolhaCreditoAcordo
-                                      titulo="Passa a contar para:"
-                                      opcoes={opcoes}
-                                      escolhido={trocaPara}
-                                      onEscolher={setTrocaPara}
-                                    />
-                                    <input
-                                      type="text"
-                                      value={trocaMotivo}
-                                      onChange={(e) =>
-                                        setTrocaMotivo(e.target.value)
-                                      }
-                                      placeholder="Motivo da troca (obrigatório)"
-                                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                                    />
-                                    <p className="text-[11px] text-gray-400">
-                                      Muda só para quem o pagamento conta
-                                      (desempenho e meta). Valor e data não
-                                      mudam; a troca fica registrada.
-                                    </p>
-                                    <div className="flex justify-end gap-2">
-                                      <button
-                                        type="button"
-                                        onClick={() => setTrocandoId(null)}
-                                        className="px-3 py-2 text-gray-500 text-xs font-bold"
-                                      >
-                                        Cancelar
-                                      </button>
-                                      <button
-                                        type="button"
-                                        onClick={confirmarTroca}
-                                        disabled={
-                                          saving ||
-                                          !trocaPara ||
-                                          !trocaMotivo.trim()
-                                        }
-                                        className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-                                      >
-                                        Confirmar troca
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-
+              {/* 4. No sistema (ERP): retaguarda, no fim e compacto. */}
+              <div className="space-y-1.5">
+                <AcordoLancamentoCiclone acordoId={acordo.id} />
+                <AcordoLancamentoCiclone acordoId={acordo.id} sistema="ssotica" />
+              </div>
               {acordo.status === "ativo" &&
                 (showCancelForm ? (
                   <div

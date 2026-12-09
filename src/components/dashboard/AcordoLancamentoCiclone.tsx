@@ -92,14 +92,19 @@ const AcordoLancamentoCiclone: React.FC<Props> = ({
   )
     return null;
 
+  // Linha compacta (09/12, redesenho do detalhe): informacao de retaguarda,
+  // no fim da tela. "Ainda nao lancado" em cinza (nao e problema do
+  // cobrador); a explicacao vai na dica.
   if (lancamento.status === "nao_lancado") {
     return (
-      <div className="flex items-start gap-2 px-3 py-2.5 rounded-xl border text-sm bg-amber-50 border-amber-100 text-amber-700">
-        <Clock className="w-4 h-4 mt-0.5 shrink-0" />
-        <div>
-          <p className="font-semibold">Ainda não lançado {textos.no}</p>
-          <p className="text-xs opacity-80">{textos.naoLancado}</p>
-        </div>
+      <div
+        title={textos.naoLancado}
+        className="flex items-center gap-2 px-3 py-2 rounded-lg border text-xs bg-gray-50 border-gray-100 text-gray-500 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text-secondary"
+      >
+        <Clock className="w-3.5 h-3.5 shrink-0" />
+        <span>
+          <strong>{textos.nome}:</strong> ainda não lançado
+        </span>
       </div>
     );
   }
@@ -107,7 +112,7 @@ const AcordoLancamentoCiclone: React.FC<Props> = ({
   const ok = lancamento.status === "lancado";
   return (
     <div
-      className={`rounded-xl border text-sm ${
+      className={`rounded-lg border text-xs ${
         ok
           ? "bg-green-50 border-green-100 text-green-700"
           : "bg-red-50 border-red-100 text-red-700"
@@ -116,24 +121,24 @@ const AcordoLancamentoCiclone: React.FC<Props> = ({
       <button
         type="button"
         onClick={() => setAberto((v) => !v)}
-        className="w-full flex items-start gap-2 px-3 py-2.5 text-left"
+        className="w-full flex items-start gap-2 px-3 py-2 text-left"
       >
         {ok ? (
-          <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+          <CheckCircle2 className="w-3.5 h-3.5 mt-px shrink-0" />
         ) : (
-          <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0" />
+          <AlertTriangle className="w-3.5 h-3.5 mt-px shrink-0" />
         )}
         <div className="flex-1 min-w-0">
-          <p className="font-semibold">
-            {ok
-              ? `Lançado ${textos.no} — confere com o acordo`
-              : `Lançado ${textos.no} com diferenças`}
-          </p>
-          <p className="text-xs opacity-80">
-            {textos.documento} {lancamento.novoDocumento}
-            {lancamento.dataBaixa
-              ? ` · ${formatDate(lancamento.dataBaixa)}`
-              : ""}
+          <p>
+            <strong>{textos.nome}:</strong>{" "}
+            {ok ? "lançado e confere" : "lançado com diferenças"}
+            <span className="opacity-80">
+              {" "}
+              · {textos.documento} {lancamento.novoDocumento}
+              {lancamento.dataBaixa
+                ? ` · ${formatDate(lancamento.dataBaixa)}`
+                : ""}
+            </span>
           </p>
           {!ok && lancamento.divergencias.length > 0 && (
             <ul className="mt-1 text-xs list-disc pl-4 space-y-0.5">
@@ -144,9 +149,9 @@ const AcordoLancamentoCiclone: React.FC<Props> = ({
           )}
         </div>
         {aberto ? (
-          <ChevronDown className="w-4 h-4 mt-0.5 shrink-0" />
+          <ChevronDown className="w-3.5 h-3.5 mt-px shrink-0" />
         ) : (
-          <ChevronRight className="w-4 h-4 mt-0.5 shrink-0" />
+          <ChevronRight className="w-3.5 h-3.5 mt-px shrink-0" />
         )}
       </button>
 
