@@ -275,13 +275,13 @@ const SafraFinanciado: React.FC = () => {
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-5">
       {/* Filtros numa linha */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700 dark:text-dark-text-secondary">
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
           Vendas dos últimos
           {PERIODOS.map((m) => (
             <button
               key={m}
               type="button"
-              className={pilulaFiltro(meses === m)}
+              className={`${pilulaFiltro(meses === m)} whitespace-nowrap`}
               onClick={() => setMeses(m)}
             >
               {m} meses

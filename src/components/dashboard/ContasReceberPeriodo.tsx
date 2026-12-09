@@ -568,21 +568,21 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                           const fundo =
                             n % 2 === 0
                               ? "bg-white dark:bg-dark-bg-secondary"
-                              : "bg-gray-50 dark:bg-dark-bg/40";
+                              : "bg-gray-50 dark:bg-dark-bg";
                           return (
                             <tr
                               key={dia}
                               className="group text-gray-700 dark:text-dark-text-secondary"
                             >
                               <td
-                                className={`sticky left-0 z-10 whitespace-nowrap border-b border-gray-100 py-1.5 pl-9 pr-3 group-hover:bg-blue-50 dark:border-dark-border/40 dark:group-hover:bg-blue-900/20 ${fundo}`}
+                                className={`sticky left-0 z-10 whitespace-nowrap border-b border-gray-100 py-1.5 pl-9 pr-3 group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo}`}
                               >
                                 {rotuloDia(dia)}
                               </td>
                               {COLUNAS.map((c, i) => (
                                 <td
                                   key={c.rotulo}
-                                  className={`whitespace-nowrap border-b border-gray-100 px-3 py-1.5 text-right group-hover:bg-blue-50 dark:border-dark-border/40 dark:group-hover:bg-blue-900/20 ${fundo} ${
+                                  className={`whitespace-nowrap border-b border-gray-100 px-3 py-1.5 text-right group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo} ${
                                     c.destaque
                                       ? "font-semibold text-gray-900 dark:text-dark-text"
                                       : ""

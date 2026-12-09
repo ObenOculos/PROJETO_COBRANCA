@@ -45,8 +45,15 @@ import MarcarChequeInline from "./MarcarChequeInline";
 // cobranca" -- o gestor diz que nao e cheque, o cliente segue com o cobrador
 // e vai para "Mantidos na cobranca" (volta se o Ciclone trouxer cheque novo).
 
-const dataBR = (iso: string | null) =>
-  iso ? iso.slice(0, 10).split("-").reverse().join("/") : "";
+// Data pura (YYYY-MM-DD) vai direto; data com hora (marcado_em, saiu_em sao
+// timestamptz em UTC) vira o dia de Brasilia -- cortar os 10 primeiros
+// caracteres mostrava o dia seguinte depois das 21h.
+const dataBR = (iso: string | null) => {
+  if (!iso) return "";
+  if (iso.length <= 10) return iso.split("-").reverse().join("/");
+  const d = new Date(iso);
+  return isNaN(d.getTime()) ? iso.slice(0, 10) : d.toLocaleDateString("pt-BR");
+};
 
 const ORDEM: GrupoCheque[] = [
   "cheque_conferir",
