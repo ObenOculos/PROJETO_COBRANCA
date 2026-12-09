@@ -2397,6 +2397,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     valorPago: number;
     dataPagamento: string;
     notes?: string;
+    creditoPara?: string | null;
   }): Promise<AcordoPagamento> => {
     const { data, error: rpcError } = await supabase
       .rpc("registrar_pagamento_acordo", {
@@ -2404,6 +2405,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         p_valor_pago: params.valorPago,
         p_data_pagamento: params.dataPagamento,
         p_notes: params.notes,
+        p_credito_para: params.creditoPara ?? undefined,
       })
       .single();
 
@@ -2429,6 +2431,27 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       registradoPorId: row.registrado_por_id,
       createdAt: row.created_at,
     };
+  };
+
+  // Item 129: gestor troca para quem conta um pagamento de acordo (migration
+  // 20261209000001). Os números das telas leem collector_id direto.
+  const corrigirCreditoPagamentoAcordo = async (params: {
+    acordoPagamentoId: string;
+    creditoPara: string;
+    motivo: string;
+  }) => {
+    const { error: rpcError } = await supabase.rpc(
+      "corrigir_credito_pagamento_acordo",
+      {
+        p_acordo_pagamento_id: params.acordoPagamentoId,
+        p_credito_para: params.creditoPara,
+        p_motivo: params.motivo,
+      },
+    );
+    if (rpcError) {
+      console.error("Erro ao trocar o crédito do pagamento de acordo:", rpcError);
+      throw rpcError;
+    }
   };
 
   const cancelarAcordo = async (
@@ -5787,6 +5810,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     fetchAcordoDetalhe,
     fetchAcordoLancamentoCiclone,
     registrarPagamentoAcordo,
+    corrigirCreditoPagamentoAcordo,
     marcarAcordoEnviadoFinanceiro,
     cancelarAcordo,
     addUser,

@@ -28,6 +28,8 @@ import { gerarTermoAcordoPdf, nomeArquivoTermoAcordo } from "../../utils/termoAc
 import { lojaDosTitulos, resolverCredorAcordo } from "../../utils/credorAcordo";
 import AcordoLancamentoCiclone from "./AcordoLancamentoCiclone";
 import AvisoTopo from "../common/AvisoTopo";
+import { useAuth } from "../../contexts/AuthContext";
+import EscolhaCreditoAcordo, { OpcaoCredito } from "./EscolhaCreditoAcordo";
 
 interface AcordoDetailModalProps {
   acordoId: string;
@@ -59,7 +61,13 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     getClientGroups,
     cadastroCredor,
     clientesRegistry,
+    corrigirCreditoPagamentoAcordo,
+    users,
   } = useCollection();
+  const { user } = useAuth();
+  const isGestor = user?.type === "manager";
+  const nomeUsuario = (id?: string | null) =>
+    (id && users.find((u) => u.id === id)?.name) || "—";
 
   const [acordo, setAcordo] = useState<Acordo | null>(null);
   const [titulos, setTitulos] = useState<AcordoTitulo[]>([]);
@@ -81,6 +89,13 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const [showQuitadas, setShowQuitadas] = useState(false);
   const [showTitulosOrigem, setShowTitulosOrigem] = useState(false);
   const [baixandoTermo, setBaixandoTermo] = useState(false);
+  // Item 129: gestor escolhe para quem conta o pagamento da parcela (acordo
+  // de outro cobrador) e troca o de um pagamento já lançado.
+  const [payCredito, setPayCredito] = useState<string | null>(null);
+  const [trocandoId, setTrocandoId] = useState<string | null>(null);
+  const [trocaPara, setTrocaPara] = useState<string | null>(null);
+  const [trocaMotivo, setTrocaMotivo] = useState("");
+  const [showPagamentos, setShowPagamentos] = useState(false);
 
   const load = async () => {
     setLoading(true);
@@ -141,7 +156,77 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     setPayingParcelaId(parcela.id);
     setPayValue(saldoDaParcela(parcela.id, parcela.valorParcela).toFixed(2));
     setPayDate(todayLocalStr());
+    setPayCredito(null);
     setError("");
+  };
+
+  // Gestor registrando parcela de acordo de outro cobrador: escolhe para
+  // quem conta (nada marcado). Acordo dele mesmo: conta para ele.
+  const escolheCreditoPagamento =
+    isGestor && !!acordo && !!user && acordo.collectorId !== user.id;
+  const opcoesCreditoPagamento: OpcaoCredito[] =
+    escolheCreditoPagamento && acordo && user
+      ? [
+          {
+            id: acordo.collectorId,
+            nome: nomeUsuario(acordo.collectorId),
+            dica: "Responsável do acordo — entra no desempenho e na meta dele",
+          },
+          { id: user.id, nome: `Eu (${user.name})`, dica: "Fica no seu nome" },
+        ]
+      : [];
+
+  // Para quem um pagamento já lançado pode passar a contar (mesma regra da
+  // RPC corrigir_credito_pagamento_acordo), sem quem já tem o crédito.
+  const opcoesTroca = (pg: AcordoPagamento): OpcaoCredito[] => {
+    if (!acordo || !user) return [];
+    const vistos = new Set<string>();
+    const lista: OpcaoCredito[] = [];
+    const add = (id: string | null | undefined, dica: string) => {
+      if (!id || vistos.has(id) || id === pg.collectorId) return;
+      vistos.add(id);
+      lista.push({ id, nome: id === user.id ? `Eu (${user.name})` : nomeUsuario(id), dica });
+    };
+    add(acordo.collectorId, "Responsável do acordo");
+    add(pg.registradoPorId, "Quem registrou o pagamento");
+    add(user.id, "Fica no seu nome");
+    return lista;
+  };
+
+  const abrirTroca = (pg: AcordoPagamento) => {
+    setTrocandoId(pg.id);
+    setTrocaPara(null);
+    setTrocaMotivo("");
+    setError("");
+  };
+
+  const confirmarTroca = async () => {
+    if (!trocandoId || !trocaPara) {
+      setError("Escolha para quem o pagamento passa a contar.");
+      return;
+    }
+    if (!trocaMotivo.trim()) {
+      setError("Informe o motivo da troca.");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await corrigirCreditoPagamentoAcordo({
+        acordoPagamentoId: trocandoId,
+        creditoPara: trocaPara,
+        motivo: trocaMotivo.trim(),
+      });
+      setTrocandoId(null);
+      invalidarHistoricoCliente(acordo?.clientDocument);
+      await load();
+    } catch (err) {
+      setError(
+        "Falha ao trocar: " + (err instanceof Error ? err.message : "erro"),
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   const confirmPayment = async () => {
@@ -151,6 +236,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
       setError("Valor do pagamento deve ser positivo.");
       return;
     }
+    if (escolheCreditoPagamento && !payCredito) {
+      setError("Escolha para quem conta o pagamento.");
+      return;
+    }
     setSaving(true);
     setError("");
     try {
@@ -158,6 +247,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
         acordoParcelaId: payingParcelaId,
         valorPago: valor,
         dataPagamento: payDate,
+        creditoPara: escolheCreditoPagamento ? payCredito : null,
       });
       setPayingParcelaId(null);
       invalidarHistoricoCliente(acordo?.clientDocument);
@@ -588,6 +678,17 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                   )}
                                 </div>
 
+                                {payingParcelaId === p.id &&
+                                  escolheCreditoPagamento && (
+                                    <div className="px-3 pb-2">
+                                      <EscolhaCreditoAcordo
+                                        titulo="Este pagamento conta para:"
+                                        opcoes={opcoesCreditoPagamento}
+                                        escolhido={payCredito}
+                                        onEscolher={setPayCredito}
+                                      />
+                                    </div>
+                                  )}
                                 {payingParcelaId === p.id && (
                                   <div className="px-3 pb-3 flex items-end gap-2">
                                     <div className="flex-1">
@@ -619,7 +720,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                     </div>
                                     <button
                                       onClick={confirmPayment}
-                                      disabled={saving}
+                                      disabled={
+                                        saving ||
+                                        (escolheCreditoPagamento && !payCredito)
+                                      }
                                       className="px-3 py-2 bg-green-600 text-white text-xs font-bold rounded-lg hover:bg-green-700 disabled:opacity-50"
                                     >
                                       Confirmar
@@ -641,6 +745,139 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                   </div>
                 );
               })()}
+
+              {/* Item 129: pagamentos e para quem contam (só o gestor vê e
+                  troca). Estornos seguem o original e aparecem nele. */}
+              {isGestor &&
+                (() => {
+                  const originais = pagamentos
+                    .filter((pg) => !pg.estornoDe)
+                    .sort((a, b) =>
+                      (a.dataPagamento + a.createdAt).localeCompare(
+                        b.dataPagamento + b.createdAt,
+                      ),
+                    );
+                  if (originais.length === 0) return null;
+                  const numeroParcela = new Map(
+                    parcelas.map((p) => [p.id, p.numero]),
+                  );
+                  const estornadoDe = (id: string) =>
+                    pagamentos
+                      .filter((e) => e.estornoDe === id)
+                      .reduce((s, e) => s + e.valorPago, 0);
+                  return (
+                    <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setShowPagamentos((v) => !v)}
+                        className="w-full flex items-center justify-between px-3 py-2 text-xs font-bold text-gray-500 dark:text-dark-text-secondary bg-gray-50 dark:bg-dark-bg-secondary hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary transition-colors"
+                      >
+                        <span className="flex items-center gap-1.5">
+                          <ChevronRight
+                            className={`w-3.5 h-3.5 transition-transform ${showPagamentos ? "rotate-90" : ""}`}
+                          />
+                          Pagamentos e para quem contam ({originais.length})
+                        </span>
+                      </button>
+                      {showPagamentos && (
+                        <div className="divide-y divide-gray-100 dark:divide-dark-border">
+                          {originais.map((pg) => {
+                            const estornado = estornadoDe(pg.id);
+                            const opcoes = opcoesTroca(pg);
+                            return (
+                              <div key={pg.id} className="px-3 py-2 space-y-2">
+                                <div className="flex items-center gap-2 text-xs">
+                                  <span className="w-7 shrink-0 text-gray-400">
+                                    #{numeroParcela.get(pg.acordoParcelaId) ?? "?"}
+                                  </span>
+                                  <span className="w-20 shrink-0 text-gray-500 dark:text-dark-text-secondary">
+                                    {new Date(
+                                      pg.dataPagamento + "T00:00:00",
+                                    ).toLocaleDateString("pt-BR")}
+                                  </span>
+                                  <span className="w-24 shrink-0 font-bold text-gray-800 dark:text-dark-text tabular-nums">
+                                    {formatCurrency(pg.valorPago)}
+                                    {estornado < -0.009 && (
+                                      <span className="block font-normal text-gray-400">
+                                        estornado {formatCurrency(-estornado)}
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span
+                                    className="flex-1 min-w-0 truncate text-gray-700 dark:text-dark-text"
+                                    title={
+                                      pg.registradoPorId &&
+                                      pg.registradoPorId !== pg.collectorId
+                                        ? `Registrado por ${nomeUsuario(pg.registradoPorId)}`
+                                        : undefined
+                                    }
+                                  >
+                                    conta para{" "}
+                                    <strong>{nomeUsuario(pg.collectorId)}</strong>
+                                  </span>
+                                  {opcoes.length > 0 && trocandoId !== pg.id && (
+                                    <button
+                                      type="button"
+                                      onClick={() => abrirTroca(pg)}
+                                      className="shrink-0 px-2.5 py-1 border border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-text-secondary text-xs font-bold rounded-lg hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                                    >
+                                      Trocar
+                                    </button>
+                                  )}
+                                </div>
+                                {trocandoId === pg.id && (
+                                  <div className="space-y-2">
+                                    <EscolhaCreditoAcordo
+                                      titulo="Passa a contar para:"
+                                      opcoes={opcoes}
+                                      escolhido={trocaPara}
+                                      onEscolher={setTrocaPara}
+                                    />
+                                    <input
+                                      type="text"
+                                      value={trocaMotivo}
+                                      onChange={(e) =>
+                                        setTrocaMotivo(e.target.value)
+                                      }
+                                      placeholder="Motivo da troca (obrigatório)"
+                                      className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                                    />
+                                    <p className="text-[11px] text-gray-400">
+                                      Muda só para quem o pagamento conta
+                                      (desempenho e meta). Valor e data não
+                                      mudam; a troca fica registrada.
+                                    </p>
+                                    <div className="flex justify-end gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => setTrocandoId(null)}
+                                        className="px-3 py-2 text-gray-500 text-xs font-bold"
+                                      >
+                                        Cancelar
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={confirmarTroca}
+                                        disabled={
+                                          saving ||
+                                          !trocaPara ||
+                                          !trocaMotivo.trim()
+                                        }
+                                        className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
+                                      >
+                                        Confirmar troca
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
 
               {acordo.status === "ativo" &&
                 (showCancelForm ? (

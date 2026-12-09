@@ -677,7 +677,17 @@ export interface CollectionContextType {
     valorPago: number;
     dataPagamento: string;
     notes?: string;
+    /** Gestor: para quem conta o pagamento (responsável do acordo ou ele
+     * mesmo). Ausente = quem registra. Migration 20261209000001. */
+    creditoPara?: string | null;
   }) => Promise<AcordoPagamento>;
+  /** Gestor troca para quem conta um pagamento de acordo já lançado (e os
+   * estornos ligados). Motivo obrigatório; valor e data não mudam. */
+  corrigirCreditoPagamentoAcordo: (params: {
+    acordoPagamentoId: string;
+    creditoPara: string;
+    motivo: string;
+  }) => Promise<void>;
   /** destinoPagamentos: obrigatorio quando o acordo tem pagamento --
    * "estornar" (sera refeito / nao aconteceu) ou "manter" (cliente pagou e
    * desistiu). Migration 20261110000006. */

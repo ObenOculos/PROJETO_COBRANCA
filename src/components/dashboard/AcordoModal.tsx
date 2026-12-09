@@ -76,6 +76,7 @@ import {
 } from "../../utils/termoAcordo";
 import AvisoTopo from "../common/AvisoTopo";
 import { MarcaSelecao } from "../common/KitListaGestor";
+import EscolhaCreditoAcordo from "./EscolhaCreditoAcordo";
 
 interface AcordoModalProps {
   client: ClientGroup;
@@ -148,6 +149,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     registrarPagamentoAcordo,
     clientesRegistry,
     marcarAcordoEnviadoFinanceiro,
+    users,
   } = useCollection();
   const { user } = useAuth();
 
@@ -305,6 +307,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [pixQrDataUrl, setPixQrDataUrl] = useState("");
   const [pixCopiado, setPixCopiado] = useState(false);
   const [entradaConfirmada, setEntradaConfirmada] = useState(false);
+  // Item 129 (09/12): gestor fazendo acordo em nome do cobrador da carteira
+  // escolhe para quem conta a entrada -- o cobrador ou ele mesmo. Nada vem
+  // marcado (decisão do usuário: escolha consciente). Acordo no nome do
+  // próprio gestor: conta para ele, sem pergunta.
+  const escolheCreditoEntrada =
+    isGestor && !!emNomeDe && emNomeDe !== user?.id;
+  const nomeResponsavelAcordo = escolheCreditoEntrada
+    ? (users.find((u) => u.id === emNomeDe)?.name ?? "Cobrador da carteira")
+    : "";
+  const [creditoEntrada, setCreditoEntrada] = useState<string | null>(null);
+  const creditoEntradaPendente = escolheCreditoEntrada && !creditoEntrada;
 
   const saldoSelecionado = useMemo(
     () =>
@@ -779,6 +792,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             valorPago: valorEntrada,
             dataPagamento: todayLocalStr(),
             notes: "Entrada via Pix confirmada manualmente pelo cobrador na criação do acordo.",
+            creditoPara: escolheCreditoEntrada ? creditoEntrada : null,
           });
         }
 
@@ -961,6 +975,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     if (step !== 5 || !step2Armado) return;
     if (!entradaConfirmada) {
       setError("Confirme o recebimento do Pix da entrada antes de criar o acordo.");
+      return;
+    }
+    if (creditoEntradaPendente) {
+      setError("Escolha para quem conta a entrada.");
       return;
     }
 
@@ -1836,6 +1854,26 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   {formatCurrency(valorEntrada)}) via Pix.
                 </span>
               </label>
+
+              {escolheCreditoEntrada && (
+                <EscolhaCreditoAcordo
+                  titulo={`A entrada de ${formatCurrency(valorEntrada)} conta para:`}
+                  escolhido={creditoEntrada}
+                  onEscolher={setCreditoEntrada}
+                  opcoes={[
+                    {
+                      id: emNomeDe ?? "",
+                      nome: nomeResponsavelAcordo,
+                      dica: "Cobrador da carteira — entra no desempenho e na meta dele",
+                    },
+                    {
+                      id: user?.id ?? "",
+                      nome: `Eu (${user?.name ?? "gestor"})`,
+                      dica: "Fica no seu nome",
+                    },
+                  ]}
+                />
+              )}
             </div>
           )}
         </div>
@@ -1974,7 +2012,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               </button>
               <button
                 type="submit"
-                disabled={loading || !step2Armado || !entradaConfirmada}
+                disabled={
+                  loading ||
+                  !step2Armado ||
+                  !entradaConfirmada ||
+                  creditoEntradaPendente
+                }
                 className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 {loading ? (

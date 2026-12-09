@@ -2998,6 +2998,14 @@ export type Database = {
           titulo: number;
         }[];
       };
+      corrigir_credito_pagamento_acordo: {
+        Args: {
+          p_acordo_pagamento_id: string;
+          p_credito_para: string;
+          p_motivo: string;
+        };
+        Returns: number;
+      };
       inadimplencia_historico: {
         Args: {
           p_inicio: string;
@@ -4019,6 +4027,7 @@ export type Database = {
       registrar_pagamento_acordo: {
         Args: {
           p_acordo_parcela_id: string;
+          p_credito_para?: string;
           p_data_pagamento: string;
           p_notes?: string;
           p_valor_pago: number;
