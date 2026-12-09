@@ -57,3 +57,6 @@ scripts/focco/dre/execution_report_*.json
 # Planilhas de cobradores com dados de clientes (nao versionar)
 planilhas_*/
 
+
+# Anotacoes do usuario e do gestor com nomes de pessoas (nao versionar)
+Arquivos_Anotações/
