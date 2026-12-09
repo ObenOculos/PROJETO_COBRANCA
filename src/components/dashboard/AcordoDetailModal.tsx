@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
@@ -314,6 +314,21 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     } finally {
       setBaixandoTermo(false);
     }
+  };
+
+  // Formulário de cancelamento abre no fim da rolagem: leva até ele.
+  const cancelFormRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (showCancelForm)
+      cancelFormRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [showCancelForm]);
+
+  const fecharCancelamento = () => {
+    setShowCancelForm(false);
+    setCancelMotivoKey("");
+    setCancelObservacao("");
+    setCancelDestino("");
+    setError("");
   };
 
   const confirmCancelar = async () => {
@@ -881,7 +896,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
 
               {acordo.status === "ativo" &&
                 (showCancelForm ? (
-                  <div className="border border-red-200 rounded-xl p-3 space-y-2">
+                  <div
+                    ref={cancelFormRef}
+                    className="border border-red-200 rounded-xl p-3 space-y-2"
+                  >
                     <label className="text-xs font-bold text-gray-400">
                       Motivo do cancelamento (obrigatório)
                     </label>
@@ -962,41 +980,46 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                         ))}
                       </div>
                     )}
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={confirmCancelar}
-                        disabled={saving}
-                        className="flex-1 px-3 py-2 bg-red-600 text-white text-xs font-bold rounded-lg hover:bg-red-700 disabled:opacity-50"
-                      >
-                        Confirmar cancelamento
-                      </button>
-                      <button
-                        onClick={() => {
-                          setShowCancelForm(false);
-                          setCancelMotivoKey("");
-                          setCancelObservacao("");
-                          setCancelDestino("");
-                          setError("");
-                        }}
-                        disabled={saving}
-                        className="px-3 py-2 text-gray-500 text-xs font-bold"
-                      >
-                        Voltar
-                      </button>
-                    </div>
                   </div>
-                ) : (
-                  <button
-                    onClick={() => setShowCancelForm(true)}
-                    disabled={saving}
-                    className="w-full flex items-center justify-center gap-2 px-4 py-3 border border-red-200 text-red-600 font-bold rounded-xl hover:bg-red-50 transition-all disabled:opacity-50"
-                  >
-                    <Ban className="w-4 h-4" />
-                    Cancelar acordo
-                  </button>
-                ))}
+                ) : null)}
             </>
           ) : null}
+        </div>
+
+        {/* Rodapé fixo (09/12, pedido do usuário): Voltar + Cancelar acordo
+            sempre à vista, sem rolar até o fim. Com o formulário aberto,
+            vira Voltar (fecha o formulário) + Confirmar cancelamento. */}
+        <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-gray-100 dark:border-dark-border shrink-0 flex items-center gap-2 bg-white dark:bg-dark-bg">
+          <button
+            type="button"
+            onClick={showCancelForm ? fecharCancelamento : onClose}
+            disabled={saving}
+            className="flex-1 px-4 py-3 border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-gray-50 transition-all disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+          >
+            Voltar
+          </button>
+          {acordo?.status === "ativo" &&
+            (showCancelForm ? (
+              <button
+                type="button"
+                onClick={confirmCancelar}
+                disabled={saving}
+                className="flex-[2] flex items-center justify-center gap-2 px-4 py-3 bg-red-600 text-white font-bold rounded-xl hover:bg-red-700 transition-all disabled:opacity-50"
+              >
+                <Ban className="w-4 h-4" />
+                Confirmar cancelamento
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowCancelForm(true)}
+                disabled={saving}
+                className="flex-[2] flex items-center justify-center gap-2 px-4 py-3 border border-red-200 text-red-600 font-bold rounded-xl hover:bg-red-50 transition-all disabled:opacity-50 dark:border-red-900 dark:hover:bg-red-900/10"
+              >
+                <Ban className="w-4 h-4" />
+                Cancelar acordo
+              </button>
+            ))}
         </div>
       </div>
     </div>
