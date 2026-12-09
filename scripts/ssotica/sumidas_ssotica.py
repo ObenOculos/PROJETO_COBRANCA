@@ -255,17 +255,24 @@ def conferir(p: dict, titulos: list[dict], ss: SSOtica, url: str, chave: str) ->
                                   f"cancelada na loja em {_br(q['cancelada_em'])}"}
             return {**base, "categoria": "SPC" if "spc" in sit else "OUTRA_SITUACAO"}
 
-    vivas = [q for t in da_loja for q in t["parcelas"]
-             if q["situacao"].lower() != "cancelado" and q["n"] == p["parcela"] and igual(q)]
-    titulo_vivo = [t for t in da_loja if numero is not None and numero in (t["titulo"], t["venda"])
-                   and any(q["situacao"].lower() != "cancelado" for q in t["parcelas"])]
-    if vivas or titulo_vivo:
-        return {"categoria": "DIVERGENTE", "obs": _desc(cand) or "título ativo na SSÓtica com outros dados"}
-    if numero is not None:
+    # Venda apagada vem ANTES da trava abaixo: é prova definitiva, e a loja
+    # costuma apagar e refazer a mesma compra com outro nº -- as parcelas da
+    # venda nova casam em nº/vencimento/valor e travavam o cancelamento da
+    # apagada (visto em 2026-12-09: Crateus 7435 apagada, refeita como 7449).
+    if numero is not None and not cand:
         apagada = venda_apagada(ss, loja, numero)
         if apagada:
             return {"categoria": "A_CANCELAR", "situacao_ssotica": "venda apagada",
                     "motivo": f"SSÓtica: venda {numero} ({loja}) apagada na loja em {apagada}"}
+    vivas = [q for t in da_loja for q in t["parcelas"]
+             if q["situacao"].lower() != "cancelado" and q["n"] == p["parcela"] and igual(q)]
+    # Título "vivo" = ainda tem parcela a cobrar. Parcela paga não conta: o
+    # título com só a 1ª paga e o resto cancelado travava tudo (2026-12-09:
+    # renegociações canceladas em Messejana, títulos 928 e 1148).
+    titulo_vivo = [t for t in da_loja if numero is not None and numero in (t["titulo"], t["venda"])
+                   and any(q["situacao"].lower() not in ("cancelado", "pago") for q in t["parcelas"])]
+    if vivas or titulo_vivo:
+        return {"categoria": "DIVERGENTE", "obs": _desc(cand) or "título ativo na SSÓtica com outros dados"}
     if da_loja:
         ref = f"título {numero}" if numero else "parcela sem nº de título"
         return {"categoria": "A_CANCELAR", "situacao_ssotica": "não existe mais", "obs": _desc(cand),
