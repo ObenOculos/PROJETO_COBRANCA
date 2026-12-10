@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   ArrowRightLeft,
   CalendarClock,
   CalendarX,
@@ -26,6 +27,10 @@ import {
   invalidarHistoricoCliente,
   lerHistoricoCliente,
 } from "../../utils/cacheHistoricoCliente";
+import {
+  PagamentoCedrus,
+  ligarCedrusAsBaixas,
+} from "../../utils/pagamentosCedrus";
 import { comRetentativa } from "../../utils/supabaseRetry";
 import { formatCurrency, parseAndFormatDate } from "../../utils/formatters";
 import { USER_TYPE_LABELS } from "../../config/profiles";
@@ -234,6 +239,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
   const [pagamentos, setPagamentos] = useState<Map<string, PagamentoApp>>(
     new Map(),
   );
+  const [cedrus, setCedrus] = useState<PagamentoCedrus[]>([]);
   const [carregando, setCarregando] = useState(true);
   const [falhas, setFalhas] = useState<string[]>([]);
   // Cache do historico (utils/cacheHistoricoCliente): quando os dados
@@ -284,6 +290,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       carteira: CarteiraRow[];
       recebimentos: RecebimentoRow[];
       pagamentos: Map<string, PagamentoApp>;
+      cedrus: PagamentoCedrus[];
     }>(clientDocument, chaveCache);
     if (guardado) {
       setContatos(guardado.dados.contatos);
@@ -291,6 +298,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       setCarteira(guardado.dados.carteira);
       setRecebimentos(guardado.dados.recebimentos);
       setPagamentos(guardado.dados.pagamentos);
+      setCedrus(guardado.dados.cedrus);
       setFalhas([]);
       setAtualizadoEm(guardado.quando);
       setCarregando(false);
@@ -380,12 +388,30 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       return { linhas, mapa };
     };
 
+    // Importados do Cedrus: nao passam por recebimentos_historico.
+    const carregarCedrus = () =>
+      fetchAllRows<PagamentoCedrus>(
+        (from, to) =>
+          supabase
+            .from("sale_payments")
+            .select(
+              "id, payment_date, payment_amount, sale_number, collector_name, notes",
+            )
+            .eq("client_document", clientDocument)
+            .eq("payment_method", "Cedrus")
+            .order("payment_date", { ascending: false })
+            .order("id", { ascending: true })
+            .range(from, to),
+        () => cancelado,
+      );
+
     void (async () => {
-      const [rc, ra, rcart, rrec] = await Promise.allSettled([
+      const [rc, ra, rcart, rrec, rced] = await Promise.allSettled([
         carregarContatos(),
         carregarAcordos(),
         carregarCarteira(),
         carregarRecebimentos(),
+        carregarCedrus(),
       ]);
       if (cancelado) return;
       const erros: string[] = [];
@@ -399,7 +425,9 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         setRecebimentos(rrec.value.linhas);
         setPagamentos(rrec.value.mapa);
       } else erros.push("pagamentos");
-      [rc, ra, rcart, rrec].forEach((r) => {
+      if (rced.status === "fulfilled") setCedrus(rced.value);
+      else erros.push("pagamentos do Cedrus");
+      [rc, ra, rcart, rrec, rced].forEach((r) => {
         if (r.status === "rejected") {
           console.error("Erro ao carregar o histórico do cliente:", r.reason);
         }
@@ -412,7 +440,8 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         rc.status === "fulfilled" &&
         ra.status === "fulfilled" &&
         rcart.status === "fulfilled" &&
-        rrec.status === "fulfilled"
+        rrec.status === "fulfilled" &&
+        rced.status === "fulfilled"
       ) {
         setAtualizadoEm(
           guardarHistoricoCliente(clientDocument, chaveCache, {
@@ -421,6 +450,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
             carteira: rcart.value,
             recebimentos: rrec.value.linhas,
             pagamentos: rrec.value.mapa,
+            cedrus: rced.value,
           }),
         );
       } else {
@@ -702,6 +732,38 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       if (!grupos.has(chave)) grupos.set(chave, []);
       grupos.get(chave)!.push(r);
     });
+    // Pagamentos do Cedrus: junto da baixa da loja; sem baixa, linha propria.
+    const { porBaixa, soltos } = ligarCedrusAsBaixas(
+      cedrus.filter((p) => !pagamentos.has(p.id)),
+      recebimentos.filter((r) => !r.sale_payment_id),
+    );
+    const recebidoPor = (p: PagamentoCedrus) =>
+      mostrarCarteira && p.collector_name
+        ? ` · recebido por ${p.collector_name}`
+        : "";
+    soltos.forEach((p) => {
+      lista.push({
+        chave: `cedrus-${p.id}`,
+        ordem: instante(p.payment_date),
+        quandoTexto: diaMes(p.payment_date),
+        categoria: "pagamento",
+        icone: <Archive className="h-4 w-4 text-gray-500" />,
+        titulo: "Pagamento no Cedrus (sistema antigo)",
+        autor: mostrarCarteira ? p.collector_name : null,
+        detalhes: [
+          `Recebido ${formatCurrency(Number(p.payment_amount))}${
+            p.sale_number ? ` · venda ${p.sale_number}` : ""
+          }`,
+          ...(p.notes?.trim()
+            ? [
+                <span key="nota" className="text-gray-500">
+                  {p.notes.trim()}
+                </span>,
+              ]
+            : []),
+        ],
+      });
+    });
     grupos.forEach((linhas, chave) => {
       const primeira = linhas[0];
       const pagamento = primeira.sale_payment_id
@@ -835,6 +897,18 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         }${pagamento?.payment_method ? ` · ${pagamento.payment_method}` : ""}`,
       ];
       if (pagamento?.notes?.trim()) detalhes.push(`Obs.: ${pagamento.notes.trim()}`);
+      linhas.forEach((r) => {
+        const p = porBaixa.get(r.id);
+        if (!p) return;
+        detalhes.push(
+          <span title={p.notes ?? undefined}>
+            <strong>No Cedrus:</strong>{" "}
+            {formatCurrency(Number(p.payment_amount))} em{" "}
+            {parseAndFormatDate(p.payment_date)}
+            {recebidoPor(p)}
+          </span>,
+        );
+      });
       if (deErp && explicacao)
         detalhes.push(<span className="text-gray-500">{explicacao}</span>);
       if (deErp && quemFez)
@@ -915,6 +989,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
     carteira,
     recebimentos,
     pagamentos,
+    cedrus,
     vendaDaParcela,
     parcelaPorId,
     mostrarCarteira,
