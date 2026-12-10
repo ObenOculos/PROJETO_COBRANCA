@@ -364,6 +364,31 @@ export const clientBalanceSplit = (
 };
 
 /**
+ * Quantas parcelas formam o "vencido" de clientBalanceSplit: mesmo recorte
+ * (com acordo ativo, as parcelas dele; sem cancelada, quitada ou fechada por
+ * desconto).
+ */
+export const clientOverdueInstallmentCount = (
+  group: Pick<ClientGroup, "sales" | "document">,
+  acordoAtivoParcelas?: AcordoAtivoOverdueMap,
+): number => {
+  const parcelasAcordo = acordoAtivoParcelas?.get(group.document);
+  if (parcelasAcordo) {
+    return parcelasAcordo.filter(
+      (p) =>
+        round2(p.saldo) > 0.01 && calculateOverdueDays(p.dataVencimento) > 0,
+    ).length;
+  }
+  return (group.sales ?? [])
+    .flatMap((sale) => sale.installments ?? [])
+    .filter(
+      (inst) =>
+        hasInstallmentBalance(inst) &&
+        calculateOverdueDays(inst.data_vencimento) > 0,
+    ).length;
+};
+
+/**
  * clientBalanceSplit para telas que tem a lista de titulos do cliente em vez
  * do ClientGroup (ex.: Atribuicao de Cobradores). Mesma regra, sem copia.
  */

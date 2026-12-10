@@ -23,7 +23,6 @@ import {
   MapPinIcon,
   ArrowUpDown,
   Info,
-  Star,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
@@ -41,10 +40,22 @@ import {
   getNextAllowedVisitDate,
   resolveAllowedConfigs,
 } from "../../utils/visitScheduling";
+import {
+  chaveCidade,
+  clientesPorCidade,
+  compararPorLocal,
+  enderecoComNumero,
+  localDaVisita,
+} from "../../utils/visitasPorLocal";
 import { useTravaDatasProgramadas } from "../../hooks/useTravaDatasProgramadas";
 import { PAYABLE_STATUSES } from "../../types/status";
 import { parseAndNormalizeDate } from "../../filters/dates";
-import { hasOpenBalance } from "../../filters/clientStatus";
+import {
+  clientBalanceSplit,
+  clientOverdueInstallmentCount,
+  hasOpenBalance,
+} from "../../filters/clientStatus";
+import { SaldoAberto } from "../common/SaldoAberto";
 import { documentoCombina } from "../../filters/documento";
 import { VISIT_OUTCOMES, exactVisitOutcome } from "../../config/visitOutcomes";
 import {
@@ -96,6 +107,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     fetchScheduledVisits, // Add fetchScheduledVisits
     allowedVisitDates, // Add allowedVisitDates
     clientDataCache, // NOVO: Cache de dados dos clientes
+    acordoAtivoOverdueMap,
     prefetchClientsData, // NOVO: Função de pré-carregamento
   } = useCollection();
   const { user } = useAuth();
@@ -299,10 +311,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   );
 
   // Estados para filtro das visitas do dia selecionado
-  const [visitsSortBy, setVisitsSortBy] = useState<
-    "name" | "city" | "value" | "address"
-  >("name");
+  // "local" = Cidade > Bairro > Endereco, a ordem em que o dia ja abre.
+  const [visitsSortBy, setVisitsSortBy] = useState<"local" | "name" | "value">(
+    "local",
+  );
   const [visitsSortOrder, setVisitsSortOrder] = useState<"asc" | "desc">("asc");
+  // Cidade escolhida nas pilulas acima da lista (chaveCidade); null = todas.
+  const [visitsCity, setVisitsCity] = useState<string | null>(null);
 
   // Busca de agendados em TODAS as datas — sem ela o cobrador precisava
   // adivinhar o dia e abrir o calendario dia por dia ate achar o cliente.
@@ -930,6 +945,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const selectDate = (date: Date) => {
     setSelectedCalendarDate(date);
     setCurrentPage(1); // Reset paginação ao selecionar nova data
+    setVisitsCity(null); // Cada dia tem as suas cidades
   };
 
   // Função para navegar para o dia de uma visita atrasada
@@ -979,46 +995,86 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
-  // Visitas do dia selecionado no calendário
-  const selectedDateVisits = useMemo(() => {
+  const groupsByDocument = useMemo(
+    () => new Map(getClientGroups().map((g) => [g.document, g] as const)),
+    [getClientGroups],
+  );
+
+  // Visitas do dia selecionado no calendário (todas as cidades)
+  const allSelectedDateVisits = useMemo(() => {
     if (!selectedCalendarDate) return [];
-    const visits = getVisitsForDate(selectedCalendarDate);
 
-    // Flag de atrasada (regra unica em config/visitStatus)
-    const visitsWithOverdueFlag = visits.map((visit) => ({
-      ...visit,
-      isOverdue: isVisitOverdue(visit),
-      overdueDays: visitOverdueDays(visit),
-    }));
+    return getVisitsForDate(selectedCalendarDate)
+      .map((visit) => {
+        const group = groupsByDocument.get(visit.clientDocument);
+        const saldo = group
+          ? clientBalanceSplit(group, acordoAtivoOverdueMap)
+          : null;
+        return {
+          ...visit,
+          // Flag de atrasada (regra unica em config/visitStatus)
+          isOverdue: isVisitOverdue(visit),
+          overdueDays: visitOverdueDays(visit),
+          local: localDaVisita(
+            visit,
+            clientDataCache.get(visit.clientDocument),
+          ),
+          // Saldo de hoje; null = cliente fora da memoria (quitado, outra
+          // carteira), ai vale o valor congelado no agendamento.
+          saldo,
+          parcelasVencidas: group
+            ? clientOverdueInstallmentCount(group, acordoAtivoOverdueMap)
+            : 0,
+          valorAberto: saldo
+            ? saldo.vencido + saldo.aVencer
+            : visit.totalPendingValue || 0,
+        };
+      })
+      .sort((a, b) => {
+        const byLocal =
+          compararPorLocal(a.local, b.local) ||
+          a.clientName.localeCompare(b.clientName, "pt-BR");
+        if (visitsSortBy === "local") return byLocal;
 
-    // Ordenar visitas
-    return [...visitsWithOverdueFlag].sort((a, b) => {
-      let comparison = 0;
-      switch (visitsSortBy) {
-        case "name":
-          comparison = a.clientName.localeCompare(b.clientName);
-          break;
-        case "city":
-          const aCity = (a.clientCity || "").toLocaleLowerCase();
-          const bCity = (b.clientCity || "").toLocaleLowerCase();
-          comparison = aCity.localeCompare(bCity);
-          break;
-        case "address":
-          const aAddress = (a.clientAddress || "").toLocaleLowerCase();
-          const bAddress = (b.clientAddress || "").toLocaleLowerCase();
-          comparison = aAddress.localeCompare(bAddress);
-          break;
-        case "value":
-          const aValue = a.totalPendingValue || 0;
-          const bValue = b.totalPendingValue || 0;
-          comparison = aValue - bValue;
-          break;
-        default:
-          comparison = 0;
-      }
-      return visitsSortOrder === "asc" ? comparison : -comparison;
-    });
-  }, [selectedCalendarDate, allVisits, visitsSortBy, visitsSortOrder]);
+        const comparison =
+          visitsSortBy === "name"
+            ? a.clientName.localeCompare(b.clientName, "pt-BR")
+            : a.valorAberto - b.valorAberto;
+        return (visitsSortOrder === "asc" ? comparison : -comparison) || byLocal;
+      });
+  }, [
+    selectedCalendarDate,
+    allVisits,
+    clientDataCache,
+    groupsByDocument,
+    acordoAtivoOverdueMap,
+    visitsSortBy,
+    visitsSortOrder,
+  ]);
+
+  const selectedDateCities = useMemo(
+    () => clientesPorCidade(allSelectedDateVisits),
+    [allSelectedDateVisits],
+  );
+
+  // Se a ultima visita da cidade saiu do dia (remarcada), volta a mostrar todas
+  // em vez de uma lista vazia sem pilula para desmarcar.
+  const activeVisitsCity = selectedDateCities.some(
+    (c) => c.chave === visitsCity,
+  )
+    ? visitsCity
+    : null;
+
+  // Visitas da lista: as do dia, so da cidade escolhida quando houver.
+  const selectedDateVisits = useMemo(
+    () =>
+      activeVisitsCity === null
+        ? allSelectedDateVisits
+        : allSelectedDateVisits.filter(
+            (v) => chaveCidade(v.local.cidade) === activeVisitsCity,
+          ),
+    [allSelectedDateVisits, activeVisitsCity],
+  );
 
   // Paginação para visitas do dia selecionado
   const paginatedSelectedDateVisits = useMemo(() => {
@@ -1030,6 +1086,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const totalSelectedDatePages = Math.ceil(
     selectedDateVisits.length / visitsPerPage,
   );
+
+  // A lista pode encolher (visita remarcada, filtro desfeito): nao deixa numa
+  // pagina que nao existe mais.
+  useEffect(() => {
+    if (totalSelectedDatePages > 0 && currentPage > totalSelectedDatePages) {
+      setCurrentPage(totalSelectedDatePages);
+    }
+  }, [currentPage, totalSelectedDatePages]);
 
   // Resultados da busca de agendados. Mesmo universo de status que o
   // calendario mostra (getVisitsForDate), para que todo resultado leve a um
@@ -1124,10 +1188,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   // ✅ CORREÇÃO: Memoizar a lista de documentos para evitar re-execuções desnecessárias
   const clientsToPrefetch = useMemo(() => {
-    const fromVisits = selectedDateVisits.map((v) => v.clientDocument);
+    const fromVisits = allSelectedDateVisits.map((v) => v.clientDocument);
     const fromAvailable = availableClients.map((c) => c.document);
     return JSON.stringify([...new Set([...fromVisits, ...fromAvailable])]);
-  }, [selectedDateVisits, availableClients]);
+  }, [allSelectedDateVisits, availableClients]);
 
   // ✅ CORREÇÃO: Pré-carregar dados dos clientes com proteção contra duplicação
   useEffect(() => {
@@ -2653,8 +2717,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             {selectedCalendarDate.toLocaleDateString("pt-BR")}
                           </h3>
                           <p className="text-sm text-gray-600 font-medium">
-                            {selectedDateVisits.length}{" "}
-                            {selectedDateVisits.length === 1
+                            {activeVisitsCity !== null &&
+                              `${selectedDateVisits.length} de `}
+                            {allSelectedDateVisits.length}{" "}
+                            {allSelectedDateVisits.length === 1
                               ? "visita agendada"
                               : "visitas agendadas"}
                           </p>
@@ -2662,10 +2728,27 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       </div>
 
                       {/* Busca e Filtros */}
-                      {selectedDateVisits.length > 1 && (
+                      {allSelectedDateVisits.length > 1 && (
                         <div className="bg-white/70 backdrop-blur-sm rounded-lg border border-white/50 px-3 py-2 shadow-sm">
                           {/* Botões de Ordenação com Ícones */}
                           <div className="flex items-center gap-2 justify-center">
+                            <button
+                              onClick={() => {
+                                setVisitsSortBy("local");
+                                setVisitsSortOrder("asc");
+                                setCurrentPage(1);
+                              }}
+                              className={`flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
+                                visitsSortBy === "local"
+                                  ? "bg-blue-600 text-white"
+                                  : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
+                              }`}
+                              title="Organizar por Cidade, Bairro e Endereço"
+                              aria-label="Organizar por Cidade, Bairro e Endereço"
+                              aria-pressed={visitsSortBy === "local"}
+                            >
+                              <Home className="h-4 w-4" />
+                            </button>
                             <button
                               onClick={() => {
                                 setVisitsSortBy("name");
@@ -2704,50 +2787,51 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             >
                               <DollarSign className="h-4 w-4" />
                             </button>
-                            <button
-                              onClick={() => {
-                                setVisitsSortBy("address");
-                                setVisitsSortOrder(
-                                  visitsSortBy === "address" &&
-                                    visitsSortOrder === "asc"
-                                    ? "desc"
-                                    : "asc",
-                                );
-                              }}
-                              className={`flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
-                                visitsSortBy === "address"
-                                  ? "bg-blue-600 text-white"
-                                  : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
-                              }`}
-                              title="Ordenar por Endereço"
-                            >
-                              <MapPinIcon className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => {
-                                setVisitsSortBy("city");
-                                setVisitsSortOrder(
-                                  visitsSortBy === "city" &&
-                                    visitsSortOrder === "asc"
-                                    ? "desc"
-                                    : "asc",
-                                );
-                              }}
-                              className={`flex items-center gap-1 px-3 py-2 rounded-lg text-xs font-medium transition-all duration-200 ${
-                                visitsSortBy === "city"
-                                  ? "bg-blue-600 text-white"
-                                  : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
-                              }`}
-                              title="Ordenar por Cidade"
-                            >
-                              <Home className="h-4 w-4" />
-                            </button>
                           </div>
                         </div>
                       )}
                     </div>
                   </div>
                 </div>
+
+                {/* Clientes por cidade: toca para ver só a cidade, toca de
+                    novo para voltar a todas */}
+                {selectedDateCities.length > 0 && (
+                  <div
+                    className="flex flex-wrap gap-2 mb-4"
+                    role="group"
+                    aria-label="Filtrar por cidade"
+                  >
+                    {selectedDateCities.map((c) => {
+                      const ativa = c.chave === activeVisitsCity;
+                      return (
+                        <button
+                          key={c.chave}
+                          onClick={() => {
+                            setVisitsCity(ativa ? null : c.chave);
+                            setCurrentPage(1);
+                          }}
+                          aria-pressed={ativa}
+                          title={
+                            ativa
+                              ? "Mostrar todas as cidades"
+                              : `Ver só ${c.nome}`
+                          }
+                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-sm transition-colors ${
+                            ativa
+                              ? "bg-blue-600 border-blue-600 text-white"
+                              : "bg-white border-gray-300 text-gray-700 hover:bg-gray-50"
+                          }`}
+                        >
+                          <span className="font-bold">{c.clientes}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{c.nome}</span>
+                          {ativa && <X className="h-4 w-4" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 {/* Paginação Minimalista */}
                 {selectedDateVisits.length > visitsPerPage && (
@@ -2806,20 +2890,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       );
                       const displayApelido = clientData?.apelido;
                       const displayComplemento = clientData?.complemento;
-                      const displayPendingValue =
-                        clientData?.totalPendingValue ??
-                        visit.totalPendingValue ??
-                        0;
-                      const displayOverdueCount =
-                        clientData?.overdueCount ?? visit.overdueCount ?? 0;
                       const addressUpdateDays = clientData?.addressUpdateDays;
-                      const displayAddress =
-                        clientData?.address || visit.clientAddress;
-                      const displayNeighborhood =
-                        clientData?.neighborhood || visit.clientNeighborhood;
-                      const displayCity = clientData?.city || visit.clientCity;
-                      const displayNumber =
-                        clientData?.number || visit.clientNumber;
 
                       return (
                         <div
@@ -2912,135 +2983,109 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           </div>
 
                           {/* Card Body */}
-                          <div className="p-5">
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 mb-4">
-                              {/* Address */}
-                              <div className="flex items-start gap-3">
-                                <MapPin className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                <div>
-                                  <p className="text-xs text-gray-500">
-                                    Endereço
-                                  </p>
-                                  <p className="text-sm font-medium text-gray-800">
-                                    {displayAddress}
-                                  </p>
+                          <div className="px-5 py-4">
+                            {/* Endereço: linha inteira (costuma ser comprido) */}
+                            <div className="flex items-start gap-2 mb-3">
+                              <MapPin className="h-5 w-5 text-gray-400 flex-shrink-0" />
+                              <div className="min-w-0 break-words">
+                                <p className="text-sm font-medium text-gray-800">
+                                  {enderecoComNumero(visit.local) ||
+                                    "Sem endereço"}
                                   {addressUpdateDays !== undefined &&
                                     addressUpdateDays <= 30 && (
-                                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-800 border border-green-200 tracking-wide">
+                                      <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-green-100 text-green-800 border border-green-200 tracking-wide whitespace-nowrap">
                                         Novo ({addressUpdateDays} dias)
                                       </span>
                                     )}
-                                </div>
-                              </div>
-                              {/* Neighborhood */}
-                              <div className="flex items-start gap-3">
-                                <MapPinIcon className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                <div>
-                                  <p className="text-xs text-gray-500">
-                                    Bairro
+                                </p>
+                                {displayComplemento && (
+                                  <p className="text-sm text-gray-600">
+                                    {displayComplemento}
                                   </p>
-                                  <p className="text-sm font-medium text-gray-800">
-                                    {displayNeighborhood}
-                                  </p>
-                                </div>
-                              </div>
-                              {/* City */}
-                              <div className="flex items-start gap-3">
-                                <Home className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                <div>
-                                  <p className="text-xs text-gray-500">
-                                    Cidade
-                                  </p>
-                                  <p className="text-sm font-medium text-gray-800">
-                                    {displayCity}
-                                  </p>
-                                </div>
-                              </div>
-                              {/* Number */}
-                              {displayNumber && (
-                                <div className="flex items-start gap-3">
-                                  <Info className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">
-                                      Número
-                                    </p>
-                                    <p className="text-sm font-medium text-gray-800">
-                                      {displayNumber}
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-                              {/* Complement */}
-                              {displayComplemento && (
-                                <div className="flex items-start gap-3">
-                                  <Star className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                  <div>
-                                    <p className="text-xs text-gray-500">
-                                      Complemento
-                                    </p>
-                                    <p className="text-sm font-medium text-gray-800">
-                                      {displayComplemento}
-                                    </p>
-                                  </div>
-                                </div>
-                              )}
-                              {/* Value */}
-                              <div className="flex items-start gap-3">
-                                <DollarSign className="h-5 w-5 text-gray-400 mt-0.5 flex-shrink-0" />
-                                <div>
-                                  <p className="text-xs text-gray-500">
-                                    Valor Pendente
-                                  </p>
-                                  <p className="text-sm font-medium text-gray-800">
-                                    {formatCurrency(displayPendingValue)}
-                                  </p>
-                                  {displayOverdueCount > 0 && (
-                                    <div className="mt-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-medium">
-                                      <AlertTriangle className="h-3 w-3" />
-                                      {displayOverdueCount} título(s) em atraso
-                                    </div>
-                                  )}
-                                </div>
+                                )}
                               </div>
                             </div>
 
-                            {/* Actions */}
-                            <div className="flex flex-wrap gap-2">
-                              {visit.status === "agendada" && (
-                                <>
-                                  <button
-                                    onClick={() => handleMarkAsCompleted(visit)}
-                                    className="flex-1 justify-center text-center px-4 py-2.5 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors"
-                                  >
-                                    Realizado
-                                  </button>
-                                  <button
-                                    onClick={() => handleMarkAsNotFound(visit)}
-                                    className="flex-1 justify-center text-center px-4 py-2.5 text-sm font-semibold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition-colors"
-                                  >
-                                    Não Localizado
-                                  </button>
-                                  <button
-                                    onClick={() =>
-                                      handleOpenRescheduleModal(visit)
-                                    }
-                                    className="flex-1 justify-center text-center px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
-                                  >
-                                    Reagendar
-                                  </button>
-                                </>
+                            {/* Dados curtos: duas colunas também no celular */}
+                            <div className="grid grid-cols-2 md:grid-cols-4 gap-x-4 gap-y-3 mb-4">
+                              <div className="min-w-0 break-words">
+                                <p className="text-xs text-gray-500">Bairro</p>
+                                <p className="text-sm font-medium text-gray-800">
+                                  {visit.local.bairro || "—"}
+                                </p>
+                              </div>
+                              <div className="min-w-0 break-words">
+                                <p className="text-xs text-gray-500">Cidade</p>
+                                <p className="text-sm font-medium text-gray-800">
+                                  {visit.local.cidade || "—"}
+                                </p>
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs text-gray-500">
+                                  {visit.saldo
+                                    ? "Saldo"
+                                    : "Valor no agendamento"}
+                                </p>
+                                {visit.saldo && visit.valorAberto > 0.01 ? (
+                                  <SaldoAberto
+                                    saldo={visit.saldo}
+                                    variante="linhas"
+                                  />
+                                ) : (
+                                  <p className="text-sm font-medium text-gray-800">
+                                    {visit.saldo
+                                      ? "Nada em aberto"
+                                      : formatCurrency(visit.valorAberto)}
+                                  </p>
+                                )}
+                              </div>
+                              {visit.parcelasVencidas > 0 && (
+                                <div className="min-w-0 self-center">
+                                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-red-100 text-red-800 text-xs font-medium">
+                                    <AlertTriangle className="h-3 w-3 flex-shrink-0" />
+                                    {visit.parcelasVencidas}{" "}
+                                    {visit.parcelasVencidas === 1
+                                      ? "parcela"
+                                      : "parcelas"}{" "}
+                                    em atraso
+                                  </span>
+                                </div>
                               )}
-                              {visit.status === "agendada" && (
+                            </div>
+
+                            {/* Actions: 2 x 2 no celular, uma linha na tela larga */}
+                            {visit.status === "agendada" && (
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                                <button
+                                  onClick={() => handleMarkAsCompleted(visit)}
+                                  className="px-2 py-2.5 text-sm font-semibold text-white bg-green-600 rounded-lg hover:bg-green-700 transition-colors"
+                                >
+                                  Realizado
+                                </button>
+                                <button
+                                  onClick={() => handleMarkAsNotFound(visit)}
+                                  className="px-2 py-2.5 text-sm font-semibold text-white bg-orange-500 rounded-lg hover:bg-orange-600 transition-colors"
+                                >
+                                  Não Localizado
+                                </button>
+                                <button
+                                  onClick={() =>
+                                    handleOpenRescheduleModal(visit)
+                                  }
+                                  className="px-2 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 transition-colors"
+                                >
+                                  Reagendar
+                                </button>
                                 <button
                                   onClick={() =>
                                     handleRequestCancellation(visit)
                                   }
-                                  className="flex-1 justify-center text-center px-4 py-2.5 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
+                                  className="px-2 py-2.5 text-sm font-semibold text-white bg-red-600 rounded-lg hover:bg-red-700 transition-colors"
                                 >
                                   Cancelar Visita
                                 </button>
-                              )}
-                            </div>
+                              </div>
+                            )}
 
                             {/* Observations */}
                             {visit.notes && (
