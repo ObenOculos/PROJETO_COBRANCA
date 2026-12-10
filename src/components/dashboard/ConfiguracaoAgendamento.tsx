@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { CalendarClock, Loader2, LockOpen } from "lucide-react";
+import { CalendarClock, Check, ListChecks, Loader2, LockOpen } from "lucide-react";
 import {
   cfgBtnPrimary,
   cfgBtnSecondary,
@@ -12,7 +12,10 @@ import {
   liberacaoVigente,
   MAX_DIAS_LIBERACAO,
 } from "../../config/travasAgendamento";
-import { LIMITE_REMARCACOES } from "../../config/reincidencia";
+import {
+  LIMITE_REMARCACOES,
+  PRAZO_MAX_REMARCACAO_DIAS,
+} from "../../config/reincidencia";
 import { addDaysLocalStr, todayLocalStr } from "../../config/visitStatus";
 import { formatDate } from "../../utils/formatters";
 
@@ -21,187 +24,334 @@ const fimDoMes = (): string => {
   return todayLocalStr(new Date(y, m, 0));
 };
 
-const Situacao: React.FC<{
-  cor: string;
-  texto: string;
-  ocupado: boolean;
-}> = ({ cor, texto, ocupado }) => (
-  <div className="flex items-center gap-2 text-sm font-semibold">
-    {ocupado ? (
-      <Loader2 className="h-4 w-4 animate-spin text-gray-400" />
-    ) : (
-      <span className={`inline-block h-2.5 w-2.5 rounded-full ${cor}`} />
-    )}
-    <span className="text-gray-800 dark:text-dark-text">{texto}</span>
-  </div>
+/** Opcao de escolha unica: o cartao inteiro e clicavel; circulo igual ao
+ * MarcaSelecao do kit. */
+const Opcao: React.FC<{
+  marcada: boolean;
+  titulo: string;
+  descricao: string;
+  desabilitada: boolean;
+  onEscolher: () => void;
+}> = ({ marcada, titulo, descricao, desabilitada, onEscolher }) => (
+  <button
+    type="button"
+    role="radio"
+    aria-checked={marcada}
+    disabled={desabilitada}
+    onClick={onEscolher}
+    className={`flex w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors disabled:opacity-60 ${
+      marcada
+        ? "border-teal-600 bg-teal-50 dark:bg-teal-900/20"
+        : "border-gray-200 hover:border-teal-400 dark:border-dark-border"
+    }`}
+  >
+    <span
+      className={`mt-0.5 flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 ${
+        marcada
+          ? "border-teal-600 bg-teal-600 text-white"
+          : "border-gray-300 bg-white text-transparent dark:border-dark-border dark:bg-dark-bg"
+      }`}
+    >
+      <Check className="h-3 w-3" strokeWidth={3} />
+    </span>
+    <span className="min-w-0">
+      <span className="block text-sm font-semibold text-gray-800 dark:text-dark-text">
+        {titulo}
+      </span>
+      <span className="block text-xs text-gray-500 dark:text-dark-text-secondary">
+        {descricao}
+      </span>
+    </span>
+  </button>
 );
 
-// Configuracoes > Agendamento. Trava das Datas Programadas (07/12/2026,
-// migration 20261207000001) e "Liberar ate uma data" (10/12/2026, migration
-// 20261210000001), que solta as travas e volta sozinha no fim do prazo.
+type Permissao = "livre" | "gestor" | "nao";
+
+const PERMISSAO: Record<Permissao, { texto: string; cor: string }> = {
+  livre: {
+    texto: "Livre",
+    cor: "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300",
+  },
+  gestor: {
+    texto: "Pede ao gestor",
+    cor: "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+  },
+  nao: {
+    texto: "Não pode",
+    cor: "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300",
+  },
+};
+
+const Selo: React.FC<{ valor: Permissao }> = ({ valor }) => (
+  <span
+    className={`inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${PERMISSAO[valor].cor}`}
+  >
+    {PERMISSAO[valor].texto}
+  </span>
+);
+
+interface Escolha {
+  /** Dias programados obrigatorios (trava das Datas Programadas ligada). */
+  obrigatorios: boolean;
+  /** Liberacao ate YYYY-MM-DD; null = sem liberacao. */
+  ate: string | null;
+}
+
+// Configuracoes > Agendamento. Dias programados (07/12/2026, migration
+// 20261207000001) e "Liberar ate uma data" (10/12/2026, migration
+// 20261210000001). Nada grava ao escolher: so no Salvar (pedido do usuario,
+// 10/12). Opcoes com nome em vez de liga/desliga: "trava ligada" prendia e
+// "liberacao ligada" soltava, e os dois sentidos juntos confundiam.
 const ConfiguracaoAgendamento: React.FC = () => {
   const {
-    datasProgramadas: ligada,
+    datasProgramadas,
     liberadaAte,
     carregando,
     definirDatasProgramadas,
     definirLiberacao,
   } = useTravasAgendamento();
-  const [salvando, setSalvando] = useState<"trava" | "liberacao" | null>(null);
-  const [erro, setErro] = useState<{
-    onde: "trava" | "liberacao";
-    msg: string;
-  } | null>(null);
-  // Data escolhida e ainda nao salva; null = mostra a vigente.
-  const [rascunho, setRascunho] = useState<string | null>(null);
+  // Mudancas ainda nao salvas; vazio = mostra o que esta valendo.
+  const [rascunho, setRascunho] = useState<Partial<Escolha>>({});
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
 
-  const vigente = liberacaoVigente(liberadaAte);
-  const dataCampo =
-    rascunho ?? (vigente && liberadaAte ? liberadaAte : fimDoMes());
-  const ocupado = carregando || salvando !== null;
+  const salvo: Escolha = {
+    obrigatorios: datasProgramadas,
+    // Prazo vencido = sem liberacao.
+    ate: liberacaoVigente(liberadaAte) ? liberadaAte : null,
+  };
+  const escolha: Escolha = { ...salvo, ...rascunho };
+  const mudouDias = escolha.obrigatorios !== salvo.obrigatorios;
+  const mudouLiberacao = escolha.ate !== salvo.ate;
+  const mudou = mudouDias || mudouLiberacao;
+  const travado = carregando || salvando;
 
-  const salvar = async (
-    onde: "trava" | "liberacao",
-    acao: () => Promise<void>,
-  ) => {
-    setSalvando(onde);
+  const mudar = (parte: Partial<Escolha>) => {
+    setErro(null);
+    setRascunho((r) => ({ ...r, ...parte }));
+  };
+
+  const descartar = () => {
+    setErro(null);
+    setRascunho({});
+  };
+
+  const salvar = async () => {
+    setSalvando(true);
     setErro(null);
     try {
-      await acao();
-      if (onde === "liberacao") setRascunho(null);
+      if (mudouDias) await definirDatasProgramadas(escolha.obrigatorios);
+      if (mudouLiberacao) await definirLiberacao(escolha.ate);
+      setRascunho({});
     } catch (e) {
+      // O que ja gravou deixa de contar como mudanca; o resto segue pendente.
       const msg = (e as { message?: string } | null)?.message;
-      setErro({ onde, msg: msg || "Não foi possível salvar." });
+      setErro(msg || "Não foi possível salvar.");
     } finally {
-      setSalvando(null);
+      setSalvando(false);
     }
   };
 
-  const mensagemErro = (onde: "trava" | "liberacao") =>
-    erro?.onde === onde && (
-      <div className="text-xs text-red-600 dark:text-red-400">{erro.msg}</div>
+  // Quadro: `normal` e a regra do dia a dia; `liberado`, a das visitas ate a
+  // data da liberacao.
+  const regras: { acao: string; liberado: Permissao; normal: Permissao }[] = [
+    {
+      acao: "Agendar fora do dia programado",
+      liberado: "livre",
+      normal: escolha.obrigatorios ? "nao" : "livre",
+    },
+    {
+      acao: "Remarcar para fora do dia programado",
+      liberado: "livre",
+      normal: escolha.obrigatorios ? "gestor" : "livre",
+    },
+    {
+      acao: `Remarcar a mesma visita mais de ${LIMITE_REMARCACOES} vezes`,
+      liberado: "livre",
+      normal: "gestor",
+    },
+    {
+      acao: `Remarcar para depois de ${PRAZO_MAX_REMARCACAO_DIAS} dias`,
+      liberado: "nao",
+      normal: "nao",
+    },
+  ];
+
+  const cabecalho = (
+    <ConfigHeader
+      titulo="Agendamento"
+      descricao="O que os cobradores podem fazer ao agendar e remarcar visitas."
+    />
+  );
+
+  if (carregando) {
+    return (
+      <div className="space-y-4">
+        {cabecalho}
+        <Loader2 className="h-5 w-5 animate-spin text-gray-400" />
+      </div>
     );
+  }
 
   return (
     <div className="space-y-4">
-      <ConfigHeader
-        titulo="Agendamento"
-        descricao="Regras do agendamento e da remarcação feitos pelos cobradores."
-      />
-
-      <ConfigSecao
-        icone={LockOpen}
-        titulo="Liberar até uma data"
-        descricao="Solta as travas para todos os cobradores por um período. No fim do prazo elas voltam sozinhas."
-      >
-        <Situacao
-          cor={vigente ? "bg-amber-500" : "bg-green-500"}
-          texto={
-            vigente
-              ? `Liberado até ${formatDate(liberadaAte)}`
-              : "Sem liberação: travas valendo"
-          }
-          ocupado={carregando || salvando === "liberacao"}
-        />
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <div className="sm:w-56">
-            <SeletorData
-              campo
-              valor={dataCampo}
-              onChange={setRascunho}
-              min={todayLocalStr()}
-              max={addDaysLocalStr(todayLocalStr(), MAX_DIAS_LIBERACAO)}
-              titulo="Liberar até"
-              ariaLabel="Liberar até"
-            />
-          </div>
-          <button
-            type="button"
-            className={cfgBtnPrimary}
-            disabled={ocupado || (vigente && dataCampo === liberadaAte)}
-            onClick={() =>
-              void salvar("liberacao", () => definirLiberacao(dataCampo))
-            }
-          >
-            {vigente ? "Mudar a data" : "Liberar"}
-          </button>
-          {vigente && (
-            <button
-              type="button"
-              className={cfgBtnSecondary}
-              disabled={ocupado}
-              onClick={() =>
-                void salvar("liberacao", () => definirLiberacao(null))
-              }
-            >
-              Encerrar agora
-            </button>
-          )}
-        </div>
-        <ul className="space-y-1 text-xs text-gray-600 dark:text-dark-text-secondary list-disc pl-4">
-          <li>
-            Visitas até essa data: qualquer dia, e remarcar mais de{" "}
-            {LIMITE_REMARCACOES} vezes sem pedir autorização.
-          </li>
-          <li>Visitas depois dessa data: seguem as travas normais.</li>
-          <li>O limite de 60 dias para remarcar continua.</li>
-        </ul>
-        {mensagemErro("liberacao")}
-      </ConfigSecao>
+      {cabecalho}
 
       <ConfigSecao
         icone={CalendarClock}
-        titulo="Trava das Datas Programadas"
-        descricao="Datas cadastradas em Acompanhamento de Visitas › Datas Programadas."
-        acoes={
-          <button
-            type="button"
-            role="switch"
-            aria-checked={ligada}
-            onClick={() =>
-              void salvar("trava", () => definirDatasProgramadas(!ligada))
-            }
-            disabled={ocupado}
-            title={ligada ? "Desligar a trava" : "Ligar a trava"}
-            className={`relative inline-flex h-6 w-11 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${
-              ligada ? "bg-blue-600" : "bg-gray-300 dark:bg-dark-border"
-            }`}
-          >
-            <span
-              className={`inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform ${
-                ligada ? "translate-x-5" : "translate-x-0.5"
-              }`}
+        titulo="Dias programados"
+        descricao="Os dias de cada cidade, cadastrados em Acompanhamento de Visitas › Datas Programadas."
+      >
+        <div
+          role="radiogroup"
+          aria-label="Dias programados"
+          className="grid gap-2 sm:grid-cols-2"
+        >
+          <Opcao
+            marcada={escolha.obrigatorios}
+            titulo="Obrigatórios"
+            descricao="O cobrador externo só visita a cidade nos dias dela."
+            desabilitada={travado}
+            onEscolher={() => mudar({ obrigatorios: true })}
+          />
+          <Opcao
+            marcada={!escolha.obrigatorios}
+            titulo="Só sugestão"
+            descricao="O cobrador externo escolhe qualquer dia."
+            desabilitada={travado}
+            onEscolher={() => mudar({ obrigatorios: false })}
+          />
+        </div>
+      </ConfigSecao>
+
+      <ConfigSecao
+        icone={LockOpen}
+        titulo="Período livre"
+        descricao="Por um tempo, todos os cobradores agendam e remarcam sem pedir autorização."
+      >
+        <div
+          role="radiogroup"
+          aria-label="Período livre"
+          className="grid gap-2 sm:grid-cols-2"
+        >
+          <Opcao
+            marcada={!escolha.ate}
+            titulo="Sem período livre"
+            descricao="As regras normais valem sempre."
+            desabilitada={travado}
+            onEscolher={() => mudar({ ate: null })}
+          />
+          <Opcao
+            marcada={!!escolha.ate}
+            titulo="Livre até uma data"
+            descricao="Depois dela, as regras normais voltam sozinhas."
+            desabilitada={travado}
+            onEscolher={() => {
+              if (!escolha.ate) mudar({ ate: salvo.ate ?? fimDoMes() });
+            }}
+          />
+        </div>
+        {escolha.ate && (
+          <div className="sm:w-56">
+            <SeletorData
+              campo
+              valor={escolha.ate}
+              onChange={(v) => {
+                if (v && !travado) mudar({ ate: v });
+              }}
+              min={todayLocalStr()}
+              max={addDaysLocalStr(todayLocalStr(), MAX_DIAS_LIBERACAO)}
+              titulo="Livre até"
+              ariaLabel="Livre até"
             />
-          </button>
+          </div>
+        )}
+      </ConfigSecao>
+
+      <ConfigSecao
+        icone={ListChecks}
+        titulo={
+          mudou
+            ? "Como vai ficar para o cobrador, depois de salvar"
+            : "Como está para o cobrador"
         }
       >
-        <Situacao
-          cor={
-            !ligada ? "bg-gray-400" : vigente ? "bg-amber-500" : "bg-green-500"
-          }
-          texto={
-            !ligada
-              ? "Desligada"
-              : vigente
-                ? `Ligada, mas liberada até ${formatDate(liberadaAte)}`
-                : "Ligada"
-          }
-          ocupado={carregando || salvando === "trava"}
-        />
-        <ul className="space-y-1 text-xs text-gray-600 dark:text-dark-text-secondary list-disc pl-4">
-          {ligada ? (
-            <>
-              <li>Agendar: só nos dias cadastrados da cidade/bairro do cliente.</li>
-              <li>Remarcar fora desses dias: vai para o gestor autorizar (Pedidos › Reincidentes).</li>
-            </>
-          ) : (
-            <li>As datas cadastradas só sugerem o dia; o cobrador escolhe qualquer data.</li>
-          )}
-          <li>Cidade/bairro sem dia cadastrado: livre.</li>
-          <li>O gestor agenda e remarca livre.</li>
-        </ul>
-        {mensagemErro("trava")}
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-xs text-gray-500 dark:text-dark-text-secondary">
+              <th className="pb-2 text-left font-semibold">
+                <span className="sr-only">Ação</span>
+              </th>
+              {escolha.ate && (
+                <th className="pb-2 pl-2 text-center font-semibold">
+                  Visitas até {formatDate(escolha.ate)}
+                </th>
+              )}
+              <th className="pb-2 pl-2 text-center font-semibold">
+                {escolha.ate ? "Visitas depois dessa data" : "Regra normal"}
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {regras.map((r) => (
+              <tr
+                key={r.acao}
+                className="border-t border-gray-100 dark:border-dark-border"
+              >
+                <td className="py-2 text-gray-800 dark:text-dark-text">
+                  {r.acao}
+                </td>
+                {escolha.ate && (
+                  <td className="py-2 pl-2 text-center">
+                    <Selo valor={r.liberado} />
+                  </td>
+                )}
+                <td className="py-2 pl-2 text-center">
+                  <Selo valor={r.normal} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+          Cidade ou bairro sem dia cadastrado: qualquer dia. O gestor agenda e
+          remarca livre.
+        </p>
       </ConfigSecao>
+
+      {(mudou || erro) && (
+        <div className="sticky bottom-2 z-10 flex flex-col gap-3 rounded-2xl border border-amber-300 bg-white p-3 shadow-lg dark:bg-dark-bg-secondary sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-sm">
+            <span className="font-semibold text-gray-800 dark:text-dark-text">
+              Mudanças ainda não salvas
+            </span>
+            {erro && (
+              <span role="alert" className="block text-xs text-red-600 dark:text-red-400">
+                {erro}
+              </span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className={`${cfgBtnSecondary} flex-1 sm:flex-none`}
+              disabled={salvando}
+              onClick={descartar}
+            >
+              Descartar
+            </button>
+            <button
+              type="button"
+              className={`${cfgBtnPrimary} flex-1 sm:flex-none`}
+              disabled={salvando || !mudou}
+              onClick={() => void salvar()}
+            >
+              {salvando && <Loader2 className="h-4 w-4 animate-spin" />}
+              Salvar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
