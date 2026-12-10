@@ -241,11 +241,9 @@ const FilterBar: React.FC<FilterBarProps> = ({
     neighborhoods: withSelected(collectorNeighborhoods, filters.neighborhood),
     // Cobradores facetados: apenas os presentes no conjunto atual (mais o
     // selecionado, para permitir troca-lo).
-    collectors: collectors
-      .filter(
-        (c) => availableCollectorIds.has(c.id) || c.id === filters.collector,
-      )
-      .map((c) => ({ value: c.id, label: c.name })),
+    collectors: collectors.filter(
+      (c) => availableCollectorIds.has(c.id) || c.id === filters.collector,
+    ),
   };
 
   // Chips de filtros ativos (mesmo padrao visual da Atribuicao).

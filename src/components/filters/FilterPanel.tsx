@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from "react";
 import CampoData from "../common/CampoData";
 import {
+  CobradorOption,
+  CobradorOptions,
+} from "../common/CobradorOptions";
+import {
   AlertCircle,
   Database,
   MapPin,
@@ -42,7 +46,7 @@ interface FilterPanelOptions {
   /** Clientes por vendedor ("Fulano (40)"). */
   vendedorCounts?: Record<string, number>;
   /** Cobradores selecionaveis (contexto de cobranca do gerente). */
-  collectors?: SelectOption[];
+  collectors?: CobradorOption[];
   /**
    * Values de situacao permitidos (faceting). Quando fornecido, o dropdown de
    * Situacao lista apenas essas opcoes (mais o valor atualmente selecionado).
@@ -289,7 +293,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
     field: keyof FilterValues,
     placeholder: string,
     items: SelectOption[],
-    extra?: { disabled?: boolean },
+    extra?: { disabled?: boolean; children?: React.ReactNode },
   ) => (
     <select
       id={`filter-${field}`}
@@ -307,6 +311,7 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
           {opt.label}
         </option>
       ))}
+      {extra?.children}
     </select>
   );
 
@@ -472,7 +477,9 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
             label="Cobrador"
             htmlFor="filter-collector"
           >
-            {renderSelect("collector", "Todos os cobradores", collectors)}
+            {renderSelect("collector", "Todos os cobradores", [], {
+              children: <CobradorOptions cobradores={collectors} />,
+            })}
           </Field>
         )}
 

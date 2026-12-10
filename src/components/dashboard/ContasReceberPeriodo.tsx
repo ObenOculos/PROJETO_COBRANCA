@@ -279,8 +279,8 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
       ...users
         .filter((u) => u.type !== "manager")
         .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-        .map((u) => ({ id: u.id, nome: u.name })),
-      { id: "", nome: "Sem cobrador" },
+        .map((u) => ({ id: u.id, nome: u.name, tipo: u.type })),
+      { id: "", nome: "Sem cobrador", tipo: null },
     ],
     [users],
   );

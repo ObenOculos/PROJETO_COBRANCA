@@ -1459,7 +1459,11 @@ const CollectorsSummary: React.FC<{
             <div className="sm:ml-auto flex items-center gap-1.5 text-sm text-gray-700 dark:text-dark-text-secondary">
               Cobrador
               <FiltroMultiplo
-                opcoes={allCollectors.map((c) => ({ id: c.id, nome: c.name }))}
+                opcoes={allCollectors.map((c) => ({
+                  id: c.id,
+                  nome: c.name,
+                  tipo: c.type,
+                }))}
                 excluidos={excludedCollectorIds}
                 onChange={setExcludedCollectorIds}
                 textos={{
@@ -1563,7 +1567,11 @@ const CollectorsSummary: React.FC<{
             <div className="flex items-center gap-1.5 text-sm text-gray-700 dark:text-dark-text-secondary">
               Cobrador
               <FiltroMultiplo
-                opcoes={allCollectors.map((c) => ({ id: c.id, nome: c.name }))}
+                opcoes={allCollectors.map((c) => ({
+                  id: c.id,
+                  nome: c.name,
+                  tipo: c.type,
+                }))}
                 excluidos={excludedCollectorIds}
                 onChange={setExcludedCollectorIds}
                 textos={{

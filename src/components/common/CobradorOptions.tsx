@@ -1,7 +1,7 @@
 import { agruparPorPerfil } from "../../config/profiles";
 import { UserType } from "../../types";
 
-interface CobradorOption {
+export interface CobradorOption {
   id: string;
   name: string;
   type?: UserType | null;

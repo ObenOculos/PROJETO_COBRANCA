@@ -17,11 +17,9 @@ import {
   User,
   Users,
   Store,
-  Check,
   Wallet,
 } from "lucide-react";
 import { createPortal } from "react-dom";
-import * as XLSX from "xlsx";
 import { Collection, isCollectorType } from "../../types";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { supabase } from "../../lib/supabase";
@@ -35,12 +33,19 @@ import { useAuth } from "../../contexts/AuthContext";
 import ClientDetailModal from "./ClientDetailModal";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
+import FiltroMultiplo from "../common/FiltroMultiplo";
 import {
   formaAcordo,
   formaPagamentoGrupo,
   formaPagamentoRotulo,
 } from "../../config/formasPagamento";
 import { fetchAllRows } from "../../utils/fetchAllRows";
+import {
+  clientesDoCaixa,
+  excelDoCaixa,
+  impressaoDoCaixa,
+  txtDoCaixa,
+} from "../../utils/relatorioCaixa";
 import { ClientGroup } from "../../types";
 
 interface DailyCashReportProps {
@@ -58,12 +63,6 @@ interface DailyReportData {
   totalPaymentJuros: number;
   /** Recebido por forma de pagamento (maior valor primeiro). */
   byMethod: { grupo: string; rotulo: string; valor: number; qtd: number }[];
-  /** Situação atual das dívidas envolvidas, cada cliente/venda contado uma vez. */
-  debtTotals: {
-    totalDebt: number;
-    totalPaidOnDebt: number;
-    remainingDebt: number;
-  };
   collectorSummary: {
     collectorId: string;
     collectorName: string;
@@ -82,14 +81,11 @@ interface DailyReportData {
     store: string;
     totalOriginalValue: number;
     totalReceivedValue: number;
-    totalPaidOnDebt: number;
     totalPendingValue: number;
     /** Desconto dado neste pagamento. */
     paymentDiscount: number;
     /** Juros/multa deste pagamento (ja incluidos em totalReceivedValue). */
     paymentJuros: number;
-    /** Chave cliente/venda da dívida (para não somar a mesma dívida 2x). */
-    debtKey: string;
     totalDebt: number;
     remainingDebt: number;
     receivedDate: string;
@@ -124,10 +120,6 @@ const observacaoAjuste = (p: {
   );
   return partes.length > 0 ? partes.join(" · ") : undefined;
 };
-
-// Texto digitado pelo gestor (motivo) vai para o HTML da impressao.
-const textoHtml = (t: string) =>
-  t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
 // Helper function to get current date in Brazilian timezone
 const getCurrentDateBR = (): string => {
@@ -211,7 +203,13 @@ const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 type QuickRangeKey = keyof ReturnType<typeof getQuickDateRanges>;
 
 const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
-  const { users, salePayments, refreshData, getClientGroups } = useCollection();
+  const {
+    users,
+    salePayments,
+    refreshData,
+    getClientGroups,
+    acordoAtivoOverdueMap,
+  } = useCollection();
   const { user } = useAuth();
 
   const [selectedClientForModal, setSelectedClientForModal] =
@@ -235,10 +233,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
   const [excludedStores, setExcludedStores] = useState<Set<string>>(
     new Set(),
   );
-  const [collectorMenuOpen, setCollectorMenuOpen] = useState(false);
-  const [storeMenuOpen, setStoreMenuOpen] = useState(false);
-  const collectorMenuRef = useRef<HTMLDivElement>(null);
-  const storeMenuRef = useRef<HTMLDivElement>(null);
   // Cobrador clicado nos cards: filtra só a lista de pagamentos.
   const [focusCollector, setFocusCollector] = useState<string | null>(null);
   // Forma de pagamento clicada no card do total: filtra só a lista.
@@ -424,18 +418,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       ) {
         setShowExportOptions(false);
       }
-      if (
-        collectorMenuRef.current &&
-        !collectorMenuRef.current.contains(event.target as Node)
-      ) {
-        setCollectorMenuOpen(false);
-      }
-      if (
-        storeMenuRef.current &&
-        !storeMenuRef.current.contains(event.target as Node)
-      ) {
-        setStoreMenuOpen(false);
-      }
     };
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
@@ -501,50 +483,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       .sort((a, b) => a.name.localeCompare(b.name));
   }, [users]);
 
-  const toggleCollectorFilter = (id: string) => {
-    setExcludedCollectorIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  };
-  const toggleSelectAllCollectors = () => {
-    setExcludedCollectorIds((prev) =>
-      prev.size === 0
-        ? new Set(availableCollectors.map((c) => c.id))
-        : new Set(),
-    );
-  };
-  const isCollectorFilterChecked = (id: string) => !excludedCollectorIds.has(id);
-  const collectorFilterLabel =
-    excludedCollectorIds.size === 0
-      ? "Todos os cobradores"
-      : excludedCollectorIds.size >= availableCollectors.length
-        ? "Nenhum cobrador"
-        : `${availableCollectors.length - excludedCollectorIds.size} de ${availableCollectors.length} cobradores`;
-
-  const toggleStoreFilter = (store: string) => {
-    setExcludedStores((prev) => {
-      const next = new Set(prev);
-      if (next.has(store)) next.delete(store);
-      else next.add(store);
-      return next;
-    });
-  };
-  const toggleSelectAllStores = () => {
-    setExcludedStores((prev) =>
-      prev.size === 0 ? new Set(availableStores) : new Set(),
-    );
-  };
-  const isStoreFilterChecked = (store: string) => !excludedStores.has(store);
-  const storeFilterLabel =
-    excludedStores.size === 0
-      ? "Todas as lojas"
-      : excludedStores.size >= availableStores.length
-        ? "Nenhuma loja"
-        : `${availableStores.length - excludedStores.size} de ${availableStores.length} lojas`;
-
   const handleOpenClientModal = (document: string) => {
     const groups = getClientGroups();
     const group = groups.find((g) => g.document === document);
@@ -576,6 +514,13 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
     const excludedCollectorIds = dfExcludedCollectorIds;
     const excludedStores = dfExcludedStores;
 
+    // Com cobradores escolhidos, so entra quem esta marcado: pagamento lancado
+    // por gestor (ou sem cobrador) nao esta no menu e passava pelo filtro.
+    const idsCobradores = new Set(availableCollectors.map((u) => u.id));
+    const foraDoFiltro = (id: string | null | undefined) =>
+      excludedCollectorIds.size > 0 &&
+      (!id || excludedCollectorIds.has(id) || !idsCobradores.has(id));
+
     const NO_ROWS: Collection[] = [];
     const rowsOf = (doc: string | undefined) =>
       (doc && collectionsByDoc.get(doc)) || NO_ROWS;
@@ -585,6 +530,16 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       return (
         rows.find((c) => resolveSaleKey(c) === payment.saleNumber) ?? rows[0]
       );
+    };
+
+    // Loja da venda paga (o cliente pode ter titulos em mais de uma); sem achar
+    // a venda, a da primeira parcela do cliente.
+    const lojaDe = (
+      doc: string,
+      ehDaVenda: (c: Collection) => boolean,
+    ): string => {
+      const rows = rowsOf(doc);
+      return (rows.find((c) => ehDaVenda(c)) ?? rows[0])?.nome_da_loja || "";
     };
 
     const filteredPayments = salePayments.filter((payment) => {
@@ -597,11 +552,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           : paymentDate >= selectedDate && paymentDate <= endDate;
       if (!isInDateRange) return false;
 
-      if (
-        excludedCollectorIds.size > 0 &&
-        excludedCollectorIds.has(payment.collectorId || "")
-      )
-        return false;
+      if (foraDoFiltro(payment.collectorId)) return false;
 
       // Loja vem da parcela (sale_payments não guarda a loja).
       if (excludedStores.size > 0) {
@@ -647,17 +598,14 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           saleNumbers: new Set(),
         });
       }
-      const relatedCollection = relatedOf(payment);
       const collectorData = collectorMap.get(collectorId)!;
       collectorData.receivedAmount += valorRecebidoTotal(payment);
       collectorData.transactionCount += 1;
       collectorData.jurosAmount += Number(payment.jurosAmount) || 0;
       collectorData.discountAmount += Number(payment.discountAmount) || 0;
+      // Por documento: nomes iguais de pessoas diferentes contavam como um.
       collectorData.clients.add(
-        payment.clientName ||
-          relatedCollection?.cliente ||
-          payment.clientDocument ||
-          "Cliente não informado",
+        payment.clientDocument || payment.clientName || "Cliente não informado",
       );
       const saleNumber = payment.saleNumber?.toString() || "";
       if (saleNumber) collectorData.saleNumbers.add(saleNumber);
@@ -689,13 +637,9 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           ? a.data_pagamento === selectedDate
           : a.data_pagamento >= selectedDate && a.data_pagamento <= endDate;
       if (!emIntervalo) return;
-      if (
-        excludedCollectorIds.size > 0 &&
-        excludedCollectorIds.has(a.solicitado_por_id || "")
-      )
-        return;
+      if (foraDoFiltro(a.solicitado_por_id)) return;
       if (excludedStores.size > 0) {
-        const loja = rowsOf(a.documento)[0]?.nome_da_loja;
+        const loja = lojaDe(a.documento, (c) => resolveSaleKey(c) === a.venda);
         if (loja && excludedStores.has(loja)) return;
       }
       const atual = atribPorLote.get(a.lote) ?? {
@@ -728,7 +672,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       const collectorData = collectorMap.get(collectorId)!;
       collectorData.receivedAmount += info.valor;
       collectorData.transactionCount += 1;
-      collectorData.clients.add(info.cliente || info.documento);
+      collectorData.clients.add(info.documento);
 
       const clientRows = rowsOf(info.documento);
       const totalDebtValue = clientRows.reduce(
@@ -753,14 +697,14 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         client: info.cliente || clientRows[0]?.cliente || info.documento,
         clientDocument: info.documento,
         saleNumber: Array.from(info.vendas).join(", "),
-        store: clientRows[0]?.nome_da_loja || "",
+        store: lojaDe(info.documento, (c) =>
+          info.vendas.has(String(resolveSaleKey(c))),
+        ),
         totalOriginalValue: info.valor,
         totalReceivedValue: info.valor,
-        totalPaidOnDebt: totalAlreadyPaidValue,
         totalPendingValue: 0,
         paymentDiscount: 0,
         paymentJuros: 0,
-        debtKey: `${info.documento}|atrib:${lote}`,
         totalDebt: totalDebtValue,
         remainingDebt: currentRemainingDebt,
         receivedDate: info.dataPagamento,
@@ -797,10 +741,11 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           : p.data >= selectedDate && p.data <= endDate;
       if (!emIntervalo) return;
       const collectorId = p.collectorId || "unknown";
-      if (excludedCollectorIds.size > 0 && excludedCollectorIds.has(collectorId))
-        return;
+      if (foraDoFiltro(p.collectorId)) return;
       if (excludedStores.size > 0) {
-        const loja = rowsOf(p.documento)[0]?.nome_da_loja;
+        const loja = lojaDe(p.documento, (c) =>
+          p.titulos.includes(c.id_parcela),
+        );
         if (loja && excludedStores.has(loja)) return;
       }
       // Espelho da importação da SSÓtica: a loja recebeu (migration
@@ -853,9 +798,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       collectorData.receivedAmount += valor;
       collectorData.transactionCount += 1;
       collectorData.jurosAmount += encargos;
-      collectorData.clients.add(
-        info.cliente || clientRows[0]?.cliente || info.documento,
-      );
+      collectorData.clients.add(info.documento);
       // Vendas dos títulos do acordo (para a coluna Venda).
       const vendas = new Set<string>();
       info.titulos.forEach((id) => {
@@ -883,15 +826,15 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         client: info.cliente || clientRows[0]?.cliente || info.documento,
         clientDocument: info.documento,
         saleNumber: Array.from(vendas).join(", "),
-        store: clientRows[0]?.nome_da_loja || "",
+        store: lojaDe(info.documento, (c) =>
+          info.titulos.includes(c.id_parcela),
+        ),
         // Principal da parcela do acordo: o pendente da linha fica 0.
         totalOriginalValue: valor - encargos,
         totalReceivedValue: valor,
-        totalPaidOnDebt: totalAlreadyPaidValue,
         totalPendingValue: 0,
         paymentDiscount: 0,
         paymentJuros: encargos,
-        debtKey: `${info.documento}|acordo:${info.acordoId}`,
         totalDebt: totalDebtValue,
         remainingDebt: Math.max(
           0,
@@ -973,19 +916,13 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           clientDocument:
             payment.clientDocument || anyClientRecord?.documento || "",
           saleNumber: payment.saleNumber?.toString() || "",
-          store: anyClientRecord?.nome_da_loja || "",
+          store: relatedOf(payment)?.nome_da_loja || "",
           totalOriginalValue: specificInstallment?.valor_original || 0,
           // Recebido = parcela + juros (o que o cobrador entregou).
           totalReceivedValue: valorRecebidoTotal(payment),
-          totalPaidOnDebt: totalAlreadyPaidValue,
           totalPendingValue: 0,
           paymentDiscount: Number(payment.discountAmount) || 0,
           paymentJuros: Number(payment.jurosAmount) || 0,
-          debtKey: `${payment.clientDocument}|${
-            payment.saleNumber && payment.saleNumber !== 0
-              ? payment.saleNumber
-              : "*"
-          }`,
           totalDebt: totalDebtValue,
           remainingDebt: currentRemainingDebt,
           receivedDate: payment.paymentDate || selectedDate,
@@ -1039,18 +976,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       ),
     }));
 
-    // Dívida (total, pago, pendente) é a situação ATUAL do cliente/venda e se
-    // repete em cada pagamento dele: cada cliente/venda entra uma vez.
-    const seenDebt = new Set<string>();
-    const debtTotals = { totalDebt: 0, totalPaidOnDebt: 0, remainingDebt: 0 };
-    payments.forEach((p) => {
-      if (seenDebt.has(p.debtKey)) return;
-      seenDebt.add(p.debtKey);
-      debtTotals.totalDebt += p.totalDebt;
-      debtTotals.totalPaidOnDebt += p.totalPaidOnDebt;
-      debtTotals.remainingDebt += p.remainingDebt;
-    });
-
     const methodMap = new Map<
       string,
       { grupo: string; rotulo: string; valor: number; qtd: number }
@@ -1082,7 +1007,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         0,
       ),
       totalPaymentJuros: payments.reduce((sum, p) => sum + p.paymentJuros, 0),
-      debtTotals,
       totalPayments: payments.length,
       byMethod,
       collectorSummary,
@@ -1099,6 +1023,7 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
     dfExcludedCollectorIds,
     dfExcludedStores,
     users,
+    availableCollectors,
   ]);
 
   // Lista de pagamentos (com o cobrador clicado, se houver).
@@ -1140,163 +1065,80 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
     setDetailsPage(1);
   }, [listedPayments, perPage]);
 
-  const handleExportReport = () => {
-    const reportContent = generateReportContent(
-      reportData,
-      dateRangeMode === "range",
+  // Cobrador(es) do filtro no nome do arquivo: "_Francisco" ou "_3_cobradores".
+  // Le o filtro diferido, o mesmo que gerou os dados exportados.
+  const sufixoCobrador = () => {
+    if (dfExcludedCollectorIds.size === 0) return "";
+    const marcados = availableCollectors.filter(
+      (u) => !dfExcludedCollectorIds.has(u.id),
     );
-    const blob = new Blob([reportContent], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
+    if (marcados.length !== 1) return `_${marcados.length}_cobradores`;
+    const nome = marcados[0].name
+      .normalize("NFD")
+      .replace(/[^a-zA-Z0-9 ]/g, "")
+      .trim()
+      .replace(/ +/g, "_");
+    return nome ? `_${nome}` : "_1_cobrador";
+  };
+
+  const nomeArquivo = () => {
+    const datas =
+      dateRangeMode === "single"
+        ? selectedDate
+        : `${selectedDate}_a_${endDate}`;
+    return `Relatorio_Caixa${sufixoCobrador()}_${datas}`;
+  };
+
+  /** Dados comuns ao Excel, ao TXT e a impressao. */
+  const opcoesRelatorio = () => {
+    const filtrado = dfExcludedCollectorIds.size > 0;
+    const marcados = availableCollectors.filter(
+      (u) => !dfExcludedCollectorIds.has(u.id),
+    );
+    return {
+      dados: reportData,
+      clientes: clientesDoCaixa(
+        reportData.payments,
+        collectionsByDoc,
+        acordoAtivoOverdueMap,
+      ),
+      cobrador: !filtrado
+        ? "Todos os cobradores"
+        : marcados.map((u) => u.name).join(", ") || "Nenhum cobrador",
+      umCobrador: filtrado && marcados.length === 1,
+    };
+  };
+
+  const baixar = (conteudo: BlobPart, tipo: string, nome: string) => {
+    const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
     const link = document.createElement("a");
     link.href = url;
-    const exportDate =
-      dateRangeMode === "single" ? selectedDate : `${selectedDate}_${endDate}`;
-    link.download = `relatorio-caixa-${exportDate}.txt`;
+    link.download = nome;
     link.click();
     URL.revokeObjectURL(url);
     setShowExportOptions(false);
   };
 
-  const handleExportExcel = () => {
-    // 1. Aba de Resumo
-    const summaryHeader = [
-      ["RELATÓRIO DE CAIXA - FOCCO BRASIL"],
-      [`Período: ${reportData.date}`],
-      [`Data de Extração: ${new Date().toLocaleString("pt-BR")}`],
-      [""],
-      ["RESUMO"],
-      ["Recebido no período", reportData.totalReceived],
-      ["Juros (incluídos no recebido)", reportData.totalPaymentJuros],
-      ["Descontos dados", reportData.totalPaymentDiscount],
-      ["Pagamentos", reportData.totalPayments],
-      ["Cobradores", reportData.collectorSummary.length],
-      [""],
-      ["POR FORMA DE PAGAMENTO"],
-      ["Forma", "Recebido", "Pagamentos"],
-      ...reportData.byMethod.map((m) => [m.rotulo, m.valor, m.qtd]),
-      [""],
-      ["POR COBRADOR"],
-      [
-        "Cobrador",
-        "Recebido",
-        "% do total",
-        "Pagamentos",
-        "Clientes",
-        "Juros",
-        "Descontos",
-      ],
-    ];
+  const handleExportReport = () =>
+    baixar(
+      txtDoCaixa(opcoesRelatorio()),
+      "text/plain;charset=utf-8",
+      `${nomeArquivo()}.txt`,
+    );
 
-    const collectorRows = reportData.collectorSummary.map((c) => [
-      c.collectorName,
-      c.receivedAmount,
-      reportData.totalReceived > 0
-        ? c.receivedAmount / reportData.totalReceived
-        : 0,
-      c.transactionCount,
-      c.clients.length,
-      c.jurosAmount,
-      c.discountAmount,
-    ]);
-
-    const summaryWS = XLSX.utils.aoa_to_sheet([
-      ...summaryHeader,
-      ...collectorRows,
-    ]);
-
-    summaryWS["!cols"] = [
-      { wch: 30 }, // Cobrador
-      { wch: 15 }, // Recebido
-      { wch: 12 }, // %
-      { wch: 12 }, // Pagamentos
-      { wch: 10 }, // Clientes
-      { wch: 12 }, // Juros
-      { wch: 12 }, // Descontos
-    ];
-
-    // 2. Aba de Pagamentos
-    const detailsHeader = [
-      ["PAGAMENTOS"],
-      [""],
-      [
-        "Cliente",
-        "CPF/CNPJ",
-        "Venda",
-        "Loja",
-        "Cobrador",
-        "Forma Pagamento",
-        "Valor Recebido",
-        "Juros (incluídos)",
-        "Total Pago (Histórico)",
-        "Desconto",
-        "Total da Dívida",
-        "Pendente Atual",
-        "Data Pagamento",
-        "Observação",
-      ],
-    ];
-
-    const detailRows = reportData.payments.map((p) => [
-      p.client,
-      p.clientDocument,
-      p.saleNumber ? `#${p.saleNumber}` : "-",
-      p.store,
-      p.collector,
-      formaPagamentoRotulo(p.paymentMethod),
-      p.totalReceivedValue,
-      p.paymentJuros,
-      p.totalPaidOnDebt,
-      p.paymentDiscount,
-      p.totalDebt,
-      p.remainingDebt,
-      formatDate(p.receivedDate),
-      p.observacao ?? "",
-    ]);
-
-    const detailsWS = XLSX.utils.aoa_to_sheet([
-      ...detailsHeader,
-      ...detailRows,
-    ]);
-
-    detailsWS["!cols"] = [
-      { wch: 35 }, // Cliente
-      { wch: 18 }, // CPF
-      { wch: 10 }, // Venda
-      { wch: 15 }, // Loja
-      { wch: 20 }, // Cobrador
-      { wch: 15 }, // Forma
-      { wch: 18 }, // Recebido
-      { wch: 14 }, // Juros
-      { wch: 18 }, // Total Pago Histórico
-      { wch: 12 }, // Desconto
-      { wch: 15 }, // Total Dívida
-      { wch: 15 }, // Pendente
-      { wch: 15 }, // Data
-      { wch: 60 }, // Observacao (estorno/ajuste)
-    ];
-
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, summaryWS, "Resumo");
-    XLSX.utils.book_append_sheet(wb, detailsWS, "Pagamentos");
-
-    const filenameDate =
-      dateRangeMode === "single"
-        ? selectedDate
-        : `${selectedDate}_a_${endDate}`;
-    XLSX.writeFile(wb, `Relatorio_Caixa_${filenameDate}.xlsx`);
-    setShowExportOptions(false);
-  };
+  const handleExportExcel = () =>
+    baixar(
+      excelDoCaixa(opcoesRelatorio()) as BlobPart,
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      `${nomeArquivo()}.xlsx`,
+    );
 
   const handlePrintReport = () => {
-    const printContent = generatePrintableReport(
-      reportData,
-      dateRangeMode === "range",
-    );
     const printWindow = window.open("", "_blank");
     if (printWindow) {
-      printWindow.document.write(printContent);
+      printWindow.document.write(
+        impressaoDoCaixa(opcoesRelatorio(), nomeArquivo()),
+      );
       printWindow.document.close();
       printWindow.print();
     }
@@ -1445,105 +1287,39 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
             Escolher datas
           </button>
 
-          <div className="relative" ref={collectorMenuRef}>
-            <button
-              onClick={() => setCollectorMenuOpen((v) => !v)}
-              className={`flex items-center gap-1.5 ${selectClass(excludedCollectorIds.size > 0)}`}
-            >
-              <Users className="h-3.5 w-3.5" />
-              {collectorFilterLabel}
-              <ChevronDown className="h-3.5 w-3.5" />
-            </button>
+          <FiltroMultiplo
+            opcoes={availableCollectors.map((c) => ({
+              id: c.id,
+              nome: c.name,
+              tipo: c.type,
+            }))}
+            excluidos={excludedCollectorIds}
+            onChange={setExcludedCollectorIds}
+            textos={{
+              todos: "Todos os cobradores",
+              nenhum: "Nenhum cobrador",
+              plural: "cobradores",
+            }}
+            pilula={{
+              icone: <Users className="h-3.5 w-3.5" />,
+              classe: selectClass(excludedCollectorIds.size > 0),
+            }}
+          />
 
-            {collectorMenuOpen && (
-              <div className="absolute z-20 mt-1 w-64 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
-                <button
-                  onClick={toggleSelectAllCollectors}
-                  className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20"
-                >
-                  {excludedCollectorIds.size === 0
-                    ? "Desmarcar todos"
-                    : "Selecionar todos"}
-                </button>
-                <div className="my-1 border-t border-gray-100 dark:border-dark-border/40" />
-                {availableCollectors.map((collector) => (
-                  <label
-                    key={collector.id}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg cursor-pointer"
-                  >
-                    <span
-                      className={`flex items-center justify-center h-4 w-4 rounded border ${
-                        isCollectorFilterChecked(collector.id)
-                          ? "bg-blue-600 border-blue-600"
-                          : "border-gray-300 dark:border-dark-border"
-                      }`}
-                    >
-                      {isCollectorFilterChecked(collector.id) && (
-                        <Check className="h-3 w-3 text-white" />
-                      )}
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="hidden"
-                      checked={isCollectorFilterChecked(collector.id)}
-                      onChange={() => toggleCollectorFilter(collector.id)}
-                    />
-                    {collector.name}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
-          <div className="relative" ref={storeMenuRef}>
-            <button
-              onClick={() => setStoreMenuOpen((v) => !v)}
-              className={`flex items-center gap-1.5 ${selectClass(excludedStores.size > 0)}`}
-            >
-              <Store className="h-3.5 w-3.5" />
-              {storeFilterLabel}
-              <ChevronDown className="h-3.5 w-3.5" />
-            </button>
-
-            {storeMenuOpen && (
-              <div className="absolute z-20 mt-1 w-64 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
-                <button
-                  onClick={toggleSelectAllStores}
-                  className="w-full text-left px-2 py-1.5 rounded-lg text-xs font-semibold text-blue-600 dark:text-blue-400 hover:bg-blue-50 dark:hover:bg-blue-900/20"
-                >
-                  {excludedStores.size === 0
-                    ? "Desmarcar todas"
-                    : "Selecionar todas"}
-                </button>
-                <div className="my-1 border-t border-gray-100 dark:border-dark-border/40" />
-                {availableStores.map((store) => (
-                  <label
-                    key={store}
-                    className="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg cursor-pointer"
-                  >
-                    <span
-                      className={`flex items-center justify-center h-4 w-4 rounded border ${
-                        isStoreFilterChecked(store)
-                          ? "bg-blue-600 border-blue-600"
-                          : "border-gray-300 dark:border-dark-border"
-                      }`}
-                    >
-                      {isStoreFilterChecked(store) && (
-                        <Check className="h-3 w-3 text-white" />
-                      )}
-                    </span>
-                    <input
-                      type="checkbox"
-                      className="hidden"
-                      checked={isStoreFilterChecked(store)}
-                      onChange={() => toggleStoreFilter(store)}
-                    />
-                    {store}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
+          <FiltroMultiplo
+            opcoes={availableStores.map((l) => ({ id: l, nome: l }))}
+            excluidos={excludedStores}
+            onChange={setExcludedStores}
+            textos={{
+              todos: "Todas as lojas",
+              nenhum: "Nenhuma loja",
+              plural: "lojas",
+            }}
+            pilula={{
+              icone: <Store className="h-3.5 w-3.5" />,
+              classe: selectClass(excludedStores.size > 0),
+            }}
+          />
         </div>
 
         {(customDates || !activeQuickRange) && (
@@ -1896,471 +1672,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       )}
     </div>
   );
-};
-
-const generateReportContent = (
-  data: DailyReportData,
-  isRangeMode: boolean = false,
-): string => {
-  const lines = [
-    "=".repeat(60),
-    `RELATÓRIO DO CAIXA ${isRangeMode ? "DO PERÍODO" : "DO DIA"} - ${data.date}`,
-    "=".repeat(60),
-    "",
-    `Total Recebido: ${formatCurrency(data.totalReceived)}`,
-    `Juros (incluídos no total): ${formatCurrency(data.totalPaymentJuros)}`,
-    `Total de Descontos: ${formatCurrency(data.totalPaymentDiscount)}`,
-    `Pagamentos: ${data.totalPayments}`,
-    `Cobradores: ${data.collectorSummary.length}`,
-    "",
-    "POR FORMA DE PAGAMENTO:",
-    "-".repeat(60),
-    ...data.byMethod.map(
-      (m) => `  ${m.rotulo}: ${formatCurrency(m.valor)} (${m.qtd})`,
-    ),
-    "",
-    "RESUMO POR COBRADOR:",
-    "-".repeat(60),
-  ];
-
-  data.collectorSummary.forEach((collector) => {
-    lines.push(
-      `${collector.collectorName}:`,
-      `  Valor Recebido: ${formatCurrency(collector.receivedAmount)}`,
-      `  Pagamentos: ${collector.transactionCount}`,
-      `  Clientes: ${collector.clients.length}`,
-      `  Juros: ${formatCurrency(collector.jurosAmount)} | Descontos: ${formatCurrency(collector.discountAmount)}`,
-      `  Números das Vendas: ${collector.saleNumbers.length > 0 ? `#${collector.saleNumbers.join(", #")}` : "Nenhuma venda com número"}`,
-      "",
-    );
-  });
-
-  if (data.payments.length > 0) {
-    lines.push("PAGAMENTOS:", "-".repeat(60));
-
-    data.payments.forEach((payment) => {
-      lines.push(
-        `Cliente: ${payment.client}`,
-        `Data do Pagamento: ${formatDate(payment.receivedDate)}`,
-        `${payment.saleNumber ? `Venda: #${payment.saleNumber}` : "Venda sem número"} | Loja: ${payment.store}`,
-        `Forma de Pagamento: ${formaPagamentoRotulo(payment.paymentMethod)}`,
-        `Valor Recebido: ${formatCurrency(payment.totalReceivedValue)}${payment.paymentJuros > 0 ? ` (juros ${formatCurrency(payment.paymentJuros)})` : ""} | Desconto: ${formatCurrency(payment.paymentDiscount)}`,
-        `Total da Dívida: ${formatCurrency(payment.totalDebt)} | Pendente Atual: ${payment.remainingDebt > 0 ? formatCurrency(payment.remainingDebt) : "Quitado"}`,
-        `Cobrador: ${payment.collector}`,
-        ...(payment.observacao ? [`Observação: ${payment.observacao}`] : []),
-        "",
-      );
-    });
-  }
-
-  lines.push("=".repeat(60));
-  return lines.join("\n");
-};
-
-const generatePrintableReport = (
-  data: DailyReportData,
-  isRangeMode: boolean = false,
-): string => {
-  return `
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <title>Relatório do Caixa - ${data.date}</title>
-      <style>
-        @page { margin: 15mm; size: A4 landscape; }
-        * { box-sizing: border-box; }
-        body { 
-          font-family: 'Arial', sans-serif; 
-          margin: 0; 
-          padding: 0; 
-          line-height: 1.3;
-          color: #333;
-          background: #fff;
-          text-align: center;
-          font-size: 13px;
-        }
-        
-        .container {
-          max-width: 95%;
-          margin: 0 auto;
-          text-align: left;
-        }
-        
-        .header { 
-          text-align: center; 
-          border-bottom: 2px solid #333; 
-          padding: 8px 0; 
-          margin-bottom: 15px; 
-        }
-        
-        .header h1 { 
-          margin: 0 0 4px 0; 
-          color: #333; 
-          font-size: 20px; 
-          font-weight: bold;
-        }
-        
-        .header h2 { 
-          margin: 0; 
-          color: #666; 
-          font-size: 14px; 
-          font-weight: normal;
-        }
-        
-        .summary { 
-          margin: 0 auto 15px auto; 
-          padding: 8px;
-          border: 1px solid #ddd;
-          max-width: 100%;
-        }
-        
-        .summary h3 {
-          margin: 0 0 8px 0;
-          color: #333;
-          font-size: 16px;
-          font-weight: bold;
-          border-bottom: 1px solid #ddd;
-          padding-bottom: 4px;
-        }
-        
-        .summary-grid {
-          display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: 8px;
-          margin-top: 8px;
-        }
-        
-        .summary-item { 
-          border: 1px solid #eee;
-          padding: 6px;
-        }
-        
-        .summary-item .label {
-          font-size: 11px;
-          color: #666;
-          margin-bottom: 2px;
-        }
-        
-        .summary-item .value {
-          font-size: 14px;
-          font-weight: bold;
-          color: #333;
-        }
-        
-        .section-title {
-          color: #333;
-          font-size: 16px;
-          font-weight: bold;
-          margin: 20px 0 8px 0;
-          padding: 4px 0;
-          border-bottom: 1px solid #ddd;
-        }
-        
-        table { 
-          width: 100%; 
-          border-collapse: collapse; 
-          margin: 8px auto 15px auto;
-          border: 1px solid #ddd;
-        }
-        
-        th { 
-          background: #f5f5f5;
-          color: #333;
-          font-weight: bold;
-          padding: 6px 8px;
-          text-align: center;
-          font-size: 12px;
-          border: 1px solid #ddd;
-        }
-        
-        td { 
-          padding: 6px 8px;
-          border: 1px solid #ddd;
-          font-size: 12px;
-          vertical-align: top;
-          text-align: center;
-        }
-        
-        tr:nth-child(even) { background-color: #fafafa; }
-        
-        .text-center { text-align: center; }
-        .text-right { text-align: right; }
-        .small-text { font-size: 10px; color: #666; }
-        
-        .total-section { 
-          margin: 15px auto 0 auto; 
-          padding: 8px;
-          border: 1px solid #ddd;
-          max-width: 100%;
-        }
-        
-        .totals-grid {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 15px;
-          margin-top: 8px;
-        }
-        
-        .totals-column {
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-        
-        .total-section h3 {
-          margin: 0 0 8px 0;
-          color: #333;
-          font-size: 16px;
-          font-weight: bold;
-        }
-        
-        .total-row { 
-          display: flex; 
-          justify-content: space-between; 
-          align-items: center;
-          margin: 4px 0; 
-          font-size: 13px;
-          padding: 2px 0;
-        }
-        
-        .total-row .label {
-          color: #333;
-          font-weight: normal;
-        }
-        
-        .total-row .value {
-          font-weight: bold;
-        }
-        
-        .total-row.grand-total { 
-          font-size: 15px;
-          border-top: 2px solid #333; 
-          padding-top: 8px; 
-          margin-top: 8px;
-        }
-        
-        .grand-total .label {
-          color: #333;
-          font-weight: bold;
-        }
-        
-        .grand-total .value {
-          color: #333;
-          font-weight: bold;
-        }
-        
-        .footer {
-          margin-top: 20px;
-          padding-top: 8px;
-          border-top: 1px solid #ddd;
-          text-align: center;
-          color: #666;
-          font-size: 10px;
-        }
-        
-        .generated-info {
-          padding: 6px;
-          margin-top: 15px;
-          font-size: 10px;
-          color: #666;
-          text-align: center;
-          border: 1px solid #ddd;
-        }
-        
-        @media print {
-          .header { break-inside: avoid; }
-          .summary { break-inside: avoid; }
-          .total-section { break-inside: avoid; }
-          table { break-inside: avoid; }
-          tr { break-inside: avoid; }
-        }
-      </style>
-    </head>
-    <body>
-      <div class="container">
-        <div class="header">
-          <h1>Relatório do Caixa ${isRangeMode ? "do Período" : "do Dia"}</h1>
-          <h2>${data.date}</h2>
-        </div>
-      
-      <div class="summary">
-        <h3>Resumo Financeiro</h3>
-        <div class="summary-grid">
-          <div class="summary-item">
-            <div class="label">Total Recebido</div>
-            <div class="value">${formatCurrency(data.totalReceived)}</div>
-            ${data.totalPaymentJuros > 0 ? `<div class="label">inclui ${formatCurrency(data.totalPaymentJuros)} de juros</div>` : ""}
-          </div>
-          <div class="summary-item">
-            <div class="label">Descontos dados</div>
-            <div class="value">${formatCurrency(data.totalPaymentDiscount)}</div>
-          </div>
-          <div class="summary-item">
-            <div class="label">Pagamentos</div>
-            <div class="value">${data.totalPayments}</div>
-          </div>
-          <div class="summary-item">
-            <div class="label">Cobradores</div>
-            <div class="value">${data.collectorSummary.length}</div>
-          </div>
-        </div>
-      </div>
-
-      <h3 class="section-title">Por Forma de Pagamento</h3>
-      <table>
-        <tr>
-          <th>Forma</th>
-          <th>Recebido</th>
-          <th>Pagamentos</th>
-        </tr>
-        ${data.byMethod
-          .map(
-            (m) => `
-          <tr>
-            <td>${m.rotulo}</td>
-            <td style="font-weight: bold; text-align: right;">${formatCurrency(m.valor)}</td>
-            <td>${m.qtd}</td>
-          </tr>
-        `,
-          )
-          .join("")}
-      </table>
-
-      <h3 class="section-title">Resumo por Cobrador</h3>
-      <table>
-        <tr>
-          <th>Cobrador</th>
-          <th>Valor Recebido</th>
-          <th>Pagamentos</th>
-          <th>Clientes</th>
-          <th>Juros</th>
-          <th>Descontos</th>
-          <th>Números das Vendas</th>
-        </tr>
-        ${data.collectorSummary
-          .map(
-            (c) => `
-          <tr>
-            <td>${c.collectorName}</td>
-            <td style="font-weight: bold; text-align: right;">${formatCurrency(c.receivedAmount)}</td>
-            <td>${c.transactionCount}</td>
-            <td>${c.clients.length}</td>
-            <td style="text-align: right;">${formatCurrency(c.jurosAmount)}</td>
-            <td style="text-align: right;">${formatCurrency(c.discountAmount)}</td>
-            <td class="small-text">${c.saleNumbers.length > 0 ? `#${c.saleNumbers.join(", #")}` : "-"}</td>
-          </tr>
-        `,
-          )
-          .join("")}
-      </table>
-
-      ${
-        data.payments.length > 0
-          ? `
-      <h3 class="section-title">Pagamentos</h3>
-      <table>
-        <tr>
-          <th>Data Pgto.</th>
-          <th>Cliente</th>
-          <th>Documento</th>
-          <th>Venda</th>
-          <th>Loja</th>
-          <th>Forma Pag.</th>
-          <th>Recebido</th>
-          <th>Total Pago (Hist.)</th>
-          <th>Desconto</th>
-          <th>Total Dívida</th>
-          <th>Pendente Atual</th>
-          <th>Cobrador</th>
-        </tr>
-        ${data.payments
-          .map(
-            (p) => `
-          <tr>
-            <td style="white-space: nowrap;">${formatDate(p.receivedDate)}</td>
-            <td>${p.client}${p.observacao ? `<div class="small-text">${textoHtml(p.observacao)}</div>` : ""}</td>
-            <td>${p.clientDocument}</td>
-            <td>${p.saleNumber ? `#${p.saleNumber}` : "Sem número"}</td>
-            <td>${p.store}</td>
-            <td>${formaPagamentoRotulo(p.paymentMethod)}</td>
-            <td style="font-weight: bold; text-align: right;">${formatCurrency(p.totalReceivedValue)}${p.paymentJuros > 0 ? `<div class="small-text" style="font-weight: normal;">juros ${formatCurrency(p.paymentJuros)}</div>` : ""}</td>
-            <td style="text-align: right;">${formatCurrency(p.totalPaidOnDebt)}</td>
-            <td style="text-align: right; color: #e67e22;">${p.paymentDiscount > 0 ? formatCurrency(p.paymentDiscount) : "-"}</td>
-            <td style="text-align: right;">${formatCurrency(p.totalDebt)}</td>
-            <td style="font-weight: bold; text-align: right; color: ${p.remainingDebt > 0 ? "#e74c3c" : "#2ecc71"};">${p.remainingDebt > 0 ? formatCurrency(p.remainingDebt) : "Quitado"}</td>
-            <td>${p.collector}</td>
-          </tr>
-        `,
-          )
-          .join("")}
-      </table>
-      
-      <div class="total-section">
-        <h3 style="margin-top: 0;">Totais Gerais</h3>
-        <div class="totals-grid">
-          <div class="totals-column">
-            <div class="total-row">
-              <span class="label">Pagamentos:</span>
-              <span class="value">${data.totalPayments}</span>
-            </div>
-            <div class="total-row">
-              <span class="label">Dívida Total dos Clientes:</span>
-              <span class="value">${formatCurrency(data.debtTotals.totalDebt)}</span>
-            </div>
-            <div class="total-row">
-              <span class="label">Já Pago pelos Clientes (Histórico):</span>
-              <span class="value">${formatCurrency(data.debtTotals.totalPaidOnDebt)}</span>
-            </div>
-          </div>
-          <div class="totals-column">
-            <div class="total-row">
-              <span class="label">Total Recebido${isRangeMode ? " no Período" : " no Dia"}:</span>
-              <span class="value">${formatCurrency(data.totalReceived)}</span>
-            </div>
-            <div class="total-row">
-              <span class="label">Juros (incluídos no total):</span>
-              <span class="value">${formatCurrency(data.totalPaymentJuros)}</span>
-            </div>
-            <div class="total-row">
-              <span class="label">Descontos dados:</span>
-              <span class="value">${formatCurrency(data.totalPaymentDiscount)}</span>
-            </div>
-            <div class="total-row">
-              <span class="label">Pendente Atual dos Clientes:</span>
-              <span class="value">${formatCurrency(data.debtTotals.remainingDebt)}</span>
-            </div>
-          </div>
-        </div>
-        <div class="total-row grand-total">
-          <span class="label">ARRECADAÇÃO LÍQUIDA:</span>
-          <span class="value">${formatCurrency(data.totalReceived)}</span>
-        </div>
-      </div>
-      `
-          : ""
-      }
-      
-      <div class="generated-info">
-        <strong>Relatório Gerado Automaticamente</strong><br>
-        Data de Geração: ${new Date().toLocaleString("pt-BR", {
-          timeZone: "America/Sao_Paulo",
-          year: "numeric",
-          month: "2-digit",
-          day: "2-digit",
-          hour: "2-digit",
-          minute: "2-digit",
-        })}<br>
-        Sistema de Gestão de Cobrança
-      </div>
-      
-        <div class="footer">
-          <p>Este relatório contém informações confidenciais da empresa.</p>
-          <p>Para dúvidas ou esclarecimentos, entre em contato com o setor financeiro.</p>
-        </div>
-      </div>
-    </body>
-    </html>
-  `;
 };
 
 export default DailyCashReport;
