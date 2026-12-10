@@ -27,6 +27,7 @@ import { useAuth } from "../../contexts/AuthContext";
 import { ClientGroup, ScheduledVisit } from "../../types";
 import {
   formatCurrency,
+  formatDate,
   calculateDaysSinceLastVisit,
 } from "../../utils/formatters";
 import ClientDetailModal from "./ClientDetailModal";
@@ -46,7 +47,8 @@ import {
   enderecoComNumero,
   localDaVisita,
 } from "../../utils/visitasPorLocal";
-import { useTravaDatasProgramadas } from "../../hooks/useTravaDatasProgramadas";
+import { useTravasAgendamento } from "../../hooks/useTravasAgendamento";
+import { liberacaoVigente, travasLiberadasPara } from "../../config/travasAgendamento";
 import { PAYABLE_STATUSES } from "../../types/status";
 import { parseAndNormalizeDate } from "../../filters/dates";
 import {
@@ -123,7 +125,12 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const { user } = useAuth();
   // Trava das Datas Programadas (Configurações): só para o próprio cobrador
   // externo; gestor agenda/remarca livre. O banco aplica o mesmo.
-  const { ligada: travaDatasProgramadas } = useTravaDatasProgramadas();
+  // `liberadaAte`: o gestor soltou as travas para visitas até essa data.
+  const {
+    datasProgramadas: travaDatasProgramadas,
+    liberadaAte,
+    recarregar: recarregarTravas,
+  } = useTravasAgendamento();
   const aplicaTravaDias =
     travaDatasProgramadas && user?.type === "collector";
 
@@ -1345,6 +1352,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         for (const client of selectedClientsData) {
           const visitDate =
             clientSchedules.get(client.document)?.date || dataPadrao;
+          if (travasLiberadasPara(visitDate, liberadaAte)) continue;
           const dias = diasProgramadosSeForaDoDia(
             visitDate,
             client.city,
@@ -1868,6 +1876,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   const handleOpenRescheduleModal = async (visit: ScheduledVisit) => {
     setSelectedVisitForReschedule(visit);
+    void recarregarTravas();
 
     // Buscar dados do cliente para obter cidade e bairro
     const clientData = await getClientDataForVisit(visit.clientDocument);
@@ -1926,8 +1935,12 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         rescheduleWarningCount,
       )
     : 0;
+  // "Liberar até uma data": vale a data da nova visita.
+  const remarcacaoLiberada = travasLiberadasPara(rescheduleDate, liberadaAte);
   const remarcaPorLimite =
-    !isentoReincidencia && precisaAutorizacaoRemarcacao(remarcacoesFeitas);
+    !isentoReincidencia &&
+    !remarcacaoLiberada &&
+    precisaAutorizacaoRemarcacao(remarcacoesFeitas);
   // Datas Programadas (trava ligada): cidade/bairro gravados na visita, os
   // mesmos que o banco usa em reagendar_visita; cai no cadastro do cliente
   // se a visita não tiver.
@@ -1937,7 +1950,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     ? selectedVisitForReschedule.clientNeighborhood
     : rescheduleClientData?.neighborhood;
   const diasProgramadosRemarcacao =
-    aplicaTravaDias && selectedVisitForReschedule && rescheduleDate
+    aplicaTravaDias &&
+    !remarcacaoLiberada &&
+    selectedVisitForReschedule &&
+    rescheduleDate
       ? diasProgramadosSeForaDoDia(
           rescheduleDate,
           cidadeRemarcacao,
@@ -3393,7 +3409,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   </strong>{" "}
                                   dia(s) {allowedDays.join(", ")} de cada mês
                                   {aplicaTravaDias &&
-                                    ". Fora desses dias, a remarcação vai para o gestor autorizar."}
+                                    (liberadaAte &&
+                                    liberacaoVigente(liberadaAte)
+                                      ? `. Até ${formatDate(liberadaAte)}, qualquer dia está liberado.`
+                                      : ". Fora desses dias, a remarcação vai para o gestor autorizar.")}
                                 </span>
                               </div>
                             )}

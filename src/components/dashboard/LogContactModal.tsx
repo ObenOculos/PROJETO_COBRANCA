@@ -32,6 +32,8 @@ import {
   isentoDaReincidencia,
   precisaAutorizacaoRemarcacao,
 } from "../../config/reincidencia";
+import { travasLiberadasPara } from "../../config/travasAgendamento";
+import { useTravasAgendamento } from "../../hooks/useTravasAgendamento";
 import {
   contarTentativasSemRetorno,
   pedirAutorizacaoRemarcacao,
@@ -299,6 +301,8 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
   // Item 83: clientes reincidentes (config/reincidencia.ts; gestor isento).
   // Remarcacao = a data escolhida empurra o agendamento que ja existe.
   const isento = isentoDaReincidencia(user?.type);
+  // "Liberar até uma data" (gestor): solta o limite para a data escolhida.
+  const { liberadaAte } = useTravasAgendamento();
   const ehRemarcacao =
     !!linkedVisit && (mode === "sem_contato" || reschedules);
   const remarcacoesFeitas = linkedVisit?.rescheduleCount ?? 0;
@@ -307,7 +311,10 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
       ? dataMaxRemarcacao(linkedVisit.scheduledDate)
       : undefined;
   const remarcacaoVaiAoGestor =
-    !isento && ehRemarcacao && precisaAutorizacaoRemarcacao(remarcacoesFeitas);
+    !isento &&
+    ehRemarcacao &&
+    !travasLiberadasPara(nextDate, liberadaAte) &&
+    precisaAutorizacaoRemarcacao(remarcacoesFeitas);
   // Depois de salvar uma tentativa sem retorno: 5 ou mais -> aviso antes de
   // fechar, com a opcao de reportar ao gestor.
   const [alertaTentativas, setAlertaTentativas] = useState<{

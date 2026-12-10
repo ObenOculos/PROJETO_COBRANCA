@@ -3369,6 +3369,10 @@ export type Database = {
         Args: { p_collector_id: string; p_cidade: string; p_uf?: string };
         Returns: Database["public"]["Tables"]["rota_saida_cobrador"]["Row"];
       };
+      travas_agendamento_liberadas: {
+        Args: { p_data: string };
+        Returns: boolean;
+      };
       definir_configuracao_sistema: {
         Args: { p_chave: string; p_valor: Json };
         Returns: Database["public"]["Tables"]["configuracoes_sistema"]["Row"];

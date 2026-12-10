@@ -39,7 +39,8 @@ export const resolveAllowedConfigs = (
  * cadastrados para a cidade/bairro do cliente, devolve esses dias (para a
  * mensagem); dentro deles, ou sem dia cadastrado, devolve null (livre).
  * Espelho de visita_fora_dia_programado (migration 20261207000001), sem a
- * chave liga/desliga, que fica com quem chama.
+ * chave liga/desliga e sem a liberação até uma data (config/travasAgendamento),
+ * que ficam com quem chama.
  */
 export const diasProgramadosSeForaDoDia = (
   date: string,
