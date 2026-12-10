@@ -2374,7 +2374,7 @@ Bairros neste dia: ${bairrosDoDia.join(", ")}`
                     ? "Salve o roteiro antes: o agendamento usa os dias salvos."
                     : regrasSalvas.length === 0
                       ? "Cadastre os dias do roteiro antes."
-                      : "Agenda os clientes com valor vencido (atrasados e sem visita) nos dias do roteiro"
+                      : "Põe as visitas nos dias do roteiro: só as atrasadas ou a carteira inteira"
                 }
                 className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-xl bg-green-600 px-3 py-2.5 text-sm font-semibold text-white hover:bg-green-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
