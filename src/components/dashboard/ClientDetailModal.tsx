@@ -73,6 +73,8 @@ import AcordoDetailModal from "./AcordoDetailModal";
 import LinhaDoTempoCliente from "./LinhaDoTempoCliente";
 import { PainelChequeFicha, SeloCheque } from "./SeloChequeFicha";
 import { useCondicaoCheque } from "../../hooks/useCondicaoCheque";
+import AvisoTopo from "../common/AvisoTopo";
+import { abrirPdfComNome } from "../../utils/abrirPdf";
 import { montarExtratoDivida } from "../../filters/extratoDivida";
 import {
   gerarExtratoDividaPdf,
@@ -830,6 +832,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Extrato da divida (02/12): para todos, quando ha algo em aberto.
   const mostrarExtrato = !!acordoAtivo || hasRealPendingValue;
   const [gerandoExtrato, setGerandoExtrato] = useState(false);
+  const [erroExtrato, setErroExtrato] = useState("");
   const gerarPdfExtrato = async () => {
     const extrato = montarExtratoDivida(
       { document: clientGroup.document, sales: clientSales },
@@ -845,19 +848,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const abrirExtrato = async () => {
     if (gerandoExtrato) return;
     setGerandoExtrato(true);
-    // Aba aberta ja no clique (antes do await): navegador bloqueia popup
-    // aberto depois. Sem aba (bloqueado/celular), baixa o arquivo.
-    const aba = window.open("", "_blank");
     try {
-      const pdf = await gerarPdfExtrato();
-      if (aba) {
-        aba.location.href = String(pdf.output("bloburl"));
-      } else {
-        pdf.save(nomeArquivoExtratoDivida(clientGroup.client));
-      }
+      await abrirPdfComNome(
+        nomeArquivoExtratoDivida(clientGroup.client),
+        async () => (await gerarPdfExtrato()).output("blob"),
+      );
     } catch (e) {
-      aba?.close();
       console.error("Falha ao gerar o extrato da dívida", e);
+      setErroExtrato("Não foi possível gerar o extrato. Tente de novo.");
     } finally {
       setGerandoExtrato(false);
     }
@@ -2288,6 +2286,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           onSuccess={handleGeneralEditSuccess}
         />
       )}
+
+      <AvisoTopo mensagem={erroExtrato} onFechar={() => setErroExtrato("")} />
 
       {/* Exceção do gestor: pago na loja atribuído direto (17/11). Sugere o
           dono da carteira das parcelas pagas. */}
