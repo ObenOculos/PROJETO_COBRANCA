@@ -938,21 +938,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     "Dezembro",
   ];
 
-  const monthNamesAbbr = [
-    "Jan",
-    "Fev",
-    "Mar",
-    "Abr",
-    "Mai",
-    "Jun",
-    "Jul",
-    "Ago",
-    "Set",
-    "Out",
-    "Nov",
-    "Dez",
-  ];
-
   const weekDays = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
 
   const groupsByDocument = useMemo(
@@ -2321,14 +2306,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 )}
               </div>
               <div className="p-2 sm:p-4">
-                <div className="flex items-center justify-between mb-4">
-                  <div className="flex-1">
+                {/* Celular: titulo e atrasadas em cima, mes na linha de baixo */}
+                <div className="flex flex-wrap items-center justify-between gap-y-2 mb-4">
+                  <div className="flex-1 min-w-0">
                     <h3 className="text-lg font-semibold text-gray-900 flex items-center">
-                      <Calendar className="h-5 w-5 mr-2 text-blue-600" />
-                      <div>
+                      <Calendar className="h-5 w-5 mr-2 flex-shrink-0 text-blue-600" />
+                      <div className="min-w-0">
                         <span>Agendando</span>
                         {collectorName && (
-                          <span className="block text-xs font-normal text-blue-500 -mt-1">
+                          <span className="block truncate text-xs font-normal text-blue-500 -mt-1">
                             para {collectorName}
                           </span>
                         )}
@@ -2338,15 +2324,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   {overdueVisits.length > 0 && (
                     <button
                       onClick={() => setShowOverdueNotificationModal(true)}
-                      className="mr-2 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700 transition-colors"
+                      className="sm:mr-2 flex-shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-red-600 text-white text-xs sm:text-sm font-semibold hover:bg-red-700 transition-colors"
                       title="Ver e reagendar as visitas atrasadas"
                     >
                       <AlertTriangle className="h-4 w-4" />
-                      <span className="hidden sm:inline">Atrasadas</span>
+                      <span>Atrasadas</span>
                       <span>{overdueVisits.length}</span>
                     </button>
                   )}
-                  <div className="flex items-center">
+                  <div className="flex w-full items-center justify-between sm:w-auto">
                     <button
                       onClick={() => navigateMonth("prev")}
                       className="p-2 hover:bg-gray-100 rounded-full transition-colors"
@@ -2354,12 +2340,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       <ChevronLeft className="h-5 w-5" />
                     </button>
                     <span className="text-sm font-medium min-w-[110px] text-center">
-                      <span className="hidden sm:inline">
-                        {monthNames[currentMonth.getMonth()]}
-                      </span>
-                      <span className="sm:hidden">
-                        {monthNamesAbbr[currentMonth.getMonth()]}
-                      </span>{" "}
+                      {monthNames[currentMonth.getMonth()]}{" "}
                       {currentMonth.getFullYear()}
                     </span>
                     <button
@@ -2672,15 +2653,20 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   </div>
                 </div>
 
-                {/* Clientes por cidade: toca para ver só a cidade, toca de
-                    novo para voltar a todas */}
+                {/* Clientes por cidade: toca para ver só a cidade (as outras
+                    somem), toca de novo para voltar a todas */}
                 {selectedDateCities.length > 0 && (
                   <div
                     className="flex flex-wrap gap-2 mb-4"
                     role="group"
                     aria-label="Filtrar por cidade"
                   >
-                    {selectedDateCities.map((c) => {
+                    {(activeVisitsCity === null
+                      ? selectedDateCities
+                      : selectedDateCities.filter(
+                          (c) => c.chave === activeVisitsCity,
+                        )
+                    ).map((c) => {
                       const ativa = c.chave === activeVisitsCity;
                       return (
                         <button
@@ -2713,10 +2699,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 )}
 
                 {/* Bairros da cidade escolhida: menores e mais claros que as
-                    cidades; no celular, uma linha so que rola de lado */}
+                    cidades */}
                 {selectedCityNeighborhoods.length > 1 && (
                   <div
-                    className="flex gap-1.5 -mt-2 mb-4 pb-1 overflow-x-auto sm:flex-wrap sm:overflow-visible"
+                    className="flex flex-wrap gap-1.5 -mt-2 mb-4"
                     role="group"
                     aria-label="Filtrar por bairro"
                   >
@@ -2735,7 +2721,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                               ? "Mostrar todos os bairros"
                               : `Ver só ${b.nome}`
                           }
-                          className={`inline-flex flex-shrink-0 items-center gap-1 px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
+                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-colors ${
                             ativo
                               ? "bg-blue-100 text-blue-800 font-semibold"
                               : "bg-gray-100 text-gray-600 hover:bg-gray-200"
