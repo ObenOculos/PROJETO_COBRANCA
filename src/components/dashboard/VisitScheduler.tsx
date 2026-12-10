@@ -38,7 +38,9 @@ import {
   resolveAllowedConfigs,
 } from "../../utils/visitScheduling";
 import {
+  chaveBairro,
   chaveCidade,
+  clientesPorBairro,
   clientesPorCidade,
   compararPorLocal,
   enderecoComNumero,
@@ -316,6 +318,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const [visitsSortOrder, setVisitsSortOrder] = useState<"asc" | "desc">("asc");
   // Cidade escolhida nas pilulas acima da lista (chaveCidade); null = todas.
   const [visitsCity, setVisitsCity] = useState<string | null>(null);
+  // Bairro dentro da cidade escolhida (chaveBairro); null = todos.
+  const [visitsNeighborhood, setVisitsNeighborhood] = useState<string | null>(
+    null,
+  );
 
   // Busca de agendados em TODAS as datas — sem ela o cobrador precisava
   // adivinhar o dia e abrir o calendario dia por dia ate achar o cliente.
@@ -899,6 +905,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setSelectedCalendarDate(date);
     setCurrentPage(1); // Reset paginação ao selecionar nova data
     setVisitsCity(null); // Cada dia tem as suas cidades
+    setVisitsNeighborhood(null);
   };
 
   // Função para navegar para o dia de uma visita atrasada
@@ -1018,8 +1025,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     ? visitsCity
     : null;
 
-  // Visitas da lista: as do dia, so da cidade escolhida quando houver.
-  const selectedDateVisits = useMemo(
+  // As do dia, so da cidade escolhida quando houver.
+  const selectedCityVisits = useMemo(
     () =>
       activeVisitsCity === null
         ? allSelectedDateVisits
@@ -1027,6 +1034,30 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             (v) => chaveCidade(v.local.cidade) === activeVisitsCity,
           ),
     [allSelectedDateVisits, activeVisitsCity],
+  );
+
+  const selectedCityNeighborhoods = useMemo(
+    () =>
+      activeVisitsCity === null ? [] : clientesPorBairro(selectedCityVisits),
+    [activeVisitsCity, selectedCityVisits],
+  );
+
+  // Com um bairro so nao ha o que filtrar (e as pilulas nem aparecem).
+  const activeVisitsNeighborhood =
+    selectedCityNeighborhoods.length > 1 &&
+    selectedCityNeighborhoods.some((b) => b.chave === visitsNeighborhood)
+      ? visitsNeighborhood
+      : null;
+
+  // Visitas da lista: cidade e, dentro dela, o bairro escolhido.
+  const selectedDateVisits = useMemo(
+    () =>
+      activeVisitsNeighborhood === null
+        ? selectedCityVisits
+        : selectedCityVisits.filter(
+            (v) => chaveBairro(v.local.bairro) === activeVisitsNeighborhood,
+          ),
+    [selectedCityVisits, activeVisitsNeighborhood],
   );
 
   // Paginação para visitas do dia selecionado
@@ -2656,6 +2687,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           key={c.chave}
                           onClick={() => {
                             setVisitsCity(ativa ? null : c.chave);
+                            setVisitsNeighborhood(null);
                             setCurrentPage(1);
                           }}
                           aria-pressed={ativa}
@@ -2674,6 +2706,45 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>{c.nome}</span>
                           {ativa && <X className="h-4 w-4" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Bairros da cidade escolhida: menores e mais claros que as
+                    cidades; no celular, uma linha so que rola de lado */}
+                {selectedCityNeighborhoods.length > 1 && (
+                  <div
+                    className="flex gap-1.5 -mt-2 mb-4 pb-1 overflow-x-auto sm:flex-wrap sm:overflow-visible"
+                    role="group"
+                    aria-label="Filtrar por bairro"
+                  >
+                    {selectedCityNeighborhoods.map((b) => {
+                      const ativo = b.chave === activeVisitsNeighborhood;
+                      return (
+                        <button
+                          key={b.chave}
+                          onClick={() => {
+                            setVisitsNeighborhood(ativo ? null : b.chave);
+                            setCurrentPage(1);
+                          }}
+                          aria-pressed={ativo}
+                          title={
+                            ativo
+                              ? "Mostrar todos os bairros"
+                              : `Ver só ${b.nome}`
+                          }
+                          className={`inline-flex flex-shrink-0 items-center gap-1 px-2.5 py-1.5 rounded-full text-xs whitespace-nowrap transition-colors ${
+                            ativo
+                              ? "bg-blue-100 text-blue-800 font-semibold"
+                              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                          }`}
+                        >
+                          <span className="font-semibold">{b.clientes}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{b.nome}</span>
+                          {ativo && <X className="h-3 w-3" />}
                         </button>
                       );
                     })}

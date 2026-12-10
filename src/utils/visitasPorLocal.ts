@@ -48,6 +48,9 @@ export const enderecoComNumero = ({ endereco, numero }: LocalVisita): string => 
 /** Cidade sem acento/maiuscula: "CRATEUS" e "Crateús" sao a mesma. */
 export const chaveCidade = (cidade: string) => chaveMunicipio(cidade);
 
+/** Bairro com a mesma regra da cidade ("CENTRO" = "Centro"). */
+export const chaveBairro = (bairro: string) => chaveMunicipio(bairro);
+
 /** Alfabetica sem acento/maiuscula, "Rua 2" antes de "Rua 10"; vazio no fim. */
 const compararTexto = (a: string, b: string): number => {
   const ka = chaveMunicipio(a);
@@ -63,30 +66,41 @@ export const compararPorLocal = (a: LocalVisita, b: LocalVisita): number =>
   compararTexto(a.endereco, b.endereco) ||
   compararTexto(a.numero, b.numero);
 
-export interface CidadeDoDia {
+export interface LocalDoDia {
   chave: string;
   nome: string;
   clientes: number;
 }
 
-/** Clientes (distintos) por cidade, da que tem mais para a que tem menos. */
-export const clientesPorCidade = (
-  visitas: { clientDocument: string; local: LocalVisita }[],
-): CidadeDoDia[] => {
-  const porCidade = new Map<string, { nome: string; docs: Set<string> }>();
+type VisitaComLocal = { clientDocument: string; local: LocalVisita };
+
+/** Clientes (distintos) por lugar, do que tem mais para o que tem menos. */
+const contarClientes = (
+  visitas: VisitaComLocal[],
+  lugar: (local: LocalVisita) => string,
+  semNome: string,
+): LocalDoDia[] => {
+  const porLugar = new Map<string, { nome: string; docs: Set<string> }>();
   visitas.forEach(({ clientDocument, local }) => {
-    const chave = chaveCidade(local.cidade);
-    const atual = porCidade.get(chave);
+    const chave = chaveMunicipio(lugar(local));
+    const atual = porLugar.get(chave);
     if (atual) atual.docs.add(clientDocument);
     else
-      porCidade.set(chave, {
-        nome: chave ? local.cidade.trim() : "Sem cidade",
+      porLugar.set(chave, {
+        nome: chave ? lugar(local).trim() : semNome,
         docs: new Set([clientDocument]),
       });
   });
-  return [...porCidade]
+  return [...porLugar]
     .map(([chave, { nome, docs }]) => ({ chave, nome, clientes: docs.size }))
     .sort(
       (a, b) => b.clientes - a.clientes || a.nome.localeCompare(b.nome, "pt-BR"),
     );
 };
+
+export const clientesPorCidade = (visitas: VisitaComLocal[]) =>
+  contarClientes(visitas, (l) => l.cidade, "Sem cidade");
+
+/** Passe so as visitas de uma cidade: "Centro" existe em quase todas. */
+export const clientesPorBairro = (visitas: VisitaComLocal[]) =>
+  contarClientes(visitas, (l) => l.bairro, "Sem bairro");
