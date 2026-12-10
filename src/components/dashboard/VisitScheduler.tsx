@@ -15,24 +15,21 @@ import {
   Eye,
   ChevronLeft,
   ChevronRight,
-  CalendarDays,
   Filter,
   RefreshCw,
   Users,
   User,
-  MapPinIcon,
   ArrowUpDown,
   Info,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
-import { ScheduledVisit } from "../../types";
+import { ClientGroup, ScheduledVisit } from "../../types";
 import {
   formatCurrency,
   calculateDaysSinceLastVisit,
 } from "../../utils/formatters";
 import ClientDetailModal from "./ClientDetailModal";
-import { DateValidationModal } from "../common/DateValidationModal";
 import ConfirmationModal from "../common/ConfirmationModal";
 import Pagination from "../common/Pagination";
 import {
@@ -57,7 +54,11 @@ import {
 } from "../../filters/clientStatus";
 import { SaldoAberto } from "../common/SaldoAberto";
 import { documentoCombina } from "../../filters/documento";
-import { VISIT_OUTCOMES, exactVisitOutcome } from "../../config/visitOutcomes";
+import {
+  VISIT_OUTCOMES,
+  exactVisitOutcome,
+  visitReleaseSituacao,
+} from "../../config/visitOutcomes";
 import {
   visitStatusLabel,
   isVisitOverdue,
@@ -66,9 +67,10 @@ import {
   todayLocalStr,
 } from "../../config/visitStatus";
 import {
-  RESCHEDULE_REASONS,
   buildRescheduleNotes,
   countPriorReschedules,
+  notasComMotivoLegivel,
+  rescheduleReasonsForChannel,
 } from "../../config/rescheduleReasons";
 import {
   dataMaxRemarcacao,
@@ -76,6 +78,13 @@ import {
   precisaAutorizacaoRemarcacao,
 } from "../../config/reincidencia";
 import { pedirAutorizacaoRemarcacao } from "../../utils/casosGestor";
+
+const localDoCliente = (c: ClientGroup) => ({
+  cidade: c.city || "",
+  bairro: c.neighborhood || "",
+  endereco: c.address || "",
+  numero: c.number || "",
+});
 
 // Visitas por pagina na lista de atrasadas.
 const OVERDUE_PER_PAGE = 10;
@@ -102,7 +111,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     requestVisitCancellation,
     rescheduleVisit,
     refreshData,
-    isOnline,
     users, // Get users from context
     fetchScheduledVisits, // Add fetchScheduledVisits
     allowedVisitDates, // Add allowedVisitDates
@@ -131,17 +139,17 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     return collector?.name || null;
   }, [effectiveCollectorId, users]);
 
-  const getLocalDate = () => {
-    const today = new Date();
-    // Garantir que pegamos a data local, não UTC
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, "0");
-    const day = String(today.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
+  const getLocalDate = () => todayLocalStr();
+
+  const ehDomingo = (data: string) => {
+    const [year, month, day] = data.split("-").map(Number);
+    return new Date(year, month - 1, day).getDay() === 0;
   };
 
   const getDefaultTime = () => {
     const now = new Date();
+    // Depois das 23h, "daqui a 1 hora" ja seria 00h do mesmo dia (passado).
+    if (now.getHours() >= 23) return "23:59";
     now.setHours(now.getHours() + 1);
     const hours = String(now.getHours()).padStart(2, "0");
     const minutes = String(now.getMinutes()).padStart(2, "0");
@@ -150,12 +158,16 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   const [selectedDate, setSelectedDate] = useState<string>(getLocalDate());
 
-  const [selectedTime] = useState<string>(getDefaultTime());
+  // Data sugerida para agendar: o dia aberto no calendario, nunca um passado
+  // (dia antigo aberto, ou app ligado desde ontem).
+  const dataPadrao =
+    selectedDate < getLocalDate() ? getLocalDate() : selectedDate;
+
+  const selectedTime = getDefaultTime();
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [selectedClients, setSelectedClients] = useState<Set<string>>(
     new Set(),
   );
-  const [isAllSelected, setIsAllSelected] = useState(false);
   const [clientSchedules, setClientSchedules] = useState<
     Map<string, { date: string; time: string }>
   >(new Map());
@@ -218,7 +230,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   // Estados para ordenação
   const [sortField, setSortField] = useState<
     "cliente" | "valor" | "cidade" | null
-  >(null);
+  >("cidade");
   const [sortDirection, setSortDirection] = useState<"asc" | "desc">("asc");
 
   // Função para lidar com ordenação
@@ -257,10 +269,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     useState(false);
   const [selectedVisitForNotFound, setSelectedVisitForNotFound] =
     useState<ScheduledVisit | null>(null);
-  const [showPaymentQuestionModal, setShowPaymentQuestionModal] =
-    useState(false);
-  const [selectedVisitForPayment, setSelectedVisitForPayment] =
-    useState<ScheduledVisit | null>(null);
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduleTime, setRescheduleTime] = useState("");
   // Chave do motivo (config/rescheduleReasons). Obrigatório para reagendar.
@@ -275,16 +283,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     showCustomNotFoundObservationInput,
     setShowCustomNotFoundObservationInput,
   ] = useState(false);
-  const [showDateValidationModal, setShowDateValidationModal] = useState(false);
-  const [dateValidationMessage, setDateValidationMessage] = useState("");
-  const [showTimeWarningModal, setShowTimeWarningModal] = useState(false);
-  const [timeWarningData, setTimeWarningData] = useState<{
-    clientDocument: string;
-    selectedTime: string;
-    suggestedTime: string;
-    previousTime: string;
-  } | null>(null);
-
   // Estado para rastrear visitas que caem no domingo
   const [sundayVisits, setSundayVisits] = useState<Set<string>>(new Set());
 
@@ -362,9 +360,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       showCompletedModal ||
       showNotFoundConfirmModal ||
       showNotFoundObservationModal ||
-      showPaymentQuestionModal ||
-      showTimeWarningModal ||
-      showDateValidationModal ||
       showOverdueNotificationModal;
 
     if (anyModalOpen) {
@@ -391,9 +386,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     showCompletedModal,
     showNotFoundConfirmModal,
     showNotFoundObservationModal,
-    showPaymentQuestionModal,
-    showTimeWarningModal,
-    showDateValidationModal,
     showOverdueNotificationModal,
   ]);
 
@@ -415,20 +407,17 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     };
   }, [showScheduleModal]);
 
-  // Adicionado para buscar visitas ao navegar entre os meses
+  // Visitas novas do servidor ao abrir a agenda. So na abertura: a carga traz
+  // todas as datas, entao trocar de mes baixava tudo de novo sem precisar.
   useEffect(() => {
     const debounceFetch = setTimeout(() => {
-      if (user) {
-        // Força a busca de visitas para o mês/ano que está sendo visualizado
-        // Assumindo que fetchScheduledVisits pode ser otimizado no futuro para aceitar um range
-        fetchScheduledVisits(false);
-      }
-    }, 500); // Debounce de 500ms para evitar buscas excessivas
+      if (user) fetchScheduledVisits(false);
+    }, 500);
 
     return () => {
       clearTimeout(debounceFetch);
     };
-  }, [currentMonth, user, fetchScheduledVisits]);
+  }, [user, fetchScheduledVisits]);
 
   const baseFilteredClients = React.useMemo(() => {
     if (!effectiveCollectorId) return [];
@@ -436,7 +425,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     const clientGroups = getClientGroups(effectiveCollectorId);
 
     const activeVisits = getVisitsByCollector(effectiveCollectorId).filter(
-      (visit) => visit.status === "agendada",
+      (visit) =>
+        // pending_sync = agendada sem internet, ainda nao enviada.
+        visit.status === "agendada" || visit.status === "pending_sync",
     );
     const activeClientDocuments = new Set(
       activeVisits.map((visit) => visit.clientDocument),
@@ -648,7 +639,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             result = a.pendingValue - b.pendingValue;
             break;
           case "cidade":
-            result = a.city.localeCompare(b.city);
+            result = compararPorLocal(localDoCliente(a), localDoCliente(b));
             break;
           default:
             result = 0;
@@ -678,37 +669,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   }, [searchTerm, filters]);
 
   // Obter visitas organizadas por data
-  const { upcomingVisits, allVisits } = React.useMemo(() => {
-    if (!effectiveCollectorId)
-      return {
-        upcomingVisits: [],
-        allVisits: [],
-      };
+  const allVisits = React.useMemo(() => {
+    if (!effectiveCollectorId) return [];
 
-    // Usar a mesma lógica de data local
-    const today = new Date();
-    const year = today.getFullYear();
-    const month = String(today.getMonth() + 1).padStart(2, "0");
-    const day = String(today.getDate()).padStart(2, "0");
-    const todayStr = `${year}-${month}-${day}`;
     const visits = getVisitsByCollector(effectiveCollectorId);
-
-    const upcomingVisits = visits
-      .filter((visit) => {
-        // Filtrar apenas visitas futuras (não incluir hoje)
-        return visit.scheduledDate > todayStr;
-      })
-      .sort((a, b) => {
-        const dateA = new Date(
-          `${a.scheduledDate} ${a.scheduledTime || "00:00"}`,
-        );
-        const dateB = new Date(
-          `${b.scheduledDate} ${b.scheduledTime || "00:00"}`,
-        );
-        return dateA.getTime() - dateB.getTime();
-      });
-
-    const allVisits = [...visits].sort((a, b) => {
+    return [...visits].sort((a, b) => {
       const dateA = new Date(
         `${a.scheduledDate} ${a.scheduledTime || "00:00"}`,
       );
@@ -717,37 +682,40 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       );
       return dateA.getTime() - dateB.getTime();
     });
-
-    return { upcomingVisits, allVisits };
-  }, [user, getVisitsByCollector, scheduledVisits]);
+  }, [effectiveCollectorId, getVisitsByCollector]);
 
   // Visitas atrasadas (regra unica em config/visitStatus). Derivada das
   // visitas, entao quem e reagendado sai da lista sozinho.
   const overdueVisits = useMemo(
-    () => allVisits.filter((visit) => isVisitOverdue(visit)),
-    [allVisits],
+    () =>
+      allVisits
+        .filter((visit) => isVisitOverdue(visit))
+        .map((visit) => ({
+          ...visit,
+          local: localDaVisita(visit, clientDataCache.get(visit.clientDocument)),
+        })),
+    [allVisits, clientDataCache],
   );
 
+  // Mesma regra de cidade das pilulas do dia (sem acento/maiuscula).
   const overdueCities = useMemo(
     () =>
-      Array.from(
-        new Set(
-          overdueVisits.map((v) => (v.clientCity || "").trim()).filter(Boolean),
-        ),
-      ).sort((a, b) => a.localeCompare(b, "pt-BR")),
+      clientesPorCidade(overdueVisits)
+        .filter((c) => c.chave)
+        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
     [overdueVisits],
   );
 
   const filteredOverdueVisits = useMemo(() => {
     const term = overdueSearch.trim().toLocaleLowerCase("pt-BR");
     const list = overdueVisits.filter((v) => {
-      if (overdueCity && (v.clientCity || "").trim() !== overdueCity) {
+      if (overdueCity && chaveCidade(v.local.cidade) !== overdueCity) {
         return false;
       }
       if (!term) return true;
       return (
         documentoCombina(v.clientDocument, term) ||
-        [v.clientName, v.clientNeighborhood, v.clientCity]
+        [v.clientName, v.local.bairro, v.local.cidade]
           .filter(Boolean)
           .some((s) => String(s).toLocaleLowerCase("pt-BR").includes(term))
       );
@@ -765,14 +733,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         );
       }
       if (overdueSortBy === "cidade") {
-        return (
-          (a.clientCity || "").localeCompare(b.clientCity || "", "pt-BR") ||
-          (a.clientNeighborhood || "").localeCompare(
-            b.clientNeighborhood || "",
-            "pt-BR",
-          ) ||
-          byDelay(a, b)
-        );
+        return compararPorLocal(a.local, b.local) || byDelay(a, b);
       }
       return byDelay(a, b);
     });
@@ -780,7 +741,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   // A cidade escolhida pode sumir da lista (todas dela reagendadas).
   useEffect(() => {
-    if (overdueCity && !overdueCities.includes(overdueCity)) {
+    if (overdueCity && !overdueCities.some((c) => c.chave === overdueCity)) {
       setOverdueCity("");
     }
   }, [overdueCity, overdueCities]);
@@ -863,10 +824,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       onlyNew: false,
     });
     setSearchTerm("");
-    setSelectedClients(new Set());
-    setClientSchedules(new Map());
-    setSundayVisits(new Set());
-    setIsAllSelected(false);
   };
 
   // Reset pagination when filters change
@@ -932,14 +889,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     });
   };
 
+  // Sempre a partir do dia 1: num dia 31, "mes + 1" pulava o mes seguinte.
   const navigateMonth = (direction: "prev" | "next") => {
-    const newMonth = new Date(currentMonth);
-    if (direction === "prev") {
-      newMonth.setMonth(newMonth.getMonth() - 1);
-    } else {
-      newMonth.setMonth(newMonth.getMonth() + 1);
-    }
-    setCurrentMonth(newMonth);
+    const passo = direction === "prev" ? -1 : 1;
+    setCurrentMonth((m) => new Date(m.getFullYear(), m.getMonth() + passo, 1));
   };
 
   const selectDate = (date: Date) => {
@@ -1245,7 +1198,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
     for (const client of selectedClientsData) {
       const clientSchedule = clientSchedules.get(client.document);
-      const visitDate = clientSchedule?.date || selectedDate;
+      const visitDate = clientSchedule?.date || dataPadrao;
 
       // Procurar por visitas agendadas para este cliente na mesma data
       const existingVisits = scheduledVisits.filter(
@@ -1292,6 +1245,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   // Função auxiliar para processar agendamento com conflito já confirmado
   const continueWithScheduling = async () => {
+    setShowConflictModal(false);
+    setConflictData([]);
     await executeScheduling();
   };
 
@@ -1314,6 +1269,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     }
   };
 
+  // Data recusada: volta para a confirmacao, com os clientes ainda marcados,
+  // em vez de fechar tudo e so avisar.
+  const recusarAgendamento = (mensagem: string) => {
+    triggerNotification(mensagem, "error");
+    setModalStep("confirmation");
+    setShowScheduleModal(true);
+  };
+
   const executeScheduling = async () => {
     try {
       // ========== VALIDAÇÃO 2: DATAS INVÁLIDAS ==========
@@ -1322,7 +1285,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
       for (const client of selectedClientsData) {
         const clientSchedule = clientSchedules.get(client.document);
-        const visitDate = clientSchedule?.date || selectedDate;
+        const visitDate = clientSchedule?.date || dataPadrao;
 
         if (!isValidDate(visitDate)) {
           invalidDates.push(`${client.client}: ${visitDate}`);
@@ -1331,9 +1294,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
       if (invalidDates.length > 0) {
         const invalidList = invalidDates.join("\n");
-        triggerNotification(
+        recusarAgendamento(
           `❌ Erro: As seguintes datas são inválidas:\n${invalidList}`,
-          "error",
         );
         return;
       }
@@ -1344,7 +1306,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
       for (const client of selectedClientsData) {
         const clientSchedule = clientSchedules.get(client.document);
-        const visitDate = clientSchedule?.date || selectedDate;
+        const visitDate = clientSchedule?.date || dataPadrao;
 
         if (visitDate < today) {
           pastDates.push(`${client.client}: ${visitDate}`);
@@ -1353,9 +1315,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
       if (pastDates.length > 0) {
         const pastList = pastDates.join("\n");
-        triggerNotification(
+        recusarAgendamento(
           `❌ Erro: Não é possível agendar visitas para datas passadas:\n${pastList}`,
-          "error",
         );
         return;
       }
@@ -1367,7 +1328,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         const foraDoDia: string[] = [];
         for (const client of selectedClientsData) {
           const visitDate =
-            clientSchedules.get(client.document)?.date || selectedDate;
+            clientSchedules.get(client.document)?.date || dataPadrao;
           const dias = diasProgramadosSeForaDoDia(
             visitDate,
             client.city,
@@ -1382,9 +1343,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           }
         }
         if (foraDoDia.length > 0) {
-          triggerNotification(
+          recusarAgendamento(
             `❌ Fora das datas programadas:\n${foraDoDia.join("\n")}`,
-            "error",
           );
           return;
         }
@@ -1408,7 +1368,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
           // Usar data e hora específicas do cliente
           const clientSchedule = clientSchedules.get(client.document);
-          const visitDate = clientSchedule?.date || selectedDate;
+          const visitDate = clientSchedule?.date || dataPadrao;
           const visitTime = clientSchedule?.time || selectedTime;
 
           // ========== VALIDAÇÃO: HORA VÁLIDA ==========
@@ -1478,6 +1438,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       // Limpar seleções
       setSelectedClients(new Set());
       setClientSchedules(new Map());
+      setSundayVisits(new Set());
       setNotes("");
       clearAllFilters();
       setCurrentPage(1);
@@ -1515,7 +1476,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   const handleScheduleMultipleVisits = async () => {
     if (selectedClients.size === 0 || !effectiveCollectorId) {
-      alert("Selecione pelo menos um cliente para agendar as visitas");
+      triggerNotification("Selecione pelo menos um cliente para agendar as visitas", "error");
       return;
     }
 
@@ -1540,13 +1501,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           );
           setGeneralScheduleDate(mostFrequentDate);
         } else {
-          setGeneralScheduleDate(selectedDate);
+          setGeneralScheduleDate(dataPadrao);
         }
       } else {
-        setGeneralScheduleDate(selectedDate);
+        setGeneralScheduleDate(dataPadrao);
       }
     }
-  }, [modalStep, clientSchedules, selectedDate]);
+  }, [modalStep, clientSchedules, dataPadrao]);
 
   const handleGeneralDateChange = (newDate: string) => {
     setGeneralScheduleDate(newDate);
@@ -1583,26 +1544,21 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   ) => {
     try {
       await updateVisitStatus(visitId, newStatus, visitNotes);
-      // Find the updated visit from the scheduledVisits state
-      const updatedVisit = scheduledVisits.find((v) => v.id === visitId);
-      if (updatedVisit) {
-        triggerNotification(
-          `Visita marcada como ${getStatusLabel(updatedVisit)}`,
-          "success",
-        );
-      } else {
-        triggerNotification(
-          `Visita marcada como ${newStatus}`, // Fallback if visit not found
-          "success",
-        );
-      }
+      triggerNotification(
+        `Visita marcada como ${visitStatusLabel(newStatus)}.${
+          visitReleaseSituacao(newStatus, visitNotes)
+            ? " O cliente saiu da carteira e voltou para o gerente redistribuir."
+            : ""
+        }`,
+        "success",
+      );
       // Sem refreshData: updateVisitStatus ja atualiza a visita no estado
       // local e, quando o desfecho libera o cliente da carteira, tambem a
       // carteira (user_id/situacao) -- ver CollectionContext. Nada mais muda.
       // Recarregar tudo custava a carteira inteira de novo (item 65).
     } catch (error) {
       console.error("Erro ao atualizar status da visita:", error);
-      alert("Erro ao atualizar status da visita");
+      triggerNotification("Erro ao atualizar status da visita", "error");
     }
   };
 
@@ -1621,17 +1577,12 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     // Primeiro fechar o modal atual
     setShowCompletedModal(false);
 
-    // Buscar o ClientGroup completo para garantir que todos os dados estão disponíveis para o modal
+    // Ficha do cliente para receber o pagamento. Quem ja quitou nao esta na
+    // memoria: a visita e concluida do mesmo jeito, so nao abre a ficha.
     const allClientGroups = getClientGroups();
     const clientGroup = allClientGroups.find(
       (cg) => cg.document === selectedVisitForCompletion.clientDocument,
     );
-
-    if (!clientGroup) {
-      alert("Erro: dados do cliente não encontrados.");
-      setSelectedVisitForCompletion(null);
-      return;
-    }
 
     let shouldUpdateStatus = true; // Flag to control status update
 
@@ -1639,8 +1590,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
     // Abrir modal do cliente imediatamente
     if (outcome?.key === "pagou_tudo" || outcome?.key === "pagou_parcial") {
-      setSelectedClientForModal(clientGroup); // Passar o objeto ClientGroup completo
-      setShowClientModal(true);
+      if (clientGroup) {
+        setSelectedClientForModal(clientGroup); // Passar o objeto ClientGroup completo
+        setShowClientModal(true);
+      }
     } else if (
       outcome?.key === "agendou_pagamento" ||
       outcome?.key === "ausente"
@@ -1662,21 +1615,24 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           if (outcome?.releasesTo) {
             // Desfecho terminal: o cliente saiu da carteira. Avisa com o motivo
             // (a notificacao padrao de "visita realizada" nao deixaria claro
-            // por que o cliente sumiu da lista) e recarrega para refletir.
+            // por que o cliente sumiu da lista). Sem refreshData:
+            // updateVisitStatus ja tira o cliente da carteira no estado local.
             triggerNotification(
-              `${clientGroup.client} saiu da sua carteira (${outcome.releasesTo}) e voltou para o gerente redistribuir.`,
+              `${visitToComplete.clientName} saiu da sua carteira (${outcome.releasesTo}) e voltou para o gerente redistribuir.`,
               "success",
             );
-            if (isOnline) await refreshData();
           } else {
             triggerNotification(
-              `Visita marcada como ${getStatusLabel(visitToComplete)}`,
+              `Visita marcada como ${visitStatusLabel("realizada")}`,
               "success",
             );
           }
         } catch (error) {
           console.error("Erro ao atualizar status da visita:", error);
-          // Não mostrar alert para não interromper o fluxo do usuário
+          triggerNotification(
+            `A visita de ${visitToComplete.clientName} não foi salva. Tente de novo.`,
+            "error",
+          );
         }
       }, 100);
     }
@@ -1713,46 +1669,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       setCustomNotFoundObservation("");
       setShowCustomNotFoundObservationInput(false);
     }
-  };
-
-  // Função para quando cliente fez pagamento
-  const handleClientMadePayment = async () => {
-    setShowPaymentQuestionModal(false);
-    if (selectedVisitForPayment) {
-      // Buscar dados do cliente para abrir modal de pagamento
-      const clientData = await getClientDataForVisit(
-        selectedVisitForPayment.clientDocument,
-      );
-      if (clientData) {
-        // Criar um ClientGroup mock para o modal de pagamento
-        const clientGroup = {
-          clientId: clientData.document,
-          client: clientData.name,
-          document: clientData.document,
-          phone: clientData.phone,
-          mobile: clientData.mobile,
-          address: clientData.address,
-          number: "",
-          neighborhood: clientData.neighborhood,
-          city: clientData.city,
-          state: "",
-          sales: [],
-          totalValue: clientData.totalPendingValue,
-          totalReceived: 0,
-          pendingValue: clientData.totalPendingValue,
-        };
-
-        setSelectedClientForModal(clientGroup);
-        setShowClientModal(true);
-      }
-    }
-    setSelectedVisitForPayment(null);
-  };
-
-  // Função para quando cliente não fez pagamento
-  const handleClientDidNotPay = () => {
-    setShowPaymentQuestionModal(false);
-    setSelectedVisitForPayment(null);
   };
 
   const getStatusLabel = (visit: ScheduledVisit) => {
@@ -1793,14 +1709,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       return "bg-orange-100 text-orange-800";
     }
 
-    // Verificar se é uma visita agendada pelo gerente
-    if (visit.status === "agendada" && visit.scheduled_by_manager_id) {
-      return "bg-yellow-100 text-yellow-800";
-    }
-
     // Verificar se é uma visita reagendada
     if (visit.status === "agendada" && (visit.rescheduleCount || 0) > 0) {
       return "bg-purple-100 text-purple-800";
+    }
+
+    // Verificar se é uma visita agendada pelo gerente
+    if (visit.status === "agendada" && visit.scheduled_by_manager_id) {
+      return "bg-yellow-100 text-yellow-800";
     }
 
     switch (visit.status) {
@@ -1823,6 +1739,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     }
   };
 
+  const notificationTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null,
+  );
   const triggerNotification = (
     message: string,
     type: "success" | "error" | "info" = "success",
@@ -1831,11 +1750,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setNotificationType(type);
     setShowNotification(true);
 
-    // Automatically hide after 5 seconds
-    setTimeout(() => {
-      setShowNotification(false);
-      setNotificationMessage("");
-    }, 5000);
+    // O aviso novo cancela o prazo do anterior, senao ele sumia antes da hora.
+    if (notificationTimerRef.current) clearTimeout(notificationTimerRef.current);
+    notificationTimerRef.current = setTimeout(
+      () => {
+        setShowNotification(false);
+        setNotificationMessage("");
+      },
+      type === "error" ? 8000 : 5000,
+    );
   };
 
   const formatSafeDate = (dateString: string) => {
@@ -1866,33 +1789,17 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     }
   };
 
-  const formatSafeDateTime = (dateString: string, timeString?: string) => {
-    try {
-      let date: Date;
+  // O horario vem do banco como HH:MM:SS.
+  const formatSafeDateTime = (dateString: string, timeString?: string) =>
+    timeString
+      ? `${formatSafeDate(dateString)} às ${timeString.slice(0, 5)}`
+      : formatSafeDate(dateString);
 
-      if (dateString.includes("-")) {
-        // Format YYYY-MM-DD
-        const [year, month, day] = dateString.split("-");
-        date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-      } else if (dateString.includes("/")) {
-        // Format DD/MM/YYYY (Brazilian format)
-        const [day, month, year] = dateString.split("/");
-        date = new Date(parseInt(year), parseInt(month) - 1, parseInt(day));
-      } else {
-        // Try to parse as is
-        date = new Date(dateString);
-      }
-
-      // Validate that the date is valid
-      if (isNaN(date.getTime())) {
-        return `${dateString} às ${timeString || "00:00"}`;
-      }
-
-      const dateFormatted = date.toLocaleDateString("pt-BR");
-      return `${dateFormatted} às ${timeString || "00:00"}`;
-    } catch {
-      return `${dateString} às ${timeString || "00:00"}`;
-    }
+  const textoLocal = (visit: ScheduledVisit) => {
+    const local = localDaVisita(visit, clientDataCache.get(visit.clientDocument));
+    return [enderecoComNumero(local), local.bairro, local.cidade]
+      .filter(Boolean)
+      .join(", ");
   };
 
   const handleRequestCancellation = (visit: ScheduledVisit) => {
@@ -1902,7 +1809,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   const handleConfirmCancellation = async () => {
     if (!selectedVisitForCancellation || !cancellationReason.trim()) {
-      alert("Por favor, informe o motivo do cancelamento");
+      triggerNotification("Por favor, informe o motivo do cancelamento", "error");
       return;
     }
 
@@ -1933,7 +1840,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       );
     } catch (error) {
       console.error("Erro ao solicitar cancelamento:", error);
-      alert("Erro ao solicitar cancelamento. Tente novamente.");
+      triggerNotification("Erro ao solicitar cancelamento. Tente novamente.", "error");
     }
   };
 
@@ -1950,28 +1857,28 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     const clientData = await getClientDataForVisit(visit.clientDocument);
     setRescheduleClientData(clientData);
 
-    let suggestedDate = getLocalDate();
+    // Visita de hoje: sugere a partir de amanha (sugerir o proprio dia deixava
+    // o cobrador "reagendando" para a mesma data).
+    const hoje = getLocalDate();
+    const inicio = new Date();
+    if (visit.scheduledDate === hoje) inicio.setDate(inicio.getDate() + 1);
 
-    // Verificar se existe data permitida configurada para esta cidade
-    if (clientData) {
-      const allowedDate = getNextAllowedVisitDate(
-        clientData.city,
-        clientData.neighborhood,
+    // Mesma cidade/bairro que a trava usa: o gravado na visita, senao o
+    // cadastro.
+    const suggestedDate =
+      getNextAllowedVisitDate(
+        visit.clientCity || clientData?.city || "",
+        visit.clientCity ? visit.clientNeighborhood : clientData?.neighborhood,
         allowedVisitDates,
         visit.collectorId,
-      );
-
-      if (allowedDate) {
-        suggestedDate = allowedDate;
-      }
-    }
+        inicio,
+      ) ?? todayLocalStr(inicio);
 
     setRescheduleDate(suggestedDate);
-
-    // Para visitas de hoje, usar hora atual + 1 hora; para outras visitas, manter o horário original
-    const isToday = visit.scheduledDate === getLocalDate();
     setRescheduleTime(
-      isToday ? getDefaultTime() : visit.scheduledTime || "09:00",
+      suggestedDate === hoje
+        ? getDefaultTime()
+        : visit.scheduledTime?.slice(0, 5) || "09:00",
     );
 
     setShowRescheduleModal(true);
@@ -2033,28 +1940,28 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const handleConfirmReschedule = async () => {
     if (isRescheduling) return;
     if (!selectedVisitForReschedule || !rescheduleDate || !rescheduleTime) {
-      alert("Por favor, selecione uma nova data e horário");
+      triggerNotification("Por favor, selecione uma nova data e horário", "error");
       return;
     }
     if (!rescheduleReason) {
-      alert("Por favor, selecione o motivo do reagendamento");
+      triggerNotification("Por favor, selecione o motivo do reagendamento", "error");
       return;
     }
 
     // Validar se a data não está no passado
     const today = getLocalDate();
     if (rescheduleDate < today) {
-      setDateValidationMessage(
+      triggerNotification(
         "Não é possível agendar visitas para datas passadas",
+        "error",
       );
-      setShowDateValidationModal(true);
       return;
     }
     if (maxDataRemarcacao && rescheduleDate > maxDataRemarcacao) {
-      setDateValidationMessage(
+      triggerNotification(
         `A nova data pode ir até ${maxDataRemarcacao.split("-").reverse().join("/")} (60 dias a partir do agendamento).`,
+        "error",
       );
-      setShowDateValidationModal(true);
       return;
     }
 
@@ -2101,10 +2008,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       // "Atualizando dados...") so deixava a UI parecendo um F5 sem motivo.
     } catch (error) {
       console.error("Erro ao reagendar visita:", error);
-      alert(
+      triggerNotification(
         error instanceof Error
           ? error.message
           : "Erro ao reagendar visita. Tente novamente.",
+        "error",
       );
     } finally {
       setIsRescheduling(false);
@@ -2153,112 +2061,51 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     }
   };
 
-  const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      const allClientDocuments = new Set(
-        availableClients.map((client) => client.document),
-      );
+  // Data que o cliente recebe ao ser marcado: a programada da cidade/bairro,
+  // senao a do dia aberto no calendario.
+  const dataInicialDoCliente = (client: {
+    city: string;
+    neighborhood: string;
+  }) =>
+    getNextAllowedVisitDate(
+      client.city,
+      client.neighborhood,
+      allowedVisitDates,
+      effectiveCollectorId,
+    ) || dataPadrao;
 
-      const newSundayVisits = new Set<string>();
+  const isAllSelected =
+    availableClients.length > 0 &&
+    availableClients.every((c) => selectedClients.has(c.document));
 
-      // Criar schedules com datas permitidas quando disponíveis
-      const allClientSchedules = new Map(
-        availableClients.map((client) => {
-          // Verificar se existe data permitida configurada
-          const allowedDate = getNextAllowedVisitDate(
-            client.city,
-            client.neighborhood,
-            allowedVisitDates,
-            effectiveCollectorId,
-          );
-
-          const scheduledDate = allowedDate || selectedDate;
-
-          // Verificar se cai em domingo
-          if (allowedDate) {
-            // Parsear data corretamente para evitar problemas de timezone
-            const [year, month, day] = allowedDate.split("-").map(Number);
-            const date = new Date(year, month - 1, day);
-            const dayOfWeek = date.getDay(); // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
-
-            if (dayOfWeek === 0) {
-              newSundayVisits.add(client.document);
-            }
-          }
-
-          return [client.document, { date: scheduledDate, time: selectedTime }];
-        }),
-      );
-
-      setSelectedClients(allClientDocuments);
-      setClientSchedules(allClientSchedules);
-      setSundayVisits(newSundayVisits);
-    } else {
-      setSelectedClients(new Set());
-      setClientSchedules(new Map());
-      setSundayVisits(new Set());
-    }
-    setIsAllSelected(checked);
-  };
-
-  const handleToggleClientSelection = (clientDocument: string) => {
+  // Marca/desmarca os clientes indicados; os demais ja escolhidos (outra
+  // busca ou filtro) continuam como estao.
+  const marcarClientes = (
+    clients: { document: string; city: string; neighborhood: string }[],
+    marcar: boolean,
+  ) => {
     const newSelection = new Set(selectedClients);
     const newSchedules = new Map(clientSchedules);
     const newSundayVisits = new Set(sundayVisits);
 
-    if (newSelection.has(clientDocument)) {
-      newSelection.delete(clientDocument);
-      newSchedules.delete(clientDocument);
-      newSundayVisits.delete(clientDocument);
-    } else {
-      newSelection.add(clientDocument);
-
-      // Buscar dados do cliente para obter cidade e bairro
-      const clientData = getClientGroups(effectiveCollectorId!).find(
-        (c) => c.document === clientDocument,
-      );
-
-      let scheduledDate = selectedCalendarDate
-        ? todayLocalStr(selectedCalendarDate)
-        : selectedDate;
-
-      // Verificar se existe data permitida configurada para esta cidade/bairro
-      if (clientData) {
-        const allowedDate = getNextAllowedVisitDate(
-          clientData.city,
-          clientData.neighborhood,
-          allowedVisitDates,
-          effectiveCollectorId,
-        );
-
-        if (allowedDate) {
-          scheduledDate = allowedDate;
-
-          // Verificar se a data cai em um domingo
-          // Parsear data corretamente para evitar problemas de timezone
-          const [year, month, day] = allowedDate.split("-").map(Number);
-          const date = new Date(year, month - 1, day);
-          const dayOfWeek = date.getDay(); // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
-
-          if (dayOfWeek === 0) {
-            newSundayVisits.add(clientDocument);
-          }
-        }
+    clients.forEach((client) => {
+      const doc = client.document;
+      if (!marcar) {
+        newSelection.delete(doc);
+        newSchedules.delete(doc);
+        newSundayVisits.delete(doc);
+        return;
       }
-
-      // Inicializar com data (permitida ou padrão) e hora padrão
-      newSchedules.set(clientDocument, {
-        date: scheduledDate,
-        time: selectedTime,
-      });
-    }
+      if (newSelection.has(doc)) return;
+      const date = dataInicialDoCliente(client);
+      newSelection.add(doc);
+      newSchedules.set(doc, { date, time: selectedTime });
+      if (ehDomingo(date)) newSundayVisits.add(doc);
+    });
 
     setSelectedClients(newSelection);
     setClientSchedules(newSchedules);
     setSundayVisits(newSundayVisits);
-
-    // Update isAllSelected based on the new selection
-    setIsAllSelected(newSelection.size === availableClients.length);
   };
 
   const getSelectedClientsData = () => {
@@ -2275,7 +2122,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   ) => {
     const newSchedules = new Map(clientSchedules);
     const currentSchedule = newSchedules.get(clientDocument) || {
-      date: selectedDate,
+      date: dataPadrao,
       time: selectedTime,
     };
 
@@ -2410,12 +2257,12 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
     return createPortal(
       <div
-        className={`fixed top-4 right-4 ${bgColor} text-white px-4 py-2 rounded-2xl shadow-lg z-50 flex items-center transition-all duration-300 transform ${
+        className={`fixed top-4 right-4 ${bgColor} text-white px-4 py-2 rounded-2xl shadow-lg z-[80] max-w-[calc(100vw-2rem)] sm:max-w-md flex items-center transition-all duration-300 transform ${
           show ? "translate-x-0 opacity-100" : "translate-x-full opacity-0"
         }`}
       >
-        {Icon && <Icon className="h-5 w-5 mr-2" />}
-        {message}
+        {Icon && <Icon className="h-5 w-5 mr-2 flex-shrink-0" />}
+        <span className="whitespace-pre-line">{message}</span>
       </div>,
       document.body,
     );
@@ -2896,10 +2743,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         <div
                           key={visit.id}
                           id={`visit-card-${visit.id}`}
-                          className={`bg-white rounded-2xl shadow-sm border overflow-hidden transition-shadow ${
+                          className={`rounded-2xl shadow-sm border overflow-hidden transition-shadow ${
                             visit.isOverdue
                               ? "border-red-300 bg-red-50"
-                              : "border-gray-200"
+                              : "border-gray-200 bg-white"
                           } ${
                             highlightedVisitId === visit.id
                               ? "ring-4 ring-blue-400"
@@ -3053,6 +2900,19 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                               )}
                             </div>
 
+                            {visit.status === "agendada" &&
+                              visit.cancellationRejectedBy && (
+                                <div className="mb-4 p-3 rounded-lg bg-amber-50 border border-amber-200 text-sm text-amber-800">
+                                  <strong>
+                                    O gestor recusou o cancelamento
+                                    {visit.cancellationRejectionReason
+                                      ? ":"
+                                      : "."}
+                                  </strong>{" "}
+                                  {visit.cancellationRejectionReason}
+                                </div>
+                              )}
+
                             {/* Actions: 2 x 2 no celular, uma linha na tela larga */}
                             {visit.status === "agendada" && (
                               <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
@@ -3094,7 +2954,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   Observações
                                 </p>
                                 <p className="text-sm text-gray-600 bg-gray-50 p-3 rounded-md italic whitespace-pre-line">
-                                  {visit.notes}
+                                  {notasComMotivoLegivel(visit.notes)}
                                 </p>
                               </div>
                             )}
@@ -3118,176 +2978,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
               </div>
             )}
 
-            {/* Próximas Visitas */}
-            {upcomingVisits.length > 0 && false && (
-              <div>
-                <h3 className="text-base lg:text-lg font-semibold text-gray-900 mb-4 flex items-center">
-                  <Calendar className="h-5 w-5 mr-2 text-gray-600" />
-                  Próximas Visitas ({upcomingVisits.length})
-                </h3>
-
-                <div className="space-y-3">
-                  {upcomingVisits.slice(0, 5).map((visit) => (
-                    <div
-                      key={visit.id}
-                      className="border border-gray-200 rounded-2xl p-3 lg:p-4 hover:shadow-md transition-shadow"
-                    >
-                      <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between space-y-3 lg:space-y-0">
-                        <div className="flex-1">
-                          <div className="flex flex-wrap items-center gap-2 mb-2">
-                            <button
-                              onClick={() => handleOpenClientModal(visit)}
-                              className="font-semibold text-blue-600 hover:text-blue-800 hover:underline"
-                            >
-                              {visit.clientName}
-                            </button>
-                            <span
-                              className={`px-2 py-1 rounded-full text-xs ${getStatusColor(visit)}`}
-                            >
-                              {getStatusLabel(visit)}
-                            </span>
-                          </div>
-
-                          <div className="text-sm text-gray-600 space-y-1">
-                            <div className="flex items-center">
-                              <Calendar className="h-4 w-4 mr-2" />
-                              {visit.status === "realizada" &&
-                              visit.dataVisitaRealizada
-                                ? `${formatSafeDateTime(visit.dataVisitaRealizada)} (Realizada)`
-                                : formatSafeDateTime(
-                                    visit.scheduledDate,
-                                    visit.scheduledTime,
-                                  )}
-                            </div>
-                            <div className="flex items-center">
-                              <MapPin className="h-4 w-4 mr-2" />
-                              {[
-                                visit.clientNeighborhood,
-                                visit.clientCity,
-                                visit.clientAddress,
-                              ]
-                                .filter(Boolean)
-                                .join(", ")}
-                            </div>
-                            {(visit.totalPendingValue ?? 0) > 0 && (
-                              <div className="flex items-center">
-                                <DollarSign className="h-4 w-4 mr-2" />
-                                Pendente:{" "}
-                                {formatCurrency(visit.totalPendingValue ?? 0)}
-                                {visit.overdueCount &&
-                                  visit.overdueCount > 0 && (
-                                    <span className="ml-2 text-red-600">
-                                      <AlertTriangle className="h-4 w-4 inline mr-1" />
-                                      {visit.overdueCount}{" "}
-                                      {visit.overdueCount === 1
-                                        ? "título"
-                                        : "títulos"}{" "}
-                                      em atraso
-                                    </span>
-                                  )}
-                              </div>
-                            )}
-                            {visit.notes && (
-                              <div className="text-gray-500 italic whitespace-pre-line">
-                                {visit.notes}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-
-                        {visit.status === "agendada" && (
-                          <div className="flex flex-col sm:flex-row space-y-2 sm:space-y-0 sm:space-x-2 lg:ml-4">
-                            <button
-                              onClick={() => handleMarkAsCompleted(visit)}
-                              className="px-3 py-2 bg-green-100 text-green-700 rounded-2xl text-sm hover:bg-green-200 transition-colors flex items-center justify-center"
-                            >
-                              Realizada
-                            </button>
-                            <button
-                              onClick={() => handleMarkAsNotFound(visit)}
-                              className="px-3 py-2 bg-orange-100 text-orange-700 rounded-2xl text-sm hover:bg-orange-200 transition-colors flex items-center justify-center"
-                            >
-                              Não Localizado
-                            </button>
-                            <button
-                              onClick={() => handleOpenRescheduleModal(visit)}
-                              className="px-3 py-2 bg-blue-100 text-blue-700 rounded-2xl text-sm hover:bg-blue-200 transition-colors flex items-center justify-center"
-                            >
-                              <RefreshCw className="h-4 w-4 mr-1" />
-                              Reagendar
-                            </button>
-                            {!visit.cancellationRejectedBy && (
-                              <button
-                                onClick={() => handleRequestCancellation(visit)}
-                                className="px-3 py-2 bg-red-100 text-red-700 rounded-2xl text-sm hover:bg-red-200 transition-colors flex items-center justify-center"
-                              >
-                                Cancelar Visita
-                              </button>
-                            )}
-                          </div>
-                        )}
-                        {visit.status === "cancelamento_solicitado" && (
-                          <div className="lg:ml-4 text-sm text-yellow-700 bg-yellow-50 px-3 py-2 rounded-2xl">
-                            <div className="font-medium">
-                              Cancelamento Solicitado
-                            </div>
-                            <div className="text-xs mt-1">
-                              Aguardando aprovação do gerente
-                            </div>
-                            {visit.cancellationRequestReason && (
-                              <div className="text-xs mt-1 italic">
-                                Motivo: {visit.cancellationRequestReason}
-                              </div>
-                            )}
-                          </div>
-                        )}
-                        {visit.cancellationRejectedBy &&
-                          visit.status === "agendada" && (
-                            <div className="lg:ml-4 text-sm text-red-700 bg-red-50 border border-red-200 px-3 py-2 rounded-2xl">
-                              <div className="font-medium">
-                                Cancelamento Rejeitado pelo Gerente
-                              </div>
-                              <div className="text-xs mt-1">
-                                A visita permanece agendada
-                              </div>
-                              {visit.cancellationRejectionReason && (
-                                <div className="text-xs mt-1 italic">
-                                  Motivo da rejeição:{" "}
-                                  {visit.cancellationRejectionReason}
-                                </div>
-                              )}
-                              {visit.cancellationRejectedAt && (
-                                <div className="text-xs mt-1 text-gray-600">
-                                  Rejeitado em:{" "}
-                                  {new Date(
-                                    visit.cancellationRejectedAt,
-                                  ).toLocaleDateString("pt-BR")}{" "}
-                                  às{" "}
-                                  {new Date(
-                                    visit.cancellationRejectedAt,
-                                  ).toLocaleTimeString("pt-BR", {
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                      </div>
-                    </div>
-                  ))}
-
-                  {upcomingVisits.length > 5 && (
-                    <div className="text-center py-2">
-                      <span className="text-sm text-gray-500">
-                        ... e mais {upcomingVisits.length - 5} visita
-                        {upcomingVisits.length - 5 !== 1 ? "s" : ""}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
@@ -3350,9 +3040,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         className="sm:w-48 px-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500"
                       >
                         <option value="">Todas as cidades</option>
-                        {overdueCities.map((city) => (
-                          <option key={city} value={city}>
-                            {city}
+                        {overdueCities.map((c) => (
+                          <option key={c.chave} value={c.chave}>
+                            {c.nome} ({c.clientes})
                           </option>
                         ))}
                       </select>
@@ -3401,8 +3091,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       {pagedOverdueVisits.map((visit) => {
                         const days = visitOverdueDays(visit);
                         const place = [
-                          visit.clientNeighborhood,
-                          visit.clientCity,
+                          visit.local.bairro,
+                          visit.local.cidade,
                         ]
                           .filter(Boolean)
                           .join(" - ");
@@ -3604,13 +3294,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     </div>
                     <div className="text-sm text-gray-600 mb-4">
                       <strong>Endereço:</strong>{" "}
-                      {[
-                        selectedVisitForReschedule.clientNeighborhood,
-                        selectedVisitForReschedule.clientCity,
-                        selectedVisitForReschedule.clientAddress,
-                      ]
-                        .filter(Boolean)
-                        .join(", ")}
+                      {textoLocal(selectedVisitForReschedule)}
                     </div>{" "}
                   </div>
 
@@ -3707,7 +3391,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       required
                     >
                       <option value="">Selecione o motivo...</option>
-                      {RESCHEDULE_REASONS.map((r) => (
+                      {rescheduleReasonsForChannel(
+                        selectedVisitForReschedule.channel ?? "presencial",
+                      ).map((r) => (
                         <option key={r.key} value={r.key}>
                           {r.label}
                         </option>
@@ -3935,17 +3621,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   </p>
                   <p className="text-gray-700 mb-4">
                     <strong>Endereço:</strong>{" "}
-                    {[
-                      selectedVisitForNotFound.clientNeighborhood,
-                      selectedVisitForNotFound.clientCity,
-                      selectedVisitForNotFound.clientAddress,
-                    ]
-                      .filter(Boolean)
-                      .join(", ")}
+                    {textoLocal(selectedVisitForNotFound)}
                   </p>
                   <p className="text-gray-700">
                     Tem certeza de que deseja marcar esta visita como{" "}
                     <strong>"Não Localizado"</strong>?
+                  </p>
+                  <p className="mt-2 text-sm font-semibold text-orange-600">
+                    O cliente sai da carteira e vai para a fila da Cobrança
+                    Interna. Se ele só não estava em casa, use Reagendar.
                   </p>
                 </div>
 
@@ -4093,127 +3777,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             document.body,
           )}
 
-        {/* Modal de Pergunta sobre Pagamento - Renderizado via Portal */}
-        {showPaymentQuestionModal &&
-          selectedVisitForPayment &&
-          createPortal(
-            <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full mx-4">
-                <div className="px-4 lg:px-6 py-4 border-b border-gray-200">
-                  <h3 className="text-lg font-semibold text-gray-900 flex items-center">
-                    <DollarSign className="h-5 w-5 mr-2 text-green-600" />
-                    Pagamento Realizado?
-                  </h3>
-                  <p className="text-sm text-gray-600 mt-1">
-                    Cliente: {selectedVisitForPayment.clientName}
-                  </p>
-                </div>
-
-                <div className="px-4 lg:px-6 py-6">
-                  <p className="text-gray-700 text-center mb-6">
-                    O cliente fez algum pagamento durante esta visita?
-                  </p>
-
-                  <div className="flex space-x-3">
-                    <button
-                      onClick={handleClientMadePayment}
-                      className="flex-1 px-4 py-3 bg-green-500 text-white rounded-2xl hover:bg-green-700 transition-colors font-medium flex items-center justify-center"
-                    >
-                      <CheckCircle className="h-4 w-4 mr-2" />
-                      Sim, fez pagamento
-                    </button>
-                    <button
-                      onClick={handleClientDidNotPay}
-                      className="flex-1 px-4 py-3 bg-gray-500 text-white rounded-2xl hover:bg-gray-700 transition-colors font-medium flex items-center justify-center"
-                    >
-                      <X className="h-4 w-4 mr-2" />
-                      Não fez pagamento
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )}
-
-        {showTimeWarningModal &&
-          timeWarningData &&
-          createPortal(
-            <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full">
-                <div className="p-6">
-                  <div className="flex items-center justify-between mb-4">
-                    <h3 className="text-lg font-semibold text-gray-900">
-                      Horário Inválido
-                    </h3>
-                    <button
-                      onClick={() => setShowTimeWarningModal(false)}
-                      className="text-gray-400 hover:text-gray-600 transition-colors"
-                    >
-                      <X size={24} />
-                    </button>
-                  </div>
-
-                  <div className="mb-6">
-                    <div className="flex items-center mb-3">
-                      <AlertTriangle className="w-5 h-5 text-amber-500 mr-2" />
-                      <p className="text-gray-700">
-                        Não é possível agendar para um horário no passado.
-                      </p>
-                    </div>
-
-                    <div className="bg-gray-50 rounded-2xl p-4 mb-4">
-                      <p className="text-sm text-gray-600 mb-2">
-                        <strong>Horário selecionado:</strong>{" "}
-                        {timeWarningData.selectedTime}
-                      </p>
-                      <p className="text-sm text-gray-600">
-                        <strong>Horário sugerido:</strong>{" "}
-                        {timeWarningData.suggestedTime}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-3">
-                    <button
-                      onClick={() => {
-                        updateClientSchedule(
-                          timeWarningData.clientDocument,
-                          "time",
-                          timeWarningData.suggestedTime,
-                        );
-                        setShowTimeWarningModal(false);
-                        setTimeWarningData(null);
-                      }}
-                      className="flex-1 bg-blue-600 text-white py-2 px-4 rounded-2xl hover:bg-blue-700 transition-colors"
-                    >
-                      Usar Horário Sugerido
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        // Reverter para o horário anterior
-                        if (timeWarningData.previousTime) {
-                          updateClientSchedule(
-                            timeWarningData.clientDocument,
-                            "time",
-                            timeWarningData.previousTime,
-                          );
-                        }
-                        setShowTimeWarningModal(false);
-                        setTimeWarningData(null);
-                      }}
-                      className="flex-1 bg-gray-200 text-gray-800 py-2 px-4 rounded-2xl hover:bg-gray-300 transition-colors"
-                    >
-                      Cancelar
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>,
-            document.body,
-          )}
-
         {/* Modal de Agendamento de Nova Visita - Renderizado via Portal */}
         {showScheduleModal &&
           createPortal(
@@ -4326,9 +3889,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   ? "bg-blue-600 text-white"
                                   : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"
                               }`}
-                              title="Ordenar por Cidade"
+                              title="Organizar por Cidade, Bairro e Endereço"
                             >
-                              <MapPinIcon className="h-4 w-4" />
+                              <Home className="h-4 w-4" />
                               {getSortIcon("cidade")}
                             </button>
                           </div>
@@ -4352,7 +3915,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   >
                                     {filters.city.length === 0
                                       ? "Todas as cidades"
-                                      : `${filters.city.length} cidades selecionadas`}
+                                      : `${filters.city.length} ${filters.city.length === 1 ? "cidade selecionada" : "cidades selecionadas"}`}
                                   </button>
                                   {showCityDropdown && (
                                     <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-xl sm:rounded-2xl shadow-lg max-h-60 overflow-y-auto">
@@ -4402,7 +3965,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   >
                                     {filters.neighborhood.length === 0
                                       ? "Todos os bairros"
-                                      : `${filters.neighborhood.length} bairros selecionados`}
+                                      : `${filters.neighborhood.length} ${filters.neighborhood.length === 1 ? "bairro selecionado" : "bairros selecionados"}`}
                                   </button>
                                   {showNeighborhoodDropdown && (
                                     <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-xl sm:rounded-2xl shadow-lg max-h-60 overflow-y-auto">
@@ -4590,197 +4153,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
                         {/* Lista de Clientes */}
                         <div className="space-y-6">
-                          {false && selectedClients.size > 0 && (
-                            <div
-                              id="clienteselecionadosdalistagem"
-                              className="bg-blue-50 border border-blue-200 rounded-2xl p-4"
-                            >
-                              <h4 className="font-semibold text-blue-900 mb-3 flex items-center">
-                                <CheckCircle className="h-4 w-4 mr-2" />
-                                Clientes Selecionados ({selectedClients.size})
-                              </h4>
-                              <div className="grid grid-cols-1 gap-3 max-h-95 overflow-y-auto">
-                                {availableClients
-                                  .filter((client) =>
-                                    selectedClients.has(client.document),
-                                  )
-                                  .map((client) => {
-                                    const schedule = clientSchedules.get(
-                                      client.document,
-                                    ) || {
-                                      date: "",
-                                      time: "",
-                                    };
-                                    return (
-                                      <div key={client.document}>
-                                        <div className="flex items-center justify-between mb-2">
-                                          <div>
-                                            <span className="font-medium text-gray-900">
-                                              {client.client}
-                                              {client.apelido && (
-                                                <span className="text-sm text-blue-600 ml-1">
-                                                  ({client.apelido})
-                                                </span>
-                                              )}
-                                            </span>
-                                            <span className="text-gray-500 ml-2">
-                                              ({client.document})
-                                            </span>
-                                          </div>
-                                          <div className="text-red-600 font-medium">
-                                            {formatCurrency(
-                                              client.pendingValue,
-                                            )}
-                                          </div>
-                                        </div>
-                                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                                          <div>
-                                            <label
-                                              htmlFor={`visit-date-${client.document}`}
-                                              className="block text-xs font-medium text-gray-600 mb-1"
-                                            >
-                                              Data da Visita
-                                            </label>
-                                            <SeletorData
-                                              campo
-                                              compacto
-                                              id={`visit-date-${client.document}`}
-                                              valor={schedule.date}
-                                              onChange={(v) =>
-                                                updateClientSchedule(
-                                                  client.document,
-                                                  "date",
-                                                  v,
-                                                )
-                                              }
-                                              min={getLocalDate()}
-                                              titulo="Data da visita"
-                                            />
-                                          </div>
-                                          <div>
-                                            <label
-                                              htmlFor={`visit-time-${client.document}`}
-                                              className="block text-xs font-medium text-gray-600 mb-1"
-                                            >
-                                              Horário
-                                            </label>
-                                            <div className="relative">
-                                              <Clock className="absolute left-2 top-1/2 transform -translate-y-1/2 h-3 w-3 text-gray-400" />
-                                              <input
-                                                id={`visit-time-${client.document}`}
-                                                name={`visit-time-${client.document}`}
-                                                type="time"
-                                                value={schedule.time}
-                                                onChange={(e) => {
-                                                  const selectedTime =
-                                                    e.target.value;
-                                                  updateClientSchedule(
-                                                    client.document,
-                                                    "time",
-                                                    selectedTime,
-                                                  );
-                                                  // Verificar se é um horário no passado
-                                                  const selectedDate =
-                                                    schedule.date;
-                                                  if (
-                                                    selectedDate &&
-                                                    selectedTime
-                                                  ) {
-                                                    const [year, month, day] =
-                                                      selectedDate.split("-");
-                                                    const [hours, minutes] =
-                                                      selectedTime.split(":");
-                                                    const selectedDateTime =
-                                                      new Date(
-                                                        parseInt(year),
-                                                        parseInt(month) - 1,
-                                                        parseInt(day),
-                                                        parseInt(hours),
-                                                        parseInt(minutes),
-                                                      );
-                                                    const now = new Date();
-                                                    if (
-                                                      selectedDateTime <= now
-                                                    ) {
-                                                      // Mostrar modal de aviso
-                                                      setTimeWarningData({
-                                                        clientDocument:
-                                                          client.document,
-                                                        selectedTime:
-                                                          selectedTime,
-                                                        suggestedTime: "",
-                                                        previousTime: "",
-                                                      });
-                                                      setShowTimeWarningModal(
-                                                        true,
-                                                      );
-                                                    }
-                                                  }
-                                                }}
-                                                className="w-full pl-7 pr-2 py-1.5 text-sm border border-gray-300 rounded-2xl focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
-                                              />
-                                            </div>
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
-                          )}
-
-                          {/* Resumo das Visitas Selecionadas */}
-                          {false && selectedClients.size > 0 && (
-                            <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4">
-                              <h4 className="font-semibold text-blue-900 mb-3 flex items-center">
-                                <CalendarDays className="h-4 w-4 mr-2" />
-                                Resumo do Agendamento
-                              </h4>
-                              <div className="space-y-2">
-                                {availableClients
-                                  .filter((client) =>
-                                    selectedClients.has(client.document),
-                                  )
-                                  .map((client) => {
-                                    const schedule = clientSchedules.get(
-                                      client.document,
-                                    ) || {
-                                      date: "",
-                                      time: "",
-                                    };
-                                    if (!schedule.date || !schedule.time)
-                                      return null;
-                                    return (
-                                      <div
-                                        key={client.document}
-                                        className="flex items-center justify-between text-sm bg-white rounded-2xl p-2"
-                                      >
-                                        <div>
-                                          <span className="font-medium">
-                                            {client.client}
-                                            {client.apelido && (
-                                              <span className="text-sm text-blue-600 ml-1">
-                                                ({client.apelido})
-                                              </span>
-                                            )}
-                                          </span>
-                                          <span className="text-gray-500 ml-2">
-                                            ({client.document})
-                                          </span>
-                                        </div>
-                                        <div className="text-right">
-                                          <div className="font-medium text-blue-600">
-                                            {formatSafeDate(schedule.date)} às{" "}
-                                            {schedule.time}
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                              </div>
-                            </div>
-                          )}
-
                           {/* Lista de Clientes Disponíveis */}
                           <div>
                             <div className="flex items-center justify-between mb-3 gap-2">
@@ -4808,7 +4180,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                       type="checkbox"
                                       checked={isAllSelected}
                                       onChange={(e) =>
-                                        handleSelectAll(e.target.checked)
+                                        marcarClientes(
+                                          availableClients,
+                                          e.target.checked,
+                                        )
                                       }
                                       className="sr-only"
                                     />
@@ -4871,7 +4246,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 <Users className="h-12 w-12 text-gray-400 mx-auto mb-4" />
                                 <p className="text-gray-500">
                                   {searchTerm ||
-                                  Object.values(filters).some(Boolean)
+                                  Object.values(filters).some((v) =>
+                                    Array.isArray(v) ? v.length > 0 : Boolean(v),
+                                  )
                                     ? "Nenhum cliente encontrado com os filtros aplicados."
                                     : "Nenhum cliente encontrado."}
                                 </p>
@@ -4895,8 +4272,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   const groupedClients =
                                     paginatedClients.reduce(
                                       (groups, client) => {
-                                        const neighborhood =
-                                          client.neighborhood || "Outros";
+                                        // Cidade junto: "Centro" existe em
+                                        // quase todas.
+                                        const neighborhood = `${client.neighborhood || "Sem bairro"} · ${client.city || "Sem cidade"}`;
                                         if (!groups[neighborhood]) {
                                           groups[neighborhood] = [];
                                         }
@@ -4947,8 +4325,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                                     : "border-gray-200 hover:border-gray-300"
                                                 }`}
                                                 onClick={() =>
-                                                  handleToggleClientSelection(
-                                                    client.document,
+                                                  marcarClientes(
+                                                    [client],
+                                                    !isSelected,
                                                   )
                                                 }
                                               >
@@ -5032,16 +4411,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                                               .join(", ")}
                                                           </span>
                                                         </div>
-                                                        <div className="flex items-center">
-                                                          <DollarSign className="h-3 w-3 sm:h-4 sm:w-4 mr-1.5 sm:mr-2 flex-shrink-0" />
-                                                          <span className="font-medium text-red-600">
-                                                            {formatCurrency(
-                                                              client.pendingValue,
-                                                            )}{" "}
-                                                            <span className="hidden sm:inline">
-                                                              pendente
-                                                            </span>
-                                                          </span>
+                                                        <div className="flex flex-wrap gap-1.5">
+                                                          <SaldoAberto
+                                                            saldo={clientBalanceSplit(
+                                                              client,
+                                                              acordoAtivoOverdueMap,
+                                                            )}
+                                                          />
                                                         </div>
                                                       </div>
                                                     </div>
@@ -5174,7 +4550,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                               return (
                                 <div className="mt-3 pt-3 border-t border-gray-300">
                                   <p className="text-xs sm:text-sm text-gray-700 mb-2 font-medium">
-                                    Datas permitidas:
+                                    Datas programadas:
                                   </p>
                                   <div className="flex flex-wrap gap-2">
                                     {sortedDates.map(
@@ -5210,7 +4586,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                                 ? "bg-yellow-100 border border-yellow-400 text-yellow-800 hover:bg-yellow-200"
                                                 : "bg-white border border-blue-300 text-blue-700 hover:bg-blue-50"
                                             }`}
-                                            title={`${clientWithDateCount} cliente${clientWithDateCount !== 1 ? "s" : ""} com esta data permitida. ${visitsOnThisDate} visita${visitsOnThisDate !== 1 ? "s" : ""} já agendada${visitsOnThisDate !== 1 ? "s" : ""}.${isSunday ? " (Domingo!)" : ""}`}
+                                            title={`${clientWithDateCount} cliente${clientWithDateCount !== 1 ? "s" : ""} com esta data programada. ${visitsOnThisDate} visita${visitsOnThisDate !== 1 ? "s" : ""} já agendada${visitsOnThisDate !== 1 ? "s" : ""}.${isSunday ? " (Domingo!)" : ""}`}
                                           >
                                             {formatSafeDate(date)}
                                             {isSunday && (
@@ -5248,11 +4624,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                               Clientes Selecionados ({selectedClients.size})
                             </h4>
                             <div className="grid grid-cols-1 gap-2 sm:gap-3 max-h-95 overflow-y-auto">
-                              {availableClients
-                                .filter((client) =>
-                                  selectedClients.has(client.document),
-                                )
-                                .map((client) => {
+                              {getSelectedClientsData().map((client) => {
                                   const schedule = clientSchedules.get(
                                     client.document,
                                   ) || {
@@ -5317,58 +4689,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                               id={`date-input-${client.document}`}
                                               valor={schedule.date}
                                               titulo="Data da visita"
-                                              onChange={(valorData) => {
-                                                const newSchedules = new Map(
-                                                  clientSchedules,
-                                                );
-                                                newSchedules.set(
+                                              onChange={(v) =>
+                                                updateClientSchedule(
                                                   client.document,
-                                                  {
-                                                    ...schedule,
-                                                    date: valorData,
-                                                  },
-                                                );
-                                                setClientSchedules(
-                                                  newSchedules,
-                                                );
-
-                                                // Recalcular se é domingo
-                                                const newSundayVisits = new Set(
-                                                  sundayVisits,
-                                                );
-
-                                                // Parsear data corretamente para evitar problemas de timezone
-                                                const [year, month, day] =
-                                                  valorData
-                                                    .split("-")
-                                                    .map(Number);
-                                                const date = new Date(
-                                                  year,
-                                                  month - 1,
-                                                  day,
-                                                );
-                                                const dayOfWeek = date.getDay(); // 0 = Domingo, 1 = Segunda, ..., 6 = Sábado
-
-                                                if (dayOfWeek === 0) {
-                                                  newSundayVisits.add(
-                                                    client.document,
-                                                  );
-
-                                                  // Mostrar notificação
-                                                  triggerNotification(
-                                                    `⚠️ Atenção: Visita de ${client.client} agendada para DOMINGO (${formatSafeDate(valorData)})`,
-                                                    "info",
-                                                  );
-                                                } else {
-                                                  newSundayVisits.delete(
-                                                    client.document,
-                                                  );
-                                                }
-
-                                                setSundayVisits(
-                                                  newSundayVisits,
-                                                );
-                                              }}
+                                                  "date",
+                                                  v,
+                                                )
+                                              }
+                                              min={getLocalDate()}
                                             />
                                             </div>
                                           </div>
@@ -5380,21 +4708,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                               id={`time-input-${client.document}`}
                                               type="time"
                                               value={schedule.time}
-                                              onChange={(e) => {
-                                                const newSchedules = new Map(
-                                                  clientSchedules,
-                                                );
-                                                newSchedules.set(
+                                              onChange={(e) =>
+                                                updateClientSchedule(
                                                   client.document,
-                                                  {
-                                                    ...schedule,
-                                                    time: e.target.value,
-                                                  },
-                                                );
-                                                setClientSchedules(
-                                                  newSchedules,
-                                                );
-                                              }}
+                                                  "time",
+                                                  e.target.value,
+                                                )
+                                              }
                                               className="w-full text-[11px] sm:text-sm border border-gray-300 rounded-lg sm:rounded-2xl px-1.5 sm:px-2 py-1 focus:ring-1 focus:ring-blue-500 focus:border-blue-500"
                                             />
                                           </div>
@@ -5419,7 +4739,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 const schedule = clientSchedules.get(
                                   client.document,
                                 ) || {
-                                  date: selectedDate,
+                                  date: dataPadrao,
                                   time: selectedTime,
                                 };
                                 return (
@@ -5460,7 +4780,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           <div className="bg-orange-50 border-2 border-orange-300 rounded-xl sm:rounded-2xl p-3 sm:p-4">
                             <div className="flex-1 min-w-0">
                               <h4 className="font-semibold text-orange-900 text-center sm:text-2xl mb-1.5 sm:mb-2">
-                                Existe visitas agendadas para domingo!
+                                Há visitas agendadas para domingo!
                               </h4>
                               <p className="text-xs sm:text-sm text-justify text-orange-800 mb-2 sm:mb-3">
                                 {sundayVisits.size === 1
@@ -5519,8 +4839,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                               <div className="mt-2 sm:mt-3 text-[10px] sm:text-xs text-orange-700 bg-orange-100 rounded-md sm:rounded-lg p-1.5 sm:p-2">
                                 <strong>Dica:</strong> Você pode ajustar a data
                                 individualmente na lista acima, ou configurar um
-                                dia diferente nas "Datas Permitidas" para evitar
-                                domingos.
+                                dia diferente nas "Datas Programadas" para
+                                evitar domingos.
                               </div>
                             </div>
                           </div>
@@ -5538,6 +4858,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         onClick={() => {
                           setSelectedClients(new Set());
                           setClientSchedules(new Map());
+                          setSundayVisits(new Set());
                           setNotes("");
                           clearAllFilters();
                           setCurrentPage(1);
@@ -5585,9 +4906,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       ) : (
                         <button
                           onClick={() => {
-                            handleScheduleVisit();
                             setShowScheduleModal(false);
                             setModalStep("selection");
+                            handleScheduleVisit();
                           }}
                           disabled={selectedClients.size === 0 || loading}
                           className="w-full sm:w-auto px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-500 text-white rounded-2xl hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 font-semibold flex items-center justify-center"
@@ -5613,6 +4934,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         onClick={() => {
                           setSelectedClients(new Set());
                           setClientSchedules(new Map());
+                          setSundayVisits(new Set());
                           setNotes("");
                           clearAllFilters();
                           setCurrentPage(1);
@@ -5660,9 +4982,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       ) : (
                         <button
                           onClick={() => {
-                            handleScheduleVisit();
                             setShowScheduleModal(false);
                             setModalStep("selection");
+                            handleScheduleVisit();
                           }}
                           disabled={selectedClients.size === 0 || loading}
                           className="px-6 py-2 bg-gradient-to-r from-blue-600 to-indigo-500 text-white rounded-2xl hover:from-blue-700 hover:to-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-all duration-200 font-semibold flex items-center justify-center"
@@ -5684,13 +5006,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             </div>,
             document.body,
           )}
-
-        {/* DateValidationModal */}
-        <DateValidationModal
-          isOpen={showDateValidationModal}
-          onClose={() => setShowDateValidationModal(false)}
-          message={dateValidationMessage}
-        />
 
         {/* Modal de Conflito de Visitas */}
         <ConfirmationModal

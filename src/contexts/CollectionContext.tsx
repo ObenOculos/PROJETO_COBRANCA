@@ -73,6 +73,7 @@ import { isCancelado, isForaDaCobranca } from "../types/status";
 import {
   clientKey,
   clientMatchesPaymentStatus,
+  clientOverdueInstallmentCount,
   getClientPending,
   hasInstallmentBalance,
   hasOpenBalance,
@@ -4704,6 +4705,9 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         const groupsByDoc = new Map(
           getClientGroups().map((g) => [g.document, g] as const),
         );
+        // Carteira ainda carregando: nao grava "vazio" no cache, que ficaria
+        // preso ate recarregar a tela (sem apelido, complemento, endereco).
+        if (groupsByDoc.size === 0) return;
 
         clientsToFetch.forEach((doc) => {
           const clienteInfo = clientesMap.get(doc);
@@ -4720,29 +4724,12 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
             0,
           );
 
-          const overdueCount = clientSales.reduce((sum, sale) => {
-            return (
-              sum +
-              sale.installments.filter((inst) => {
-                const pending =
-                  (inst.valor_original || 0) - (inst.valor_recebido || 0);
-                if (pending <= 0) return false;
-
-                if (
-                  inst.dias_em_atraso !== null &&
-                  inst.dias_em_atraso !== undefined &&
-                  inst.dias_em_atraso > 0
-                ) {
-                  return true;
-                }
-
-                const overdueDays = calculateOverdueDays(
-                  inst.data_vencimento || "",
-                );
-                return overdueDays > 0;
-              }).length
-            );
-          }, 0);
+          // Mesma regra do saldo vencido: sem cancelada nem fechada por
+          // desconto; com acordo ativo, as parcelas dele.
+          const overdueCount = clientOverdueInstallmentCount(
+            clientGroup,
+            acordoAtivoOverdueMap,
+          );
 
           const addressHistory = activeAddressByDoc.get(doc);
 
@@ -4822,7 +4809,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         console.error("❌ Erro ao pré-carregar dados dos clientes:", error);
       }
     },
-    [activeAddressByDoc, getClientGroups, getSalesByClient, supabase],
+    [
+      activeAddressByDoc,
+      getClientGroups,
+      getSalesByClient,
+      acordoAtivoOverdueMap,
+      supabase,
+    ],
   );
 
   const scheduleVisit = async (
@@ -5372,31 +5365,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         0,
       );
 
-      const overdueCount = clientSales.reduce((sum, sale) => {
-        return (
-          sum +
-          sale.installments.filter((inst) => {
-            const pending =
-              (inst.valor_original || 0) - (inst.valor_recebido || 0);
-            if (pending <= 0) return false;
-
-            // Primeiro, tentar usar o campo dias_em_atraso se existir e for válido
-            if (
-              inst.dias_em_atraso !== null &&
-              inst.dias_em_atraso !== undefined &&
-              inst.dias_em_atraso > 0
-            ) {
-              return true;
-            }
-
-            // Caso contrário, calcular baseado na data_vencimento
-            const overdueDays = calculateOverdueDays(
-              inst.data_vencimento || "",
-            );
-            return overdueDays > 0;
-          }).length
-        );
-      }, 0);
+      const overdueCount = clientOverdueInstallmentCount(
+        clientGroup,
+        acordoAtivoOverdueMap,
+      );
 
       const addressHistory = activeAddressByDoc.get(clientDocument);
       let addressUpdateDays: number | undefined;
@@ -5473,7 +5445,12 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
       return result;
     },
-    [getClientGroups, getSalesByClient, activeAddressByDoc],
+    [
+      getClientGroups,
+      getSalesByClient,
+      activeAddressByDoc,
+      acordoAtivoOverdueMap,
+    ],
   );
 
   // Function to clear client data cache for a specific client

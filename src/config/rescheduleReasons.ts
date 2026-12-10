@@ -117,9 +117,20 @@ export const buildRescheduleNotes = (
   const original = current.notes
     ? `${formatExistingNotes(current.notes)}\n${rescheduleNote}`
     : rescheduleNote;
-  const nova = `Visita reagendada de ${fromDateTime}${reason ? `. Motivo: ${reason}` : ""}`;
+  const nova = `Visita reagendada de ${fromDateTime}${reasonLabel ? `. Motivo: ${reasonLabel}` : ""}`;
   return { original, nova };
 };
+
+/**
+ * Observacao para a tela. Ate 10/12/2026 a visita nova guardava a CHAVE do
+ * motivo ("Motivo: pediu_outra_data"); aqui ela vira o rotulo, sem mexer no
+ * registro antigo.
+ */
+export const notasComMotivoLegivel = (notes: string): string =>
+  notes.replace(
+    /Motivo: ([a-z_]+)/g,
+    (_, chave: string) => `Motivo: ${rescheduleReasonLabel(chave)}`,
+  );
 
 /** Chave usada quando a remarcacao e anterior a captura de motivo. */
 export const REASON_NAO_INFORMADO = "nao_informado";
