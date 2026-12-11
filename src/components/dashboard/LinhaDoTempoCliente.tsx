@@ -814,8 +814,8 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
             : "Pagamento baixado no sistema da loja";
         } else if (virouAcordo) {
           if (so("agrupado")) {
-            tituloErp = "Títulos juntados numa fatura no sistema da loja";
-            explicacao = "Não é estorno: o valor passou para a fatura nova.";
+            tituloErp = "Título agrupado no sistema da loja";
+            explicacao = "Não é estorno: o valor já conta em outro título (a fatura nova ou a parcela original).";
           } else if (so("cancelado")) {
             tituloErp = "Títulos cancelados no sistema da loja";
             explicacao = "Não é estorno: a venda foi cancelada na loja.";

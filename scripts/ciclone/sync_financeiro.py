@@ -310,6 +310,69 @@ WHERE EXISTS (
 ORDER BY 1, 2
 """
 FORMA_DINHEIRO = 1
+# Entrada repetida da outra empresa (2026-12-11, item 138 do PROGRESSO): o
+# cliente deve numa empresa Focco e paga o PIX na conta da outra. O financeiro
+# baixa a parcela original na empresa dela E cria, na empresa que recebeu, um
+# titulo avulso (tipo 16 "TRANSFERENCIA ENTRE CONTAS" de mai a out/2026, 121
+# "OUTRAS ENTRADAS" nos demais) ja baixado por PIX. E UM pagamento so, e o
+# app somava os dois. Fica valendo a parcela original; o avulso vira
+# "agrupado" (nem recebido, nem divida).
+# So e repetido quando existe a baixa gemea: mesmo cliente, outra empresa,
+# mesmo valor (folga R$ 0,05, com ou sem juros), ate 7 dias -- ou ate 45 dias
+# se a gemea foi em dinheiro no CAIXA GERAL, que e acerto e nunca entra em
+# banco. Cada baixa original casa com UM avulso; sem gemea segue recebido.
+# Baixa do avulso classificada a mao em ciclone_baixas_classificadas vale
+# mais: "dinheiro" = conta; "renegociado" = repetido (valor digitado diferente).
+TIPOS_ENTRADA_AVULSA = (16, 121)
+DIAS_GEMEA = 7
+DIAS_GEMEA_CAIXA_GERAL = 45
+QUERY_ENTRADAS_OUTRA_EMPRESA = """
+WITH avulsos AS (
+    SELECT DISTINCT pgcln_codigo
+    FROM fn_crtitulo
+    WHERE fntti_codigo = ANY(%(tipos)s)
+      AND pgemp_codigo = ANY(%(empresas)s)
+      AND pgcln_codigo >= 100000
+      AND fncrt_situacao <> 'C'
+),
+formas AS (
+    SELECT pgemp_codigo, pgfll_codigo, fncrb_numerobaixa,
+           SUM(fnbfp_valor) AS total,
+           bool_or(fnfpt_codigo IN (%(forma_renegociacao)s, %(forma_desconto)s)) AS sem_dinheiro,
+           bool_and(fnfpt_codigo = %(forma_dinheiro)s
+                    AND ctplc_codigoexpandido = %(conta_caixa_geral)s) AS caixa_geral
+    FROM fn_crbaixaformapagamento
+    GROUP BY 1, 2, 3
+)
+SELECT t.fncrt_uuid, t.pgemp_codigo, t.pgcln_codigo, t.fntti_codigo,
+       t.fncrt_numerotitulo, b.fncrb_numerobaixa,
+       b.fncrb_databaixa::date AS data_baixa,
+       tb.fntbd_valorbaixa AS valor,
+       tb.fntbd_valorbaixa + COALESCE(tb.fntbd_valorjuro, 0) + COALESCE(tb.fntbd_valormulta, 0)
+         - COALESCE(tb.fntbd_valordesconto, 0) AS pago,
+       f.total,
+       COALESCE(f.caixa_geral, FALSE) AS caixa_geral
+FROM avulsos a
+JOIN fn_crtitulo t ON t.pgcln_codigo = a.pgcln_codigo
+JOIN fn_crtitulobaixado tb
+  ON tb.pgemp_codigo = t.pgemp_codigo
+ AND tb.pgfll_codigo = t.pgfll_codigo
+ AND tb.pgcln_codigo = t.pgcln_codigo
+ AND tb.fncrt_sequenciatitulo = t.fncrt_sequenciatitulo
+JOIN fn_crbaixa b
+  ON b.pgemp_codigo = tb.pgemp_codigo
+ AND b.pgfll_codigo = tb.pgfll_codigo
+ AND b.fncrb_numerobaixa = tb.fncrb_numerobaixa
+ AND b.fncrb_situacao = 'B'
+JOIN formas f
+  ON f.pgemp_codigo = b.pgemp_codigo
+ AND f.pgfll_codigo = b.pgfll_codigo
+ AND f.fncrb_numerobaixa = b.fncrb_numerobaixa
+WHERE t.pgemp_codigo = ANY(%(empresas)s)
+  AND t.fncrt_situacao <> 'C'
+  AND NOT f.sem_dinheiro
+ORDER BY t.fncrt_uuid, b.fncrb_numerobaixa
+"""
 # Item 87 (2026-11-23): baixa paga em CHEQUE -- so alimenta as sugestoes do
 # painel "Cheques" do gestor (clientes.ultima_baixa_cheque_erp).
 FORMA_CHEQUE = 2
@@ -624,6 +687,76 @@ def adicionar_renegociados_outra_empresa(conn, baixas_classificadas: dict) -> No
     )
 
 
+def casar_entradas_outra_empresa(linhas: list[dict], baixas_classificadas: dict) -> dict:
+    """{fncrt_uuid do avulso: motivo} das entradas que repetem um pagamento ja
+    baixado na parcela original (ver TIPOS_ENTRADA_AVULSA)."""
+    sem_dinheiro = set(baixas_classificadas["perda"]) | set(baixas_classificadas["renegociado"])
+    dinheiro = set(baixas_classificadas["dinheiro"])
+    folga = Decimal("0.05")
+    avulsos, gemeas, repetidos = [], {}, {}
+    for r in linhas:
+        chave = f'{r["pgemp_codigo"]}-{int(r["fncrb_numerobaixa"])}'
+        if r["fntti_codigo"] in TIPOS_ENTRADA_AVULSA:
+            if chave in dinheiro:
+                continue
+            if chave in sem_dinheiro:
+                repetidos[str(r["fncrt_uuid"])] = f"baixa {chave} classificada a mao"
+                continue
+            avulsos.append(r)
+        elif chave not in sem_dinheiro:
+            # A baixa pode juntar parcelas e clientes: soma por cliente.
+            g = gemeas.setdefault((chave, r["pgcln_codigo"]), {**r, "valor": Decimal("0"), "pago": Decimal("0")})
+            g["valor"] += r["valor"]
+            g["pago"] += r["pago"]
+    pares = []
+    for a in avulsos:
+        for chave_gemea, g in gemeas.items():
+            if g["pgcln_codigo"] != a["pgcln_codigo"] or g["pgemp_codigo"] == a["pgemp_codigo"]:
+                continue
+            dias = abs((g["data_baixa"] - a["data_baixa"]).days)
+            if dias > (DIAS_GEMEA_CAIXA_GERAL if g["caixa_geral"] else DIAS_GEMEA):
+                continue
+            if min(abs(g[campo] - a["valor"]) for campo in ("valor", "pago", "total")) <= folga:
+                # Avulso por PIX casa antes do lancado no caixa geral; depois,
+                # o par de datas mais proximas. uuid/chave so desempatam.
+                pares.append((a["caixa_geral"], dias, str(a["fncrt_uuid"]), chave_gemea))
+    usadas = set()
+    for _, dias, uuid, chave_gemea in sorted(pares):
+        if uuid in repetidos or chave_gemea in usadas:
+            continue
+        usadas.add(chave_gemea)
+        repetidos[uuid] = f"mesma entrada da baixa {chave_gemea[0]} ({dias} dia(s))"
+    return repetidos
+
+
+def marcar_entradas_outra_empresa(conn, linhas_erp: list[dict], baixas_classificadas: dict) -> None:
+    """Marca em linhas_erp as entradas repetidas. Erro aqui INTERROMPE a
+    rodada: seguir sem a marca voltaria a somar o pagamento em dobro e a
+    rodada seguinte desfaria (historico falso, como em 07/12/2026)."""
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_ENTRADAS_OUTRA_EMPRESA, {
+            "empresas": list(EMPRESAS),
+            "tipos": list(TIPOS_ENTRADA_AVULSA),
+            "forma_renegociacao": FORMA_RENEGOCIACAO,
+            "forma_desconto": FORMA_DESCONTO,
+            "forma_dinheiro": FORMA_DINHEIRO,
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+        })
+        linhas = cur.fetchall()
+    repetidos = casar_entradas_outra_empresa(linhas, baixas_classificadas)
+    total = Decimal("0")
+    for row in linhas_erp:
+        motivo = repetidos.get(str(row["fncrt_uuid"]))
+        row["entrada_repetida"] = motivo is not None
+        if motivo:
+            total += como_decimal(row["fncrt_valor"])
+            logger.debug("Entrada repetida: titulo %s, %s", row["fncrt_numerotitulo"], motivo)
+    logger.info(
+        "Entradas na outra empresa ja contadas na parcela original: %d titulos, %.2f",
+        len(repetidos), total,
+    )
+
+
 def extrair_titulos(conn, baixas_classificadas: dict, limit: Optional[int] = None):
     sql = QUERY_TITULOS
     if limit:
@@ -702,7 +835,11 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     # recebido. Saldo zera via desconto = valor, mesma convencao do cancelado.
     # 'F' com saldo > 0 nao deveria existir; se aparecer, segue como titulo em
     # aberto (nunca some divida em silencio) e e contado no log.
-    agrupado = situacao_erp == "F" and saldo <= 0
+    # Entrada repetida da outra empresa (TIPOS_ENTRADA_AVULSA): mesmo efeito --
+    # o dinheiro ja esta contado na parcela original.
+    agrupado = saldo <= 0 and not cancelado and (
+        situacao_erp == "F" or bool(row.get("entrada_repetida"))
+    )
     pago = (not cancelado) and (not agrupado) and saldo <= 0
 
     # Principal ja encerrado no ERP (valor - saldo), separado pela forma da
@@ -1322,6 +1459,7 @@ def main() -> None:
         adicionar_renegociados_outra_empresa(conn_erp, baixas_classificadas)
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
         linhas_erp = extrair_titulos(conn_erp, baixas_classificadas, limit=args.limit)
+        marcar_entradas_outra_empresa(conn_erp, linhas_erp, baixas_classificadas)
         logger.info("Extraindo renegociacoes...")
         renegociacoes = extrair_renegociacoes(conn_erp)
         logger.info("Extraindo ultima baixa em cheque por cliente...")
