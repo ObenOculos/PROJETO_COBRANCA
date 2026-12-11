@@ -9,6 +9,7 @@
 #   Cobranca_Atualizar_SSOtica        6h          SSOtica -> app + Power BI (contas a receber,
 #                                                 cancelados, parcelas sumidas)
 #   Cobranca_Clientes_SSOtica         7h30        cadastro de clientes SSOtica -> app
+#   Cobranca_Estoque_SSOtica          7h45        estoque das oticas SSOtica -> painel do OPTISTOCK
 #   BI_ContasReceber_Focco            19h         planilha da Focco -> Power BI
 #   BI_DRE_Diario                     22h         DRE Focco (Ciclone) + DRE oticas (SSOtica) -> Power BI,
 #                                                 mes atual ate hoje (dias 1-6 tambem fecha o mes anterior)
@@ -59,6 +60,12 @@ Registrar 'Cobranca_Atualizar_SSOtica' 'ssotica\atualizar_ssotica.py' '' `
 Registrar 'Cobranca_Clientes_SSOtica' 'ssotica\clientes_ssotica.py' '--gravar' `
   (New-ScheduledTaskTrigger -Daily -At 7:30) 1 `
   'SSOtica -> Sistema de Cobranca: cadastro de clientes (Cliente ID, telefones, nascimento, apelido, loja de cadastro, observacao) todo dia.'
+
+# Estoque das oticas (11/12/2026): so baixa as planilhas para ssotica\saida\estoque,
+# que o gateway do OPTISTOCK (Inventario_App/erp-gateway) le. Leva ~2 min.
+Registrar 'Cobranca_Estoque_SSOtica' 'ssotica\estoque_ssotica.py' '' `
+  (New-ScheduledTaskTrigger -Daily -At 7:45) 1 `
+  'SSOtica -> OPTISTOCK: estoque de cada otica e venda de 30 dias, todo dia (PROJETO_COBRANCA/scripts/ssotica).'
 
 Registrar 'BI_ContasReceber_Focco' 'focco\contas_receber_bi.py' '' `
   (New-ScheduledTaskTrigger -Daily -At 19:00) 1 `
