@@ -27,7 +27,7 @@ const InfoDica: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <Info className="h-4 w-4" />
       </button>
       {aberta && (
-        <span className="absolute right-0 top-6 z-20 w-64 rounded-xl border border-blue-100 dark:border-blue-800/40 bg-blue-50 dark:bg-blue-900/30 px-3 py-2 text-xs font-normal leading-snug text-blue-800 dark:text-blue-200 shadow-lg">
+        <span className="absolute right-0 top-6 z-20 w-64 max-w-[80vw] whitespace-normal break-words text-left rounded-xl border border-blue-100 dark:border-blue-800/40 bg-blue-50 dark:bg-blue-900/30 px-3 py-2 text-xs font-normal leading-snug text-blue-800 dark:text-blue-200 shadow-lg">
           {children}
         </span>
       )}

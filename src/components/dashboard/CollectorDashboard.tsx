@@ -121,6 +121,7 @@ import ClientDetailModal from "./ClientDetailModal";
 import AcordoModal, { type SimulacaoAcordo } from "./AcordoModal";
 import SimularAcordoModal from "./SimularAcordoModal";
 import AcordoDetailModal from "./AcordoDetailModal";
+import InfoDica from "../common/InfoDica";
 
 // Lucide so tem icones genericos (sem logos de marca); o WhatsApp precisa
 // do glifo reconhecivel pro botao de contato, entao fica inline em vez de
@@ -205,6 +206,7 @@ type SituacaoCarteira =
   | "todos"
   | "paraHoje"
   | "atendidosHoje"
+  | "atendidosSemana"
   | "semAtendimento"
   | "quitados"
   | "pagouNaLoja";
@@ -1164,6 +1166,8 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
       if (s === "pagouNaLoja") return false;
       const dias = diasDesdeAtendimento(g.document);
       if (s === "atendidosHoje") return dias !== null && dias <= 0;
+      if (s === "atendidosSemana")
+        return dias !== null && dias > 0 && dias <= SEM_CONTATO_DIAS;
       return dias === null || dias > SEM_CONTATO_DIAS;
     },
     [motivoParaHojeDe, diasDesdeAtendimento],
@@ -1173,21 +1177,17 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     const situacao = new Map<string, number>();
     const faixa = new Map<string, number>();
     walletFilteredGroups.forEach((g) => {
-      (["paraHoje", "atendidosHoje", "semAtendimento"] as const).forEach(
-        (s) => {
-          if (estaNaSituacao(g, s)) situacao.set(s, (situacao.get(s) ?? 0) + 1);
-        },
-      );
+      (
+        ["paraHoje", "atendidosHoje", "atendidosSemana", "semAtendimento"] as const
+      ).forEach((s) => {
+        if (estaNaSituacao(g, s)) situacao.set(s, (situacao.get(s) ?? 0) + 1);
+      });
       const f = faixaDoCliente(g);
       faixa.set(f, (faixa.get(f) ?? 0) + 1);
     });
-    // Quitado so entra em "Atendidos hoje" (nao tem faixa, nao e "Para
-    // hoje" nem "Sem atendimento") -- assim o filtro bate com o card
-    // "Quantos atendi", que conta quem foi atendido mesmo tendo quitado.
-    quitadosNaCarteira.forEach((g) => {
-      if (estaNaSituacao(g, "atendidosHoje"))
-        situacao.set("atendidosHoje", (situacao.get("atendidosHoje") ?? 0) + 1);
-    });
+    // Quitado so conta em "Quitados": Atendidos hoje + Atendidos ha 1-7
+    // dias + Sem atendimento + Quitados = Todos, sem cliente em dois chips
+    // (o gestor soma os chips para conferir, 2026-12-11).
     situacao.set("quitados", quitadosNaCarteira.length);
     return { situacao, faixa };
   }, [walletFilteredGroups, quitadosNaCarteira, estaNaSituacao, faixaDoCliente]);
@@ -1204,15 +1204,9 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     const quitados =
       situacaoCarteira === "quitados"
         ? quitadosNaCarteira
-        : faixaCarteira !== "todas"
-        ? []
-        : situacaoCarteira === "todos"
+        : faixaCarteira === "todas" && situacaoCarteira === "todos"
           ? quitadosNaCarteira
-          : situacaoCarteira === "atendidosHoje"
-            ? quitadosNaCarteira.filter((g) =>
-                estaNaSituacao(g, "atendidosHoje"),
-              )
-            : [];
+          : [];
     return [...devendo, ...quitados];
   }, [
     sortedWalletFilteredGroups,
@@ -1607,20 +1601,45 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
               valor={situacaoCarteira}
               onChange={(v) => setSituacaoCarteira(v as SituacaoCarteira)}
               total={walletFilteredGroups.length + quitadosNaCarteira.length}
-              todosHint="Inclui os quitados recentes (abaixo) — o card 'Número de clientes' acima conta só quem ainda deve"
+              mostraSoma
+              todosHint={`Cada cliente aparece em um grupo só: Atendidos hoje + Atendidos há 1 a ${SEM_CONTATO_DIAS} dias + Sem atendimento + Quitados = Todos. O "Todos" inclui os quitados recentes; o card "Número de clientes" acima conta só quem ainda deve.`}
+              aParteDica={'"Para hoje" são os compromissos de hoje (agendados, promessas, acordos quebrados, urgentes): clientes que já estão nos grupos de cima — não some com eles. "Pagou na loja" é uma lista à parte, para pedir ao gestor.'}
               opcoes={[
-                { key: "paraHoje", label: "Para hoje" },
-                { key: "atendidosHoje", label: "Atendidos hoje" },
+                // Estes quatro somam o "Todos" (cada cliente em um so).
+                {
+                  key: "atendidosHoje",
+                  label: "Atendidos hoje",
+                  cor: "bg-green-500",
+                },
+                {
+                  key: "atendidosSemana",
+                  label: `Atendidos há 1 a ${SEM_CONTATO_DIAS} dias`,
+                  cor: "bg-sky-500",
+                },
                 {
                   key: "semAtendimento",
-                  label: `Sem atendimento há ${SEM_CONTATO_DIAS} dias`,
+                  label: `Sem atendimento há mais de ${SEM_CONTATO_DIAS} dias`,
+                  cor: "bg-amber-500",
                 },
                 // Sem busca: quem quitou nos ultimos QUITADO_VISIVEL_DIAS
                 // dias. Com busca: qualquer quitado que a busca achou.
-                { key: "quitados", label: "Quitados" },
+                { key: "quitados", label: "Quitados", cor: "bg-gray-400" },
+                // A parte (depois do divisor): recortes que nao entram na
+                // soma -- "Para hoje" pega clientes dos grupos acima.
+                {
+                  key: "paraHoje",
+                  label: "Para hoje",
+                  aParte: true,
+                  cor: "bg-indigo-500",
+                },
                 // Pagou na loja/banco depois de conversa dele: pedir ao
                 // gestor. Conta clientes (some quando nao ha nenhum).
-                { key: "pagouNaLoja", label: "Pagou na loja" },
+                {
+                  key: "pagouNaLoja",
+                  label: "Pagou na loja",
+                  aParte: true,
+                  cor: "bg-purple-500",
+                },
               ].map((o) => ({
                 ...o,
                 count:
@@ -1637,11 +1656,11 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
                 todosKey="todas"
                 todosLabel="Todas as faixas"
                 opcoes={[
-                  { key: "critical", label: "Crítico +90d" },
-                  { key: "high", label: "60-90d" },
-                  { key: "medium", label: "30-60d" },
-                  { key: "low", label: "Até 30d" },
-                  { key: "emDia", label: "Em dia" },
+                  { key: "critical", label: "Crítico +90d", cor: "bg-red-500" },
+                  { key: "high", label: "60-90d", cor: "bg-orange-500" },
+                  { key: "medium", label: "30-60d", cor: "bg-amber-500" },
+                  { key: "low", label: "Até 30d", cor: "bg-yellow-400" },
+                  { key: "emDia", label: "Em dia", cor: "bg-green-500" },
                 ].map((o) => ({
                   ...o,
                   count: contagemCarteira.faixa.get(o.key) ?? 0,
@@ -2836,13 +2855,26 @@ interface CarteiraChipsProps {
   valor: string;
   onChange: (valor: string) => void;
   total: number;
-  opcoes: { key: string; label: string; count: number }[];
+  /** `aParte`: recorte que nao entra na soma do "Todos" -- vai para a
+   * linha "Fora da soma", para ninguem somar com os outros. `cor`: classe
+   * bg-* da bolinha do grupo. */
+  opcoes: {
+    key: string;
+    label: string;
+    count: number;
+    aParte?: boolean;
+    cor?: string;
+  }[];
   todosKey?: string;
   todosLabel?: string;
-  /** Dica no chip "Todos" -- usada quando o total aqui soma algo que o card
-   * acima (Numero de clientes) nao conta, pra nao parecer que os numeros
-   * nao batem (ex.: quitados). */
-  todosHint?: string;
+  /** (i) ao fim da linha da soma: explica a conta (ex.: inclui quitados,
+   * que o card "Numero de clientes" nao conta). */
+  todosHint?: React.ReactNode;
+  /** (i) da linha "Fora da soma". */
+  aParteDica?: React.ReactNode;
+  /** Mostra "=" depois do "Todos": so quando as opcoes da linha somam
+   * exatamente o total (cada cliente em uma so). */
+  mostraSoma?: boolean;
 }
 const CarteiraChips: React.FC<CarteiraChipsProps> = ({
   valor,
@@ -2852,39 +2884,95 @@ const CarteiraChips: React.FC<CarteiraChipsProps> = ({
   todosKey = "todos",
   todosLabel = "Todos",
   todosHint,
+  aParteDica,
+  mostraSoma,
 }) => {
-  const visiveis = opcoes.filter((o) => o.count > 0);
+  // Linha de cima: os que somam o "Todos". Linha de baixo (divisor
+  // tracejado + rotulo): recortes fora da soma -- o gestor somava tudo e
+  // achava que o total estava errado (2026-12-11).
+  const visiveis = useMemo(
+    () => opcoes.filter((o) => o.count > 0),
+    [opcoes],
+  );
+  const daSoma = visiveis.filter((o) => !o.aParte);
+  const aParte = visiveis.filter((o) => o.aParte);
   useEffect(() => {
     if (valor !== todosKey && !visiveis.some((o) => o.key === valor)) {
       onChange(todosKey);
     }
   }, [valor, todosKey, visiveis, onChange]);
   if (visiveis.length === 0) return null;
+  // Pilulas no padrao das abas da tela (indigo quando escolhida); a
+  // bolinha de cor identifica o grupo antes do texto. Dicas no (i), que
+  // funciona no celular (title so aparece com mouse).
+  const linha =
+    "-mx-4 px-4 md:mx-0 md:px-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 text-xs overflow-x-auto md:overflow-visible whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
+  const chip = (o: { key: string; label: string; count: number; cor?: string }) => {
+    const ativo = valor === o.key;
+    return (
+      <button
+        key={o.key}
+        type="button"
+        onClick={() => onChange(o.key)}
+        className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
+          ativo
+            ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
+            : "border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:border-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-300"
+        }`}
+      >
+        {o.cor && (
+          <span
+            aria-hidden
+            className={`h-2 w-2 rounded-full ${ativo ? "bg-white" : o.cor}`}
+          />
+        )}
+        {o.label}
+        <span
+          className={`tabular-nums rounded-full px-1.5 text-[11px] font-bold ${
+            ativo
+              ? "bg-white/20 text-white"
+              : "bg-gray-100 dark:bg-dark-bg-tertiary text-gray-700 dark:text-dark-text"
+          }`}
+        >
+          {o.count}
+        </span>
+      </button>
+    );
+  };
   return (
-    <div className="mt-2 -mx-4 px-4 md:mx-0 md:px-0 flex flex-nowrap md:flex-wrap items-center gap-x-1 gap-y-1 text-xs overflow-x-auto md:overflow-visible whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      {[{ key: todosKey, label: todosLabel, count: total }, ...visiveis].map(
-        (o, i) => (
-          <React.Fragment key={o.key}>
-            {i > 0 && (
-              <span className="text-gray-300 dark:text-dark-border px-1 select-none">
-                |
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => onChange(o.key)}
-              title={o.key === todosKey ? todosHint : undefined}
-              className={`shrink-0 px-1.5 py-0.5 rounded-md transition-colors ${
-                valor === o.key
-                  ? "font-bold text-gray-900 dark:text-dark-text bg-gray-100 dark:bg-dark-bg-tertiary"
-                  : "text-gray-500 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text"
-              }`}
-            >
-              {o.label}{" "}
-              <span className="tabular-nums text-gray-400">({o.count})</span>
-            </button>
-          </React.Fragment>
-        ),
+    <div className="mt-3 space-y-2">
+      {/* O (i) fica fora da linha que rola (overflow-x) -- senao o balao
+          e cortado no celular. */}
+      <div className="flex items-center gap-1.5">
+        <div className={`${linha} min-w-0 flex-1`}>
+          {chip({ key: todosKey, label: todosLabel, count: total })}
+          {mostraSoma && daSoma.length > 0 && (
+            <span aria-hidden className="shrink-0 px-0.5 text-gray-400 font-bold">
+              =
+            </span>
+          )}
+          {daSoma.map(chip)}
+        </div>
+        {todosHint && (
+          <span className="shrink-0">
+            <InfoDica>{todosHint}</InfoDica>
+          </span>
+        )}
+      </div>
+      {aParte.length > 0 && (
+        <div className="flex items-center gap-1.5 pt-2 border-t border-dashed border-gray-200 dark:border-dark-border">
+          <div className={`${linha} min-w-0 flex-1`}>
+            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+              Fora da soma
+            </span>
+            {aParte.map(chip)}
+          </div>
+          {aParteDica && (
+            <span className="shrink-0">
+              <InfoDica>{aParteDica}</InfoDica>
+            </span>
+          )}
+        </div>
       )}
     </div>
   );
