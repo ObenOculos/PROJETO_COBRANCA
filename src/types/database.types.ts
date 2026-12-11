@@ -794,6 +794,8 @@ export type Database = {
           valor_perda: number | null;
           valor_em_cheque: number | null;
           cheque_proximo_em: string | null;
+          recebido_partes: Json | null;
+          cheques: Json | null;
           user_id: string | null;
           valor_original: number | null;
           valor_reajustado: number | null;
@@ -839,6 +841,8 @@ export type Database = {
           valor_perda?: number | null;
           valor_em_cheque?: number | null;
           cheque_proximo_em?: string | null;
+          recebido_partes?: Json | null;
+          cheques?: Json | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;
@@ -884,6 +888,8 @@ export type Database = {
           valor_perda?: number | null;
           valor_em_cheque?: number | null;
           cheque_proximo_em?: string | null;
+          recebido_partes?: Json | null;
+          cheques?: Json | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;
@@ -3585,6 +3591,29 @@ export type Database = {
       desfazer_atribuicao_pagamento: {
         Args: { p_lote: string; p_motivo: string };
         Returns: Json;
+      };
+      cheques_pre_datados: {
+        Args: { p_dias?: number };
+        Returns: {
+          aplicado: boolean;
+          baixa: string;
+          cliente: string | null;
+          codigo_cliente_erp: string | null;
+          data_cheque: string;
+          documento: string;
+          loja: string | null;
+          marcado_em: string | null;
+          marcado_por: string | null;
+          motivo: string | null;
+          observacao: string | null;
+          situacao: string;
+          titulos: string | null;
+          valor: number;
+        }[];
+      };
+      marcar_cheque_voltou: {
+        Args: { p_baixa: string; p_voltou: boolean; p_motivo: string };
+        Returns: undefined;
       };
       dispensar_sugestao_cheque: {
         Args: { p_documento: string; p_dispensar: boolean; p_motivo?: string | null };

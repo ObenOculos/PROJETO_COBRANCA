@@ -18,6 +18,32 @@ export interface CondicaoChequeCliente {
   cheque_venc_mais_antigo: string | null;
 }
 
+export type ChequePreDatado =
+  Database["public"]["Functions"]["cheques_pre_datados"]["Returns"][number];
+
+/** Cheques que o financeiro baixou um a um no Ciclone (item 140): a
+ * compensar, os que ja chegaram na data e os que voltaram. */
+export async function carregarChequesPreDatados(): Promise<ChequePreDatado[]> {
+  const { data, error } = await supabase.rpc("cheques_pre_datados");
+  if (error) throw error;
+  return data ?? [];
+}
+
+/** O cheque voltou (true) ou foi engano (false). O valor muda na proxima
+ * atualizacao do Ciclone. */
+export async function marcarChequeVoltou(
+  baixa: string,
+  voltou: boolean,
+  motivo: string,
+): Promise<void> {
+  const { error } = await supabase.rpc("marcar_cheque_voltou", {
+    p_baixa: baixa,
+    p_voltou: voltou,
+    p_motivo: motivo.trim(),
+  });
+  if (error) throw error;
+}
+
 /** Mensagem legivel de erro do PostgREST (tabela/funcao ainda inexistente =
  * migration nao aplicada). */
 export const mensagemErroCheque = (err: unknown): string => {

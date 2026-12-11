@@ -396,6 +396,67 @@ WHERE b.fncrb_situacao = 'B'
 GROUP BY tb.pgcln_codigo
 """
 
+# Item 140: entradas de cada titulo, uma por baixa -- so dos titulos em que uma
+# data so nao basta (pago em mais de uma data, pago em parte, com cheque baixado
+# um a um ou devolvido). Antes o app guardava so a data da ULTIMA baixa e o mes
+# dela levava o valor inteiro.
+# Desde 30/11/2026 o financeiro baixa um cheque por vez na data dele; antes era
+# uma baixa para o lote todo, que nao da para marcar como devolvida sozinha.
+CHEQUE_INDIVIDUAL_DESDE = date(2026, 11, 30)
+
+QUERY_PARTES = """
+WITH f AS (
+    SELECT
+        b.pgemp_codigo, b.pgfll_codigo, b.fncrb_numerobaixa,
+        b.pgemp_codigo || '-' || b.fncrb_numerobaixa AS baixa,
+        b.fncrb_databaixa::date AS dia,
+        MAX(b.fncrb_observacao) AS obs,
+        SUM(bfp.fnbfp_valor) AS total,
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE bfp.fnfpt_codigo NOT IN (%(forma_renegociacao)s, %(forma_desconto)s)
+              AND NOT (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                       AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(sem_dinheiro)s::text[]))
+        ), 0) AS dinheiro,
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (WHERE bfp.fnfpt_codigo = %(forma_cheque)s), 0) AS cheque
+    FROM fn_crbaixa b
+    JOIN fn_crbaixaformapagamento bfp
+      ON bfp.pgemp_codigo = b.pgemp_codigo
+     AND bfp.pgfll_codigo = b.pgfll_codigo
+     AND bfp.fncrb_numerobaixa = b.fncrb_numerobaixa
+    WHERE b.fncrb_situacao = 'B'
+    GROUP BY 1, 2, 3, 4, 5
+), p AS (
+    SELECT
+        t.fncrt_uuid, t.fncrt_saldo, f.baixa, f.dia, f.obs,
+        SUM(tb.fntbd_valorbaixa * f.dinheiro / NULLIF(f.total, 0)) AS dinheiro,
+        SUM(tb.fntbd_valorbaixa * f.cheque / NULLIF(f.total, 0)) AS cheque
+    FROM fn_crtitulobaixado tb
+    JOIN f
+      ON f.pgemp_codigo = tb.pgemp_codigo
+     AND f.pgfll_codigo = tb.pgfll_codigo
+     AND f.fncrb_numerobaixa = tb.fncrb_numerobaixa
+    JOIN fn_crtitulo t
+      ON t.pgemp_codigo = tb.pgemp_codigo
+     AND t.pgfll_codigo = tb.pgfll_codigo
+     AND t.pgcln_codigo = tb.pgcln_codigo
+     AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
+    WHERE t.pgemp_codigo = ANY(%(empresas)s)
+      AND t.pgcln_codigo >= 100000
+    GROUP BY 1, 2, 3, 4, 5
+    HAVING SUM(tb.fntbd_valorbaixa * f.dinheiro / NULLIF(f.total, 0)) > 0.005
+)
+SELECT * FROM p
+WHERE fncrt_uuid IN (
+    SELECT fncrt_uuid FROM p
+    GROUP BY fncrt_uuid
+    HAVING COUNT(DISTINCT dia) > 1
+        OR MAX(fncrt_saldo) > 0
+        OR BOOL_OR(cheque > 0 AND dia >= %(cheque_desde)s)
+        OR BOOL_OR(baixa = ANY(%(devolvidos)s::text[]))
+)
+"""
+
+
 QUERY_TITULOS = """
 WITH formas_por_baixa AS (
     -- Quanto de cada baixa ATIVA foi pago por cada tipo de forma. A soma das
@@ -787,6 +848,73 @@ def extrair_titulos(conn, baixas_classificadas: dict, cheque_corte: date, limit:
         return cur.fetchall()
 
 
+def carregar_cheques_devolvidos(sb: "SupabaseRestClient") -> set:
+    """Baixas ("<empresa>-<numero>") que o gestor marcou como "Cheque voltou"
+    (item 140). So INSERT na tabela: vale a ultima linha de cada baixa. Falha ao
+    ler INTERROMPE a rodada, como em carregar_baixas_classificadas: seguir sem a
+    lista devolveria o cheque para recebido."""
+    for tentativa in range(1, 4):
+        try:
+            linhas = sb.request("GET", "cheque_devolucoes", params={
+                "select": "baixa,devolvido", "order": "criado_em,id", "limit": "1000",
+            })
+            break
+        except RuntimeError as exc:
+            if tentativa == 3:
+                raise RuntimeError(f"Cheques devolvidos nao lidos; rodada interrompida: {exc}") from exc
+            time.sleep(10 * tentativa)
+    if len(linhas) >= 1000:
+        raise RuntimeError("cheque_devolucoes passou de 1000 linhas: paginar a leitura.")
+    ultimo = {linha["baixa"]: linha["devolvido"] for linha in linhas}
+    return {baixa for baixa, devolvido in ultimo.items() if devolvido}
+
+
+def anexar_partes(conn, linhas_erp: list[dict], baixas_classificadas: dict, devolvidos: set) -> None:
+    """row["partes"] = entradas do titulo (QUERY_PARTES), por data."""
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_PARTES, {
+            "empresas": list(EMPRESAS),
+            "forma_renegociacao": FORMA_RENEGOCIACAO,
+            "forma_desconto": FORMA_DESCONTO,
+            "forma_cheque": FORMA_CHEQUE,
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "sem_dinheiro": baixas_classificadas["perda"] + baixas_classificadas["renegociado"],
+            "cheque_desde": CHEQUE_INDIVIDUAL_DESDE,
+            "devolvidos": sorted(devolvidos),
+        })
+        partes: dict = {}
+        for p in cur.fetchall():
+            p["devolvido"] = p["baixa"] in devolvidos and p["cheque"] > 0
+            partes.setdefault(str(p["fncrt_uuid"]), []).append(p)
+    for row in linhas_erp:
+        lista = partes.get(str(row["fncrt_uuid"]))
+        if lista:
+            row["partes"] = sorted(lista, key=lambda p: (p["dia"], p["baixa"]))
+    logger.info(
+        "Entradas por data: %d titulos; cheques devolvidos marcados no app: %d",
+        len(partes), len(devolvidos),
+    )
+
+
+def montar_recebido_partes(partes: list[dict], hoje: date, valor_recebido: Decimal, aberto: bool):
+    """[{"d": dia, "v": valor}] do dinheiro que ja entrou, somando exatamente
+    valor_recebido. None quando a data unica do titulo ja basta."""
+    por_dia: dict = {}
+    for p in partes:
+        fora = p["cheque"] if p["devolvido"] or p["dia"] > hoje else Decimal("0")
+        entrou = (p["dinheiro"] - fora).quantize(Decimal("0.01"))
+        if entrou > 0:
+            por_dia[p["dia"]] = por_dia.get(p["dia"], Decimal("0")) + entrou
+    if not por_dia or (len(por_dia) == 1 and not aberto):
+        return None
+    sobra = valor_recebido - sum(por_dia.values())
+    if abs(sobra) > Decimal("0.05"):
+        return None  # nao fecha com o recebido: fica a data unica, como antes
+    ultimo = max(por_dia)
+    por_dia[ultimo] += sobra  # centavo do arredondamento proporcional
+    return [{"d": d.isoformat(), "v": float(v)} for d, v in sorted(por_dia.items())]
+
+
 # ---------------------------------------------------------------------------
 # Transformacao
 # ---------------------------------------------------------------------------
@@ -838,6 +966,18 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     saldo = como_decimal(row["fncrt_saldo"])
     situacao_erp = (row["fncrt_situacao"] or "").strip()
     vencimento = row["fncrt_datavencimento"]
+    partes = row.get("partes") or []
+    data_baixa = row["data_baixa"]
+    principal_em_cheque = como_decimal(row["principal_em_cheque"])
+    # Item 140: cheque que o gestor marcou como devolvido -- a baixa segue
+    # ativa no Ciclone, mas o valor volta a ser divida. Se o financeiro cancelar
+    # a baixa, ela some daqui e o saldo do proprio Ciclone passa a valer.
+    devolvidas = [p for p in partes if p["devolvido"]]
+    if devolvidas:
+        saldo = min(valor, saldo + sum(p["cheque"] for p in devolvidas).quantize(Decimal("0.01")))
+        principal_em_cheque -= sum(p["cheque"] for p in devolvidas if p["dia"] > hoje)
+        entraram = [p["dia"] for p in partes if not p["devolvido"] and p["dia"] <= hoje]
+        data_baixa = max(entraram) if entraram else None
 
     cancelado = situacao_erp == "C"
     # 'F' = titulo de ORIGEM de uma fatura (agrupamento) do Ciclone: os titulos
@@ -867,7 +1007,7 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     # dinheiro nem divida: entra no `desconto` (saldo zera, ninguem cobra) e
     # aparece na tela como "Em cheque, a compensar" por valor_em_cheque.
     cheque_parte = min(
-        encerrado - renegociado_parte - desconto_parte, como_decimal(row["principal_em_cheque"])
+        encerrado - renegociado_parte - desconto_parte, max(principal_em_cheque, Decimal("0"))
     ).quantize(centavo)
     dinheiro_parte = encerrado - renegociado_parte - desconto_parte - cheque_parte
     # Item 102: quanto do desconto e perda do CAIXA GERAL (etiqueta na tela).
@@ -901,7 +1041,7 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
         status = "recebido"
         valor_recebido = dinheiro_parte
         desconto = valor - dinheiro_parte  # desconto/renegociado/cheque a compensar; saldo zera
-        data_recebimento = row["data_baixa"] or row["fncrt_datamovimento"] or row["fncrt_dataemissao"]
+        data_recebimento = data_baixa or row["fncrt_datamovimento"] or row["fncrt_dataemissao"]
         if cheque_parte > 0 and dinheiro_parte <= centavo:
             data_recebimento = None  # so cheque a compensar: nada entrou ainda
         dias_atraso = 0
@@ -911,6 +1051,25 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
         data_recebimento = None
         dias_atraso = max((hoje - vencimento).days, 0) if vencimento else 0
         status = "em_atraso" if dias_atraso > 0 else "pendente"
+
+    vale = status in ("recebido", "em_atraso", "pendente")
+    recebido_partes = (
+        montar_recebido_partes(partes, hoje, valor_recebido, aberto=not pago)
+        if vale and partes else None
+    )
+    cheques = [
+        {
+            "b": p["baixa"],
+            "d": p["dia"].isoformat(),
+            "v": float(p["cheque"].quantize(centavo)),
+            "o": (texto_limpo(re.sub(r"\s+", " ", p["obs"] or "")) or "")[:120] or None,
+            "x": p["devolvido"],
+        }
+        for p in partes if p["cheque"] > 0 and p["dia"] >= CHEQUE_INDIVIDUAL_DESDE
+    ] if vale else []
+    cheques_futuros = [
+        p["dia"] for p in partes if p["cheque"] > 0 and p["dia"] > hoje and not p["devolvido"]
+    ]
 
     nome = (row["pgview_nomefantasia"] or row["pgview_nome"] or "").strip()
     titulo_origem = str(row["fncrt_numerotitulo"] or "").strip()
@@ -951,9 +1110,13 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
             if cheque_parte > 0 and not (cancelado or agrupado or renegociado) else None
         ),
         "cheque_proximo_em": (
-            row["cheque_proximo"].strftime("%Y-%m-%d")
+            (min(cheques_futuros) if cheques_futuros else row["cheque_proximo"]).strftime("%Y-%m-%d")
             if cheque_parte > 0 and not (cancelado or agrupado or renegociado) else None
         ),
+        # Item 140: cada entrada com a sua data, e os cheques baixados um a um
+        # (painel Cheques do gestor; "x" = voltou).
+        "recebido_partes": recebido_partes,
+        "cheques": cheques or None,
         "endereco": row["pgview_endereco"],
         "numero": row["pgview_numero"],
         "bairro": row["pgview_bairro"],
@@ -1090,6 +1253,22 @@ def coluna_existe(sb: SupabaseRestClient, coluna: str, tabela: str = "clientes")
         return False
 
 
+def coluna_existe_ou_para(sb: SupabaseRestClient, coluna: str, tabela: str) -> bool:
+    """Como coluna_existe, mas so "nao existe" (42703) vira False. Falha de rede
+    INTERROMPE a rodada: tratar como coluna ausente mudaria valores e a rodada
+    seguinte desfaria (historico falso)."""
+    for tentativa in range(1, 4):
+        try:
+            sb.request("GET", tabela, params={"select": coluna, "limit": "1"})
+            return True
+        except RuntimeError as exc:
+            if "42703" in str(exc):
+                return False
+            if tentativa == 3:
+                raise
+            time.sleep(10 * tentativa)
+
+
 def colunas_erp_existem(sb: SupabaseRestClient) -> bool:
     """A migration do app pode ainda nao ter sido aplicada quando o script
     novo rodar (tarefa das 5h). Nesse caso o sync segue so com os campos
@@ -1196,6 +1375,10 @@ def _normalizar(valor):
         return valor
     if isinstance(valor, (int, float, Decimal)):
         return round(float(valor), 2)
+    if isinstance(valor, list):  # jsonb: a ordem das chaves nao importa
+        return json.dumps(
+            [{k: _normalizar(v) for k, v in item.items()} for item in valor], sort_keys=True
+        )
     return str(valor)
 
 
@@ -1495,12 +1678,16 @@ def main() -> None:
     # Item 139: sem as colunas do cheque (migration 20261211000003) o corte vai
     # para o fim dos tempos -- cheque futuro segue como recebido, como antes,
     # em vez de virar um "desconto" sem explicacao na tela.
-    separa_cheque = coluna_existe(sb, "cheque_proximo_em", "BANCO_DADOS")
+    separa_cheque = coluna_existe_ou_para(sb, "cheque_proximo_em", "BANCO_DADOS")
     if not separa_cheque:
         logger.warning(
             "BANCO_DADOS sem valor_em_cheque (migration 20261211000003 nao aplicada?) "
             "-- cheque a compensar segue contado como recebido."
         )
+
+    # Item 140: entradas por data e cheque devolvido (migration 20261211000004).
+    tem_partes = separa_cheque and coluna_existe_ou_para(sb, "recebido_partes", "BANCO_DADOS")
+    cheques_devolvidos = carregar_cheques_devolvidos(sb) if tem_partes else set()
 
     logger.info("Conectando ao Ciclone...")
     conn_erp = conectar_ciclone()
@@ -1511,6 +1698,8 @@ def main() -> None:
             conn_erp, baixas_classificadas, hoje if separa_cheque else date.max, limit=args.limit
         )
         marcar_entradas_outra_empresa(conn_erp, linhas_erp, baixas_classificadas)
+        if tem_partes:
+            anexar_partes(conn_erp, linhas_erp, baixas_classificadas, cheques_devolvidos)
         logger.info("Extraindo renegociacoes...")
         renegociacoes = extrair_renegociacoes(conn_erp)
         logger.info("Extraindo ultima baixa em cheque por cliente...")
@@ -1662,6 +1851,10 @@ def main() -> None:
         for linha in linhas_banco_dados:
             linha.pop("valor_em_cheque", None)
             linha.pop("cheque_proximo_em", None)
+    if not tem_partes:
+        for linha in linhas_banco_dados:
+            linha.pop("recebido_partes", None)
+            linha.pop("cheques", None)
 
     colunas_banco_dados = (
         [c for c in linhas_banco_dados[0] if c != "id_parcela"] if linhas_banco_dados else []

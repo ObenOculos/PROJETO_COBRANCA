@@ -33,6 +33,7 @@ import {
   mensagemErroCheque,
 } from "../../utils/cheques";
 import MarcarChequeInline from "./MarcarChequeInline";
+import ChequesPreDatados from "./ChequesPreDatados";
 
 // Item 87 (2026-11-23): painel do gestor para clientes em CONDICAO DE
 // CHEQUE. Nenhum deles fica com cobrador -- a trava e no banco
@@ -238,6 +239,11 @@ const PainelCheques: React.FC = () => {
           {erro}
         </div>
       )}
+
+      <ChequesPreDatados
+        onAbrirFicha={(doc) => ficha.abrir(doc)}
+        fichaPendente={ficha.pendente}
+      />
 
       {linhas === null ? (
         <div className="py-10 text-center text-sm text-gray-500 dark:text-dark-text-secondary">

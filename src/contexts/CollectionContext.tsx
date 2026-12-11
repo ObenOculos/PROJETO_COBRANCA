@@ -213,6 +213,8 @@ const mapRowFields = (
   valor_em_cheque:
     row.valor_em_cheque == null ? null : Number(row.valor_em_cheque) || null,
   cheque_proximo_em: row.cheque_proximo_em ?? null,
+  recebido_partes:
+    (row.recebido_partes as Collection["recebido_partes"]) ?? null,
 });
 
 // Fonte de cada escopo. A view devolve todas as parcelas dos clientes que ainda

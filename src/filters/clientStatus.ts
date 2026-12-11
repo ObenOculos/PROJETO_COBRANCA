@@ -112,6 +112,35 @@ export const valorPerda = (c: Pick<Collection, "valor_perda">): number =>
 export const valorEmCheque = (c: Pick<Collection, "valor_em_cheque">): number =>
   Number(c.valor_em_cheque) || 0;
 
+/**
+ * Quanto da parcela ENTROU entre `de` e `ate` (YYYY-MM-DD). Fonte unica do
+ * "recebido no periodo" (mesma regra de contas_receber_periodo). Parcela paga
+ * em mais de uma data usa `recebido_partes` (item 140), se a soma fecha com o
+ * recebido atual; as demais, a data unica.
+ */
+export const recebidoNoPeriodo = (
+  c: Pick<
+    Collection,
+    "valor_recebido" | "data_de_recebimento" | "recebido_partes"
+  >,
+  de: string,
+  ate: string,
+): number => {
+  const total = c.valor_recebido || 0;
+  if (total <= 0) return 0;
+  const partes = c.recebido_partes;
+  if (
+    partes?.length &&
+    Math.abs(partes.reduce((s, p) => s + p.v, 0) - total) <= 0.011
+  ) {
+    return round2(
+      partes.reduce((s, p) => s + (p.d >= de && p.d <= ate ? p.v : 0), 0),
+    );
+  }
+  const dia = toYYYYMMDD(c.data_de_recebimento);
+  return dia && dia >= de && dia <= ate ? total : 0;
+};
+
 /** Cheque a compensar do cliente inteiro (todas as vendas). */
 export const totalEmCheque = (group: Pick<ClientGroup, "sales">): number =>
   round2(

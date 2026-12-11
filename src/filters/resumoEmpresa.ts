@@ -19,7 +19,7 @@
 // agendamento -- com periodo passado o card ficava vazio.
 //
 // Recebido no periodo tem DUAS fontes (reuniao 25/11, "deixar claro"):
-//   baixa no ERP  -> valor_recebido das parcelas com data_de_recebimento no
+//   baixa no ERP  -> valor_recebido pela data de cada entrada (recebidoNoPeriodo) no
 //                    periodo (mesma regra da Conferencia de recebimentos)
 //   cobrador      -> o que ele registrou no app (sale_payments)
 // Nao se somam: o pagamento registrado pelo cobrador tambem baixa no ERP. Por
@@ -32,6 +32,7 @@ import {
   clientBalanceSplit,
   hasInstallmentBalance,
   parcelaNoPeriodo,
+  recebidoNoPeriodo,
   valorEmCheque,
   valorPerda,
 } from "./clientStatus";
@@ -311,15 +312,7 @@ export const resumoEmpresa = ({
         if (parcela.vencida) r.carteira.vencidoPeriodo += parcela.saldo;
         else r.carteira.aVencerPeriodo += parcela.saldo;
       }
-      const receb = toYYYYMMDD(c.data_de_recebimento);
-      if (
-        receb &&
-        receb >= dateFrom &&
-        receb <= dateTo &&
-        (c.valor_recebido || 0) > 0
-      ) {
-        baixaErp += c.valor_recebido || 0;
-      }
+      baixaErp += recebidoNoPeriodo(c, dateFrom, dateTo);
     });
     const registrou = registradosCobrador.has(documento);
     if (baixaErp > 0) {

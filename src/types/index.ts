@@ -271,6 +271,9 @@ export interface Collection {
    * data do próximo (gravadas pelo sync; migration 20261211000003). */
   valor_em_cheque?: number | null;
   cheque_proximo_em?: string | null;
+  /** Item 140: cada entrada com a sua data, quando a data única não basta
+   * (migration 20261211000004). Use recebidoNoPeriodo(), nunca direto. */
+  recebido_partes?: { d: string; v: number }[] | null;
 }
 
 export interface CollectionAttempt {

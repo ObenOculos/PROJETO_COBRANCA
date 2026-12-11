@@ -21,7 +21,12 @@ type BancoDadosInsert = Database["public"]["Tables"]["BANCO_DADOS"]["Insert"];
 type TituloFormField =
   | Exclude<
       keyof BancoDadosInsert,
-      "alterado_em" | "valor_perda" | "valor_em_cheque" | "cheque_proximo_em"
+      | "alterado_em"
+      | "valor_perda"
+      | "valor_em_cheque"
+      | "cheque_proximo_em"
+      | "recebido_partes"
+      | "cheques"
     >
   | CadastroContatoColumn;
 type TituloFormData = Partial<Record<TituloFormField, string | number | null>>;

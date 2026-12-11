@@ -180,7 +180,7 @@ const ContasReceberFaixas: React.FC<{
           <InfoDica>
             Dinheiro que entrou no período, pela idade do atraso no dia do
             pagamento. Mostra se a cobrança está trazendo atraso recente ou
-            antigo. Parcela paga em partes conta na data da última baixa.
+            antigo. Parcela paga em partes conta cada parte na sua data.
           </InfoDica>
         </h3>
         {carregando ? (
