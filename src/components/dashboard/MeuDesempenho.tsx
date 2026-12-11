@@ -780,6 +780,15 @@ const MeuDesempenho: React.FC<Props> = ({
                 value: formatCurrency(previsao.faltaAVencer, false),
                 hint: "Ainda vão vencer dentro do período",
               },
+              ...(previsao.emCheque > 0.01
+                ? [
+                    {
+                      label: "Em cheque, a compensar",
+                      value: formatCurrency(previsao.emCheque, false),
+                      hint: "Pago em cheque pré-datado: entra na data do cheque",
+                    },
+                  ]
+                : []),
               {
                 label: "Clientes com parcela",
                 value: fmtNum(previsao.clientes),
@@ -795,6 +804,7 @@ const MeuDesempenho: React.FC<Props> = ({
                   { v: previsao.pago, cor: "bg-green-500" },
                   { v: previsao.faltaVencido, cor: "bg-red-500" },
                   { v: previsao.faltaAVencer, cor: "bg-gray-300 dark:bg-gray-600" },
+                  { v: previsao.emCheque, cor: "bg-amber-400" },
                 ]
                   .filter((x) => x.v > 0.01)
                   .map((x) => (

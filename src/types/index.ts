@@ -267,6 +267,10 @@ export interface Collection {
   /** Item 102: parte do desconto baixada como perda no CAIXA GERAL do
    * Ciclone (gravada pelo sync; migration 20261130000006). */
   valor_perda?: number | null;
+  /** Item 139: parte do desconto que é cheque pré-datado a compensar, e a
+   * data do próximo (gravadas pelo sync; migration 20261211000003). */
+  valor_em_cheque?: number | null;
+  cheque_proximo_em?: string | null;
 }
 
 export interface CollectionAttempt {

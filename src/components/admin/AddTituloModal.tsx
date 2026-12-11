@@ -19,7 +19,10 @@ type BancoDadosInsert = Database["public"]["Tables"]["BANCO_DADOS"]["Insert"];
 // dos dois conjuntos e `handleSubmit` separa o que vai para cada tabela.
 // alterado_em e do banco (gatilho, item 94): nao e campo de formulario.
 type TituloFormField =
-  | Exclude<keyof BancoDadosInsert, "alterado_em" | "valor_perda">
+  | Exclude<
+      keyof BancoDadosInsert,
+      "alterado_em" | "valor_perda" | "valor_em_cheque" | "cheque_proximo_em"
+    >
   | CadastroContatoColumn;
 type TituloFormData = Partial<Record<TituloFormField, string | number | null>>;
 

@@ -35,6 +35,7 @@ import {
 import {
   clientBalanceSplit,
   getClientPaymentStatus,
+  totalEmCheque,
   valorPerda,
 } from "../../filters/clientStatus";
 import { SaldoAberto } from "../common/SaldoAberto";
@@ -911,10 +912,20 @@ export const CollectionTable = React.forwardRef<
                           {formatCurrency(clientGroup.totalReceived)}
                         </span>
                       )}
-                      {!!clientGroup.totalDiscount && (
+                      {(clientGroup.totalDiscount || 0) -
+                        totalEmCheque(clientGroup) >
+                        0.01 && (
                         <span className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-blue-100 text-blue-800">
                           <TrendingDown className="h-3 w-3 mr-1" />
-                          {formatCurrency(clientGroup.totalDiscount)}
+                          {formatCurrency(
+                            (clientGroup.totalDiscount || 0) -
+                              totalEmCheque(clientGroup),
+                          )}
+                        </span>
+                      )}
+                      {totalEmCheque(clientGroup) > 0.01 && (
+                        <span className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-sky-100 text-sky-800">
+                          Em cheque {formatCurrency(totalEmCheque(clientGroup))}
                         </span>
                       )}
                       {/* Vencido x a vencer (padrao, ver SaldoAberto). */}
@@ -1414,8 +1425,10 @@ export const CollectionTable = React.forwardRef<
                                 ),
                               0,
                             );
+                            // Item 139: cheque a compensar tambem.
+                            const cheque = totalEmCheque(clientGroup);
                             const desconto =
-                              (clientGroup.totalDiscount || 0) - perda;
+                              (clientGroup.totalDiscount || 0) - perda - cheque;
                             return (
                               <>
                                 {desconto > 0.01 && (
@@ -1425,6 +1438,14 @@ export const CollectionTable = React.forwardRef<
                                   >
                                     <TrendingDown className="h-3 w-3 mr-1.5" />
                                     {formatCurrency(desconto)}
+                                  </span>
+                                )}
+                                {cheque > 0.01 && (
+                                  <span
+                                    title="Pago em cheque pré-datado que ainda não compensou: vira recebido na data do cheque"
+                                    className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-sky-50 dark:bg-sky-900/20 text-sky-800 dark:text-sky-300 border border-sky-300"
+                                  >
+                                    Em cheque {formatCurrency(cheque)}
                                   </span>
                                 )}
                                 {perda > 0.01 && (

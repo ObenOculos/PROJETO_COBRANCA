@@ -424,7 +424,13 @@ WITH formas_por_baixa AS (
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
             WHERE bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
               AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[])
-        ), 0) AS perda
+        ), 0) AS perda,
+        -- Cheque pre-datado (item 139): o financeiro baixa um a um na data do
+        -- cheque. Ate essa data nao e dinheiro: vai para valor_em_cheque.
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE bfp.fnfpt_codigo = %(forma_cheque)s
+              AND b.fncrb_databaixa::date > %(cheque_corte)s
+        ), 0) AS em_cheque
     FROM fn_crbaixaformapagamento bfp
     JOIN fn_crbaixa b
       ON b.pgemp_codigo = bfp.pgemp_codigo
@@ -470,7 +476,9 @@ SELECT
     bx.data_baixa,
     bx.principal_renegociado,
     bx.principal_desconto,
-    bx.principal_perda
+    bx.principal_perda,
+    bx.principal_em_cheque,
+    bx.cheque_proximo
 FROM fn_crtitulo t
 LEFT JOIN pg_view_relacionaclnforfun v ON v.pgview_codigo = t.pgcln_codigo
 LEFT JOIN pg_cidade c ON c.pgcdd_codigo = v.pgview_cidade
@@ -480,10 +488,13 @@ LEFT JOIN LATERAL (
     -- Baixas ATIVAS do titulo: data da ultima e quanto do principal foi
     -- encerrado por renegociacao / desconto (proporcao da forma na baixa).
     SELECT
-        MAX(b.fncrb_databaixa) AS data_baixa,
+        -- Cheque a compensar ainda nao entrou: a data dele nao e recebimento.
+        MAX(b.fncrb_databaixa) FILTER (WHERE COALESCE(fp.em_cheque, 0) = 0) AS data_baixa,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.renegociacao / NULLIF(fp.total, 0)), 0) AS principal_renegociado,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.desconto / NULLIF(fp.total, 0)), 0) AS principal_desconto,
-        COALESCE(SUM(tb.fntbd_valorbaixa * fp.perda / NULLIF(fp.total, 0)), 0) AS principal_perda
+        COALESCE(SUM(tb.fntbd_valorbaixa * fp.perda / NULLIF(fp.total, 0)), 0) AS principal_perda,
+        COALESCE(SUM(tb.fntbd_valorbaixa * fp.em_cheque / NULLIF(fp.total, 0)), 0) AS principal_em_cheque,
+        MIN(b.fncrb_databaixa) FILTER (WHERE fp.em_cheque > 0) AS cheque_proximo
     FROM fn_crtitulobaixado tb
     JOIN fn_crbaixa b
       ON b.pgemp_codigo = tb.pgemp_codigo
@@ -757,7 +768,7 @@ def marcar_entradas_outra_empresa(conn, linhas_erp: list[dict], baixas_classific
     )
 
 
-def extrair_titulos(conn, baixas_classificadas: dict, limit: Optional[int] = None):
+def extrair_titulos(conn, baixas_classificadas: dict, cheque_corte: date, limit: Optional[int] = None):
     sql = QUERY_TITULOS
     if limit:
         sql += f"\nLIMIT {int(limit)}"
@@ -769,6 +780,9 @@ def extrair_titulos(conn, baixas_classificadas: dict, limit: Optional[int] = Non
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
             "baixas_perda": baixas_classificadas["perda"],
             "baixas_renegociado": baixas_classificadas["renegociado"],
+            "forma_cheque": FORMA_CHEQUE,
+            # Baixa em cheque com data depois desta = cheque a compensar.
+            "cheque_corte": cheque_corte,
         })
         return cur.fetchall()
 
@@ -849,13 +863,21 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     encerrado = max(valor - saldo, Decimal("0"))
     renegociado_parte = min(encerrado, como_decimal(row["principal_renegociado"])).quantize(centavo)
     desconto_parte = min(encerrado - renegociado_parte, como_decimal(row["principal_desconto"])).quantize(centavo)
-    dinheiro_parte = encerrado - renegociado_parte - desconto_parte
+    # Item 139: cheque pre-datado que ainda nao compensou (data futura). Nao e
+    # dinheiro nem divida: entra no `desconto` (saldo zera, ninguem cobra) e
+    # aparece na tela como "Em cheque, a compensar" por valor_em_cheque.
+    cheque_parte = min(
+        encerrado - renegociado_parte - desconto_parte, como_decimal(row["principal_em_cheque"])
+    ).quantize(centavo)
+    dinheiro_parte = encerrado - renegociado_parte - desconto_parte - cheque_parte
     # Item 102: quanto do desconto e perda do CAIXA GERAL (etiqueta na tela).
     perda_parte = min(desconto_parte, como_decimal(row["principal_perda"])).quantize(centavo)
     # Renegociado = titulo encerrado por renegociacao SEM dinheiro na baixa.
     # Se teve dinheiro, segue como recebido pela parte em dinheiro -- nunca
     # esconde pagamento real (isForaDaCobranca tira o titulo dos totais).
-    renegociado = pago and renegociado_parte > 0 and dinheiro_parte <= centavo
+    renegociado = (
+        pago and renegociado_parte > 0 and dinheiro_parte <= centavo and cheque_parte <= 0
+    )
 
     if cancelado:
         status = "cancelado"
@@ -878,12 +900,14 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     elif pago:
         status = "recebido"
         valor_recebido = dinheiro_parte
-        desconto = valor - dinheiro_parte  # desconto/renegociado da baixa; saldo zera
+        desconto = valor - dinheiro_parte  # desconto/renegociado/cheque a compensar; saldo zera
         data_recebimento = row["data_baixa"] or row["fncrt_datamovimento"] or row["fncrt_dataemissao"]
+        if cheque_parte > 0 and dinheiro_parte <= centavo:
+            data_recebimento = None  # so cheque a compensar: nada entrou ainda
         dias_atraso = 0
     else:
         valor_recebido = dinheiro_parte
-        desconto = renegociado_parte + desconto_parte
+        desconto = renegociado_parte + desconto_parte + cheque_parte
         data_recebimento = None
         dias_atraso = max((hoje - vencimento).days, 0) if vencimento else 0
         status = "em_atraso" if dias_atraso > 0 else "pendente"
@@ -919,6 +943,16 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
         # Item 102: parte do desconto baixada como perda no CAIXA GERAL.
         "valor_perda": (
             float(perda_parte) if perda_parte > 0 and not (cancelado or agrupado) else None
+        ),
+        # Item 139: parte do desconto que e cheque a compensar, e a data do
+        # proximo cheque.
+        "valor_em_cheque": (
+            float(cheque_parte)
+            if cheque_parte > 0 and not (cancelado or agrupado or renegociado) else None
+        ),
+        "cheque_proximo_em": (
+            row["cheque_proximo"].strftime("%Y-%m-%d")
+            if cheque_parte > 0 and not (cancelado or agrupado or renegociado) else None
         ),
         "endereco": row["pgview_endereco"],
         "numero": row["pgview_numero"],
@@ -1202,6 +1236,9 @@ COLUNAS_PROTEGIDAS = (
     "data_de_recebimento",
     "desconto",
     "dias_em_atraso",
+    # Fazem par com valor_recebido/desconto (item 139).
+    "valor_em_cheque",
+    "cheque_proximo_em",
 )
 
 
@@ -1272,7 +1309,8 @@ def segurar_canceladas_no_app(
         if status_erp != "cancelado" and atual is not None:
             linha_final = dict(linha)
             for col in COLUNAS_PROTEGIDAS:
-                linha_final[col] = atual.get(col)
+                if col in linha_final:
+                    linha_final[col] = atual.get(col)
             linhas[i] = linha_final
     return observacoes
 
@@ -1341,7 +1379,8 @@ def proteger_e_filtrar_alteradas(
                 })
                 linha_final = dict(linha)
                 for col in COLUNAS_PROTEGIDAS:
-                    linha_final[col] = atual.get(col)
+                    if col in linha_final:
+                        linha_final[col] = atual.get(col)
         if atual is None or any(
             _normalizar(linha_final[c]) != _normalizar(atual.get(c)) for c in colunas
         ):
@@ -1453,12 +1492,24 @@ def main() -> None:
         len(baixas_classificadas["perda"]), len(baixas_classificadas["renegociado"]),
     )
 
+    # Item 139: sem as colunas do cheque (migration 20261211000003) o corte vai
+    # para o fim dos tempos -- cheque futuro segue como recebido, como antes,
+    # em vez de virar um "desconto" sem explicacao na tela.
+    separa_cheque = coluna_existe(sb, "cheque_proximo_em", "BANCO_DADOS")
+    if not separa_cheque:
+        logger.warning(
+            "BANCO_DADOS sem valor_em_cheque (migration 20261211000003 nao aplicada?) "
+            "-- cheque a compensar segue contado como recebido."
+        )
+
     logger.info("Conectando ao Ciclone...")
     conn_erp = conectar_ciclone()
     try:
         adicionar_renegociados_outra_empresa(conn_erp, baixas_classificadas)
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
-        linhas_erp = extrair_titulos(conn_erp, baixas_classificadas, limit=args.limit)
+        linhas_erp = extrair_titulos(
+            conn_erp, baixas_classificadas, hoje if separa_cheque else date.max, limit=args.limit
+        )
         marcar_entradas_outra_empresa(conn_erp, linhas_erp, baixas_classificadas)
         logger.info("Extraindo renegociacoes...")
         renegociacoes = extrair_renegociacoes(conn_erp)
@@ -1504,6 +1555,8 @@ def main() -> None:
     logger.info(
         "Baixado como perda (Caixa Geral): %d titulos, %.2f", len(perdas), sum(perdas)
     )
+    cheques = [t.banco_dados["valor_em_cheque"] for t in transformadas if t.banco_dados.get("valor_em_cheque")]
+    logger.info("Em cheque, a compensar: %d titulos, %.2f", len(cheques), sum(cheques))
     f_com_saldo = sum(
         1 for r in linhas_erp
         if (r["fncrt_situacao"] or "").strip() == "F" and como_decimal(r["fncrt_saldo"]) > 0
@@ -1605,6 +1658,10 @@ def main() -> None:
         )
         for linha in linhas_banco_dados:
             linha.pop("valor_perda", None)
+    if not separa_cheque:
+        for linha in linhas_banco_dados:
+            linha.pop("valor_em_cheque", None)
+            linha.pop("cheque_proximo_em", None)
 
     colunas_banco_dados = (
         [c for c in linhas_banco_dados[0] if c != "id_parcela"] if linhas_banco_dados else []

@@ -792,6 +792,8 @@ export type Database = {
           tipo_de_cobranca: string | null;
           tipo_titulo_erp: number | null;
           valor_perda: number | null;
+          valor_em_cheque: number | null;
+          cheque_proximo_em: string | null;
           user_id: string | null;
           valor_original: number | null;
           valor_reajustado: number | null;
@@ -835,6 +837,8 @@ export type Database = {
           tipo_de_cobranca?: string | null;
           tipo_titulo_erp?: number | null;
           valor_perda?: number | null;
+          valor_em_cheque?: number | null;
+          cheque_proximo_em?: string | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;
@@ -878,6 +882,8 @@ export type Database = {
           tipo_de_cobranca?: string | null;
           tipo_titulo_erp?: number | null;
           valor_perda?: number | null;
+          valor_em_cheque?: number | null;
+          cheque_proximo_em?: string | null;
           user_id?: string | null;
           valor_original?: number | null;
           valor_reajustado?: number | null;
@@ -2995,6 +3001,7 @@ export type Database = {
           atr_no_mes: number;
           chave: string;
           clientes: number;
+          em_cheque: number;
           pago_no_dia: number;
           recebido: number;
           recebido_titulo: number;

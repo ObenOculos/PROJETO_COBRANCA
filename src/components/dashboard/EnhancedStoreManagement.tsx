@@ -93,6 +93,8 @@ interface StoreStats {
   discountAmount: number;
   /** Item 102: baixado como perda no Caixa Geral do Ciclone. */
   perdaAmount: number;
+  /** Cheque pré-datado a compensar (item 139). */
+  chequeAmount: number;
   overdueAmount: number; // saldo em aberto de parcelas já vencidas
   overdueTitles: number; // nº de parcelas vencidas com saldo
   /** Quantos clientes/vendas/títulos têm saldo em aberto (por parcela). */
@@ -351,8 +353,9 @@ const EnhancedStoreManagement: React.FC = () => {
         totalAmount: comp.vendido,
         receivedAmount: comp.recebido,
         pendingAmount: comp.emAberto,
-        discountAmount: comp.desconto - comp.perda,
+        discountAmount: comp.desconto - comp.perda - comp.emCheque,
         perdaAmount: comp.perda,
+        chequeAmount: comp.emCheque,
         overdueAmount: comp.vencido,
         overdueTitles,
         openCounts: {
@@ -807,6 +810,20 @@ const EnhancedStoreManagement: React.FC = () => {
                           {formatCurrency(store.discountAmount)}
                         </span>
                       </div>
+                      {store.chequeAmount > 0.01 && (
+                        <div
+                          className="flex items-center justify-between gap-1.5 min-w-0"
+                          title="Pago em cheque pré-datado que ainda não compensou: vira recebido na data do cheque"
+                        >
+                          <span className="flex items-center gap-1 min-w-0 text-gray-500 dark:text-dark-text-secondary">
+                            <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-sky-500" />
+                            <span className="truncate">em cheque</span>
+                          </span>
+                          <span className="shrink-0 text-sky-700 dark:text-sky-400">
+                            {formatCurrency(store.chequeAmount)}
+                          </span>
+                        </div>
+                      )}
                       {store.perdaAmount > 0.01 && (
                         <div
                           className="flex items-center justify-between gap-1.5 min-w-0"

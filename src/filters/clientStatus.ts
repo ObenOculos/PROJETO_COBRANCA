@@ -104,6 +104,29 @@ export const valorPerda = (c: Pick<Collection, "valor_perda">): number =>
   Number(c.valor_perda) || 0;
 
 /**
+ * Item 139: parte do `desconto` que e CHEQUE pre-datado ainda nao compensado
+ * (gravada pelo sync em `valor_em_cheque`). Nao e recebido, nem desconto, nem
+ * divida a cobrar: a tela mostra "Em cheque, a compensar". Na data do cheque
+ * o sync passa o valor para recebido.
+ */
+export const valorEmCheque = (c: Pick<Collection, "valor_em_cheque">): number =>
+  Number(c.valor_em_cheque) || 0;
+
+/** Cheque a compensar do cliente inteiro (todas as vendas). */
+export const totalEmCheque = (group: Pick<ClientGroup, "sales">): number =>
+  round2(
+    group.sales.reduce(
+      (soma, s) => soma + s.installments.reduce((t, c) => t + valorEmCheque(c), 0),
+      0,
+    ),
+  );
+
+/** Desconto de verdade para mostrar na tela: sem a perda e sem o cheque. */
+export const descontoNegociado = (
+  c: Pick<Collection, "desconto" | "valor_perda" | "valor_em_cheque">,
+): number => (Number(c.desconto) || 0) - valorPerda(c) - valorEmCheque(c);
+
+/**
  * Parcela com saldo, recortada por vencimento (de..ate, YYYY-MM-DD; vazio =
  * sem limite daquele lado). Fonte unica do Resumo por Cobrador e do card
  * Valores da Atribuicao de Cobradores com filtro de vencimento -- antes cada

@@ -873,6 +873,13 @@ export const CardPrevisao: React.FC<{ r: Resumo }> = ({ r }) => {
       tom: "gray",
       hint: `${fmtValor(p.faltaAVencer)} ainda vão vencer`,
     },
+    {
+      qtd: p.emCheque,
+      valor: fmtValorCurto(p.emCheque),
+      rotulo: "em cheque",
+      tom: "amber",
+      hint: `${fmtValor(p.emCheque)} pagos em cheque pré-datado que ainda não compensou`,
+    },
   ];
   return (
     <CardSimples
@@ -887,7 +894,9 @@ export const CardPrevisao: React.FC<{ r: Resumo }> = ({ r }) => {
         p.total > 0.01 ? (
           <BarraPartes
             partes={partes.filter((x) => x.qtd > 0.01)}
-            total={p.pago + p.faltaVencido + p.faltaAVencer + p.perda}
+            total={
+              p.pago + p.faltaVencido + p.faltaAVencer + p.perda + p.emCheque
+            }
           />
         ) : undefined
       }

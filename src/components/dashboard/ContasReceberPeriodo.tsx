@@ -47,6 +47,8 @@ interface LinhaRpc {
   ant_fora: number | string | null;
   atr_no_mes: number | string | null;
   atr_fora: number | string | null;
+  /** Dos títulos, o que está em cheque pré-datado a compensar (item 139). */
+  em_cheque?: number | string | null;
 }
 
 interface Valores {
@@ -59,6 +61,7 @@ interface Valores {
   antFora: number;
   atrNoMes: number;
   atrFora: number;
+  emCheque: number;
 }
 
 const num = (v: number | string | null | undefined): number =>
@@ -74,6 +77,7 @@ const ZERO: Valores = {
   antFora: 0,
   atrNoMes: 0,
   atrFora: 0,
+  emCheque: 0,
 };
 
 const daRpc = (l: LinhaRpc): Valores => ({
@@ -86,6 +90,7 @@ const daRpc = (l: LinhaRpc): Valores => ({
   antFora: num(l.ant_fora),
   atrNoMes: num(l.atr_no_mes),
   atrFora: num(l.atr_fora),
+  emCheque: num(l.em_cheque),
 });
 
 const somar = (a: Valores, b: Valores): Valores => ({
@@ -98,6 +103,7 @@ const somar = (a: Valores, b: Valores): Valores => ({
   antFora: a.antFora + b.antFora,
   atrNoMes: a.atrNoMes + b.atrNoMes,
   atrFora: a.atrFora + b.atrFora,
+  emCheque: a.emCheque + b.emCheque,
 });
 
 const pct = (parte: number, total: number): string =>
@@ -174,6 +180,8 @@ const COLUNAS: {
   dica: string;
   /** Coluna-chave: negrito nos dias (o que o gestor lê primeiro). */
   destaque?: boolean;
+  /** Só aparece quando há cheque a compensar no período. */
+  soComCheque?: boolean;
 }[] = [
   {
     rotulo: "Título do Período",
@@ -182,10 +190,17 @@ const COLUNAS: {
     dica: "Valor das parcelas que vencem (sábado e domingo contam na segunda)",
   },
   {
-    rotulo: "Recebido do Mês",
+    rotulo: "Já pago desses títulos",
     grupo: "titulo",
     valor: (x) => v(x.recebidoTitulo),
     dica: "Dessas parcelas, quanto já foi pago",
+  },
+  {
+    rotulo: "Em cheque, a compensar",
+    grupo: "titulo",
+    soComCheque: true,
+    valor: (x) => v(x.emCheque),
+    dica: "Dessas parcelas, o que foi pago em cheque pré-datado que ainda não compensou. Vira pago na data do cheque",
   },
   {
     rotulo: "A Receber",
@@ -202,7 +217,7 @@ const COLUNAS: {
     dica: "A Receber ÷ Título. Inclui o que ainda vai vencer",
   },
   {
-    rotulo: "Recebido no Mês",
+    rotulo: "Total que entrou",
     grupo: "pagamento",
     valor: (x) => v(x.recebido),
     dica: "Todo dinheiro que entrou, de qualquer parcela (pela data do pagamento)",
@@ -248,12 +263,9 @@ const COLUNAS: {
     destaque: true,
     grupo: "pagamento",
     valor: (x) => pct(x.recebido, x.titulo),
-    dica: "Recebido no Mês ÷ Título do Período. Acima de 100% = entrou mais do que venceu (atrasados e antecipados)",
+    dica: "Total que entrou ÷ Título do Período. Acima de 100% = entrou mais do que venceu (atrasados e antecipados)",
   },
 ];
-
-/** Primeira coluna do grupo "dinheiro que entrou" (linha separadora). */
-const INICIO_PAGAMENTO = COLUNAS.findIndex((c) => c.grupo === "pagamento");
 
 const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateFrom,
@@ -332,6 +344,12 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
     () => meses.reduce((s, [, x]) => somar(s, x.valores), ZERO),
     [meses],
   );
+  const colunas = useMemo(
+    () => COLUNAS.filter((c) => !c.soComCheque || totalTabela.emCheque > 0.01),
+    [totalTabela.emCheque],
+  );
+  // Primeira coluna do grupo "dinheiro que entrou" (linha separadora).
+  const inicioPagamento = colunas.findIndex((c) => c.grupo === "pagamento");
   // Um mês só (ex.: "Mês atual"): já abre os dias.
   const abertosEfetivos = meses.length === 1 ? new Set([meses[0][0]]) : abertos;
 
@@ -389,6 +407,14 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
         </span>
       </div>
 
+      {cobFiltro && (
+        <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-sm text-amber-800 dark:text-amber-300">
+          Com filtro de cobrador, o valor vai para quem está com o cliente hoje,
+          não para quem recebeu. Quem quitou e saiu da carteira está em “Sem
+          cobrador”.
+        </p>
+      )}
+
       {erro && (
         <div className="rounded-lg bg-red-50 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300">
           Não foi possível carregar o contas a receber. Tente de novo.
@@ -405,6 +431,18 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           numeroHint={tv ? formatCurrency(tv.recebidoTitulo, false) : undefined}
           numeroLoading={carregando}
           frase="pago dos títulos do período"
+          pilulas={
+            tv && tv.emCheque > 0.01
+              ? [
+                  {
+                    valor: fmtValorCurto(tv.emCheque),
+                    rotulo: "em cheque, a compensar",
+                    tom: "gray",
+                    hint: `${formatCurrency(tv.emCheque, false)} pagos em cheque pré-datado que ainda não compensou. Fora do número de cima: vira recebido na data do cheque.`,
+                  },
+                ]
+              : []
+          }
         />
         <CardSimples
           icon={HandCoins}
@@ -502,13 +540,13 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                 <tr className="text-xs text-white">
                   <th className="sticky left-0 z-30 bg-slate-800 px-3 py-1.5" />
                   <th
-                    colSpan={4}
+                    colSpan={inicioPagamento}
                     className="bg-slate-800 px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
                     TÍTULOS QUE VENCEM NO PERÍODO
                   </th>
                   <th
-                    colSpan={8}
+                    colSpan={colunas.length - inicioPagamento}
                     className="border-l-2 border-white/60 bg-teal-800 px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
                     DINHEIRO QUE ENTROU (pela data do pagamento)
@@ -518,13 +556,13 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                   <th className="sticky left-0 z-30 border-t border-white/20 bg-slate-700 px-3 py-2 text-left font-semibold">
                     Período
                   </th>
-                  {COLUNAS.map((c, i) => (
+                  {colunas.map((c, i) => (
                     <th
                       key={c.rotulo}
                       title={c.dica}
                       className={`cursor-help border-t border-white/20 px-3 py-2 text-right align-bottom font-semibold leading-tight ${
                         c.grupo === "titulo" ? "bg-slate-700" : "bg-teal-700"
-                      } ${i === INICIO_PAGAMENTO ? "border-l-2 border-l-white/60" : ""}`}
+                      } ${i === inicioPagamento ? "border-l-2 border-l-white/60" : ""}`}
                     >
                       {c.rotulo}
                     </th>
@@ -550,11 +588,11 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                             {rotuloMes(ym)}
                           </span>
                         </td>
-                        {COLUNAS.map((c, i) => (
+                        {colunas.map((c, i) => (
                           <td
                             key={c.rotulo}
                             className={`whitespace-nowrap border-b border-gray-300 bg-slate-100 px-3 py-2 text-right group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70 ${
-                              i === INICIO_PAGAMENTO
+                              i === inicioPagamento
                                 ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
                                 : ""
                             }`}
@@ -579,7 +617,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                               >
                                 {rotuloDia(dia)}
                               </td>
-                              {COLUNAS.map((c, i) => (
+                              {colunas.map((c, i) => (
                                 <td
                                   key={c.rotulo}
                                   className={`whitespace-nowrap border-b border-gray-100 px-3 py-1.5 text-right group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo} ${
@@ -587,7 +625,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                                       ? "font-semibold text-gray-900 dark:text-dark-text"
                                       : ""
                                   } ${
-                                    i === INICIO_PAGAMENTO
+                                    i === inicioPagamento
                                       ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
                                       : ""
                                   }`}
@@ -607,11 +645,11 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                   <td className="sticky left-0 z-30 bg-slate-800 px-3 py-2">
                     Total
                   </td>
-                  {COLUNAS.map((c, i) => (
+                  {colunas.map((c, i) => (
                     <td
                       key={c.rotulo}
                       className={`whitespace-nowrap bg-slate-800 px-3 py-2 text-right ${
-                        i === INICIO_PAGAMENTO
+                        i === inicioPagamento
                           ? "border-l-2 border-l-white/60"
                           : ""
                       }`}

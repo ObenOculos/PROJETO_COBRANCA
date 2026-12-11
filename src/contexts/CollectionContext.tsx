@@ -209,6 +209,10 @@ const mapRowFields = (
   // Item 102: parte do desconto baixada como perda (etiqueta na Ficha).
   valor_perda:
     row.valor_perda == null ? null : Number(row.valor_perda) || null,
+  // Item 139: parte do desconto que é cheque a compensar.
+  valor_em_cheque:
+    row.valor_em_cheque == null ? null : Number(row.valor_em_cheque) || null,
+  cheque_proximo_em: row.cheque_proximo_em ?? null,
 });
 
 // Fonte de cada escopo. A view devolve todas as parcelas dos clientes que ainda

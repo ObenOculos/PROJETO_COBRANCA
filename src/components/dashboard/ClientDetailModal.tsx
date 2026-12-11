@@ -46,6 +46,8 @@ import {
   clientStoresForDisplay,
   hasInstallmentBalance,
   round2,
+  descontoNegociado,
+  valorEmCheque,
   valorPerda,
 } from "../../filters/clientStatus";
 import { parseAndNormalizeDate } from "../../filters/dates";
@@ -241,6 +243,28 @@ const EtiquetaPerda: React.FC<{ valor?: number }> = ({ valor }) => (
     title={TEXTO_PERDA}
   >
     Baixado como perda
+    {valor !== undefined && (
+      <span className="font-bold">{formatCurrency(valor)}</span>
+    )}
+  </span>
+);
+
+// Item 139: cheque pre-datado a compensar (o sync grava em valor_em_cheque;
+// ja esta dentro de `desconto`). Vira recebido na data do cheque.
+const textoCheque = (proximo: string | null | undefined) =>
+  `Pago em cheque pré-datado que ainda não compensou${
+    proximo ? ` (próximo em ${formatDate(proximo)})` : ""
+  }. Não entra na cobrança e vira recebido na data do cheque.`;
+
+const EtiquetaCheque: React.FC<{ valor?: number; proximo?: string | null }> = ({
+  valor,
+  proximo,
+}) => (
+  <span
+    className="inline-flex items-center gap-1 rounded-md border border-sky-300 bg-sky-50 px-1.5 py-0.5 text-[10px] font-semibold text-sky-800"
+    title={textoCheque(proximo)}
+  >
+    Em cheque, a compensar
     {valor !== undefined && (
       <span className="font-bold">{formatCurrency(valor)}</span>
     )}
@@ -1525,6 +1549,18 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         0,
                       ),
                     );
+                    // Item 139: parte paga em cheque que ainda nao compensou.
+                    const chequeVenda = round2(
+                      sale.installments.reduce(
+                        (soma, i) => soma + valorEmCheque(i),
+                        0,
+                      ),
+                    );
+                    const chequeProximo =
+                      sale.installments
+                        .map((i) => i.cheque_proximo_em)
+                        .filter((d): d is string => !!d)
+                        .sort()[0] ?? null;
                     const recebidoVenda = sale.installments.reduce(
                       (soma, i) => soma + (i.valor_recebido || 0),
                       0,
@@ -1638,11 +1674,19 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   ) : (
                                     // Em aberto, os selos Em atraso / A
                                     // vencer ja dizem a situacao.
-                                    // Quitada so por perda: nao e "Pago".
+                                    // Quitada so por perda ou cheque a
+                                    // compensar: nao e "Pago".
                                     !temSelos &&
+                                    chequeVenda <= 0.01 &&
                                     !(perdaVenda > 0.01 && recebidoVenda < 0.01) && (
                                       <StatusBadge status={saleBalance.status} />
                                     )
+                                  )}
+                                  {chequeVenda > 0.01 && (
+                                    <EtiquetaCheque
+                                      valor={chequeVenda}
+                                      proximo={chequeProximo}
+                                    />
                                   )}
                                   {perdaVenda > 0.01 && (
                                     <EtiquetaPerda valor={perdaVenda} />
@@ -1872,6 +1916,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                             {perdaDaParcela(installment) >
                                               0.01 && <EtiquetaPerda />}
+                                            {valorEmCheque(installment) >
+                                              0.01 && (
+                                              <EtiquetaCheque
+                                                proximo={
+                                                  installment.cheque_proximo_em
+                                                }
+                                              />
+                                            )}
                                             {situacao === "em_acordo" && (
                                               <span
                                                 className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300"
@@ -1954,15 +2006,26 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                           </div>
                                         )}
+                                        {valorEmCheque(installment) > 0.01 && (
+                                          <div
+                                            className="text-[10px] font-semibold text-sky-700"
+                                            title={textoCheque(
+                                              installment.cheque_proximo_em,
+                                            )}
+                                          >
+                                            em cheque{" "}
+                                            {formatCurrency(
+                                              valorEmCheque(installment),
+                                            )}
+                                          </div>
+                                        )}
                                         {situacao !== "fora" &&
-                                          (installment.desconto || 0) -
-                                            perdaDaParcela(installment) >
+                                          descontoNegociado(installment) >
                                             0.01 && (
                                             <div className="text-[10px] text-blue-600">
                                               desc.{" "}
                                               {formatCurrency(
-                                                (installment.desconto || 0) -
-                                                  perdaDaParcela(installment),
+                                                descontoNegociado(installment),
                                               )}
                                             </div>
                                           )}
@@ -2018,7 +2081,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               {saleBalance.totalDiscount !== undefined &&
                                 saleBalance.totalDiscount > 0 && (
                                   <div className="mt-2 pt-2 border-t border-gray-100 space-y-1">
-                                    {saleBalance.totalDiscount - perdaVenda >
+                                    {saleBalance.totalDiscount -
+                                      perdaVenda -
+                                      chequeVenda >
                                       0.01 && (
                                       <div className="flex justify-between items-center text-xs">
                                         <span className="text-gray-600">
@@ -2027,8 +2092,22 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                         <span className="font-medium text-blue-600">
                                           {formatCurrency(
                                             saleBalance.totalDiscount -
-                                              perdaVenda,
+                                              perdaVenda -
+                                              chequeVenda,
                                           )}
+                                        </span>
+                                      </div>
+                                    )}
+                                    {chequeVenda > 0.01 && (
+                                      <div
+                                        className="flex justify-between items-center text-xs"
+                                        title={textoCheque(chequeProximo)}
+                                      >
+                                        <span className="text-gray-600">
+                                          Em cheque, a compensar:
+                                        </span>
+                                        <span className="font-semibold text-sky-700">
+                                          {formatCurrency(chequeVenda)}
                                         </span>
                                       </div>
                                     )}

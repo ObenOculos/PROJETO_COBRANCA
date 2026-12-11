@@ -808,7 +808,18 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         const so = (st: string) => status.size === 1 && status.has(st);
         const virouAcordo = recebido < 0 && Math.abs(recebido + desconto) < 0.01;
         const voltou = recebido > 0 && Math.abs(recebido + desconto) < 0.01;
-        if (recebido > 0 && desconto === 0) {
+        // Item 139: cheque pré-datado ainda não compensado sai do recebido.
+        const emCheque =
+          desconto > 0 &&
+          recebido <= 0 &&
+          linhas.some(
+            (r) => (parcelaPorId.get(r.id_parcela)?.valor_em_cheque ?? 0) > 0.01,
+          );
+        if (emCheque) {
+          tituloErp = "Pago em cheque, a compensar";
+          explicacao =
+            "Não é estorno: o cheque é pré-datado e conta como recebido na data dele.";
+        } else if (recebido > 0 && desconto === 0) {
           tituloErp = primeira.origem.startsWith("edicao_")
             ? "Recebimento lançado à mão"
             : "Pagamento baixado no sistema da loja";
@@ -827,7 +838,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         } else if (voltou) {
           tituloErp = "Voltou a contar como recebido";
           explicacao =
-            "Uma atualização leu a baixa como pagamento; se a seguinte voltar para renegociado, foi falha de leitura (corrigido em 07/12).";
+            "Um cheque que chegou na data dele, ou uma baixa que o sistema da loja passou a mostrar como pagamento.";
         } else if (recebido < 0 && desconto === 0) {
           tituloErp = "Pagamento estornado no sistema da loja";
         }
@@ -887,7 +898,7 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       const deErp = ORIGENS_BAIXA.has(primeira.origem);
       const valores =
         deErp && explicacao
-          ? [formatCurrency(Math.abs(recebido))]
+          ? [formatCurrency(Math.abs(recebido) || Math.abs(desconto))]
           : [
               recebido !== 0 &&
                 `${recebido > 0 ? "Recebido" : "Estornado"} ${formatCurrency(Math.abs(recebido))}`,

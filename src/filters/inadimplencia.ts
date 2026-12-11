@@ -29,7 +29,7 @@
 import { Collection } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
 import { addDiasStr } from "./periodo";
-import { valorPerda } from "./clientStatus";
+import { valorEmCheque, valorPerda } from "./clientStatus";
 
 export const INADIMPLENCIA_A_PARTIR_DIAS = 3;
 export const INADIMPLENCIA_CORTE_DIAS = INADIMPLENCIA_A_PARTIR_DIAS - 1;
@@ -57,7 +57,8 @@ export interface OpcoesInadimplencia {
   atrasoDias?: (vencimento: string | null | undefined) => number;
 }
 
-/** Desconto de verdade: o desconto sem a parte baixada como perda. */
+/** O que abate do titulo: o desconto sem a parte baixada como perda. Cheque a
+ * compensar (item 139) fica aqui dentro: nao e inadimplencia. */
 const descontoConcedido = (c: Collection) =>
   Number(c.desconto || 0) - valorPerda(c);
 
@@ -333,6 +334,8 @@ export interface ComposicaoCarteira {
   inadAntigo: number;
   /** atrasoRecente + inadJanela + inadAntigo (todo saldo vencido). */
   vencido: number;
+  /** Parte do desconto que é cheque a compensar (item 139). */
+  emCheque: number;
   /** Saldo em aberto: aVencer + vencido. */
   emAberto: number;
   /** Inadimplencia do mesmo recorte (o % sai daqui). */
@@ -348,6 +351,7 @@ export const composicaoCarteira = (
   let vendido = 0;
   let desconto = 0;
   let perda = 0;
+  let emCheque = 0;
   let aVencer = 0;
   let atrasoRecente = 0;
   let inadTotal = 0;
@@ -355,6 +359,7 @@ export const composicaoCarteira = (
     vendido += Number(c.valor_original || 0);
     desconto += Number(c.desconto || 0);
     perda += valorPerda(c);
+    emCheque += valorEmCheque(c);
     const aberto = saldoAberto(c);
     if (aberto <= 0.01) return;
     const atraso = atrasoDias(c.data_vencimento);
@@ -373,6 +378,7 @@ export const composicaoCarteira = (
     recebido: vendido - desconto - emAberto,
     desconto,
     perda,
+    emCheque,
     aVencer,
     atrasoRecente,
     inadJanela,

@@ -32,6 +32,7 @@ import {
   clientBalanceSplit,
   hasInstallmentBalance,
   parcelaNoPeriodo,
+  valorEmCheque,
   valorPerda,
 } from "./clientStatus";
 import {
@@ -121,6 +122,9 @@ export interface ResumoEmpresa {
     faltaAVencer: number;
     /** Baixado como perda no Caixa Geral (nao e dinheiro; item 102). */
     perda: number;
+    /** Cheque pre-datado a compensar (item 139): pago em cheque, o dinheiro
+     * entra na data dele. */
+    emCheque: number;
     clientes: number;
     /** Parte do total que vem de parcelas de acordo (em aberto). */
     acordo: number;
@@ -249,6 +253,7 @@ export const resumoEmpresa = ({
       faltaVencido: 0,
       faltaAVencer: 0,
       perda: 0,
+      emCheque: 0,
       clientes: 0,
       acordo: 0,
       acordoClientes: 0,
@@ -351,14 +356,17 @@ export const resumoEmpresa = ({
       const venc = toYYYYMMDD(c.data_vencimento);
       if (!naJanela(venc)) return;
       const perda = valorPerda(c);
+      const emCheque = valorEmCheque(c);
       // Desconto negociado sai do devido; a perda (dentro do desconto) nao:
-      // era para receber e nao entrou.
-      const devido = (c.valor_original || 0) - (c.desconto || 0) + perda;
+      // era para receber e nao entrou. Cheque a compensar tambem fica.
+      const devido =
+        (c.valor_original || 0) - (c.desconto || 0) + perda + emCheque;
       if (devido <= 0.01) return;
       tem = true;
       p.total += devido;
       p.pago += Math.max(c.valor_recebido || 0, 0);
       p.perda += perda;
+      p.emCheque += emCheque;
       const saldo = hasInstallmentBalance(c) ? saldoParcela(c) : 0;
       if (saldo > 0) {
         if (venc && venc < today) p.faltaVencido += saldo;
