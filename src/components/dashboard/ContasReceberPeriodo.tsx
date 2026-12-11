@@ -534,7 +534,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           // mês em faixa cinza x dias em branco/zebra, linha mais grossa
           // separando "títulos" de "dinheiro que entrou", colunas-chave em
           // negrito. Cabeçalho escuro (contraste AA com texto branco).
-          <div className="max-h-[70vh] overflow-auto rounded-xl border border-gray-300 dark:border-dark-border">
+          <div className="isolate max-h-[70vh] overflow-auto rounded-xl border border-gray-300 dark:border-dark-border">
             <table className="w-full min-w-[1150px] border-separate border-spacing-0 text-[13px] tabular-nums">
               <thead className="sticky top-0 z-20">
                 <tr className="text-xs text-white">
