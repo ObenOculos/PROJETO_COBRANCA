@@ -102,6 +102,7 @@ const UserManagement: React.FC<UserManagementProps> = ({
 }) => {
   const {
     users,
+    collections,
     addUser,
     updateUser,
     deleteUser,
@@ -142,6 +143,59 @@ const UserManagement: React.FC<UserManagementProps> = ({
   const [senha, setSenha] = useState("");
   const [senhaConfirma, setSenhaConfirma] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+
+  // Desativar e destrutivo (11/12: a carteira inteira de uma cobradora saiu
+  // num clique sem querer): o gatilho do banco tira cobrador e situacao de
+  // todos os clientes e cancela os agendamentos ativos, e reativar NAO
+  // devolve nada. Por isso passa por um modal com o impacto e, se houver
+  // carteira, o gestor digita o primeiro nome para confirmar.
+  const [desativarFor, setDesativarFor] = useState<UserType | null>(null);
+  const [desativarNome, setDesativarNome] = useState("");
+  const [desativando, setDesativando] = useState(false);
+
+  const impactoDesativar = useMemo(() => {
+    if (!desativarFor) return null;
+    const docs = new Set<string>();
+    for (const c of collections) {
+      if (c.user_id === desativarFor.id && c.documento) docs.add(c.documento);
+    }
+    return {
+      clientes: docs.size,
+      agendamentos: pendingVisitsCount(scheduledVisits, desativarFor.id),
+    };
+  }, [desativarFor, collections, scheduledVisits]);
+
+  const primeiroNome = (nome: string) =>
+    nome.trim().split(/\s+/)[0]?.toLocaleLowerCase("pt-BR") ?? "";
+  const exigeNome =
+    !!impactoDesativar &&
+    (impactoDesativar.clientes > 0 || impactoDesativar.agendamentos > 0);
+  const nomeConfere =
+    !exigeNome ||
+    (!!desativarFor &&
+      desativarNome.trim().toLocaleLowerCase("pt-BR") ===
+        primeiroNome(desativarFor.name));
+
+  const handleClickToggle = (u: UserType) => {
+    const isDeactivating = u.active ?? true;
+    if (isDeactivating) {
+      setDesativarNome("");
+      setDesativarFor(u);
+      return;
+    }
+    void handleToggleActive(u);
+  };
+
+  const handleConfirmDesativar = async () => {
+    if (!desativarFor || !nomeConfere || desativando) return;
+    setDesativando(true);
+    try {
+      await handleToggleActive(desativarFor);
+      setDesativarFor(null);
+    } finally {
+      setDesativando(false);
+    }
+  };
 
   const handleToggleActive = async (u: UserType) => {
     const isDeactivating = u.active ?? true; // estado atual ativo => vamos desativar
@@ -593,7 +647,7 @@ const UserManagement: React.FC<UserManagementProps> = ({
                     {currentUser?.id !== user.id && (
                       <button
                         type="button"
-                        onClick={() => handleToggleActive(user)}
+                        onClick={() => handleClickToggle(user)}
                         className={`${iconButtonClass} ${inactive ? "hover:!text-green-600" : "hover:!text-amber-600"}`}
                         title={inactive ? "Ativar" : "Desativar"}
                       >
@@ -822,6 +876,89 @@ const UserManagement: React.FC<UserManagementProps> = ({
                 disabled={isDeleting}
               >
                 {isDeleting ? "Excluindo..." : "Excluir"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {desativarFor && impactoDesativar && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white dark:bg-dark-bg-secondary rounded-xl shadow-xl max-w-md w-full p-6">
+            <div className="text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-amber-100">
+                <Ban className="h-6 w-6 text-amber-600" />
+              </div>
+              <h3 className="mt-4 text-lg font-semibold text-gray-900 dark:text-dark-text">
+                Desativar {desativarFor.name}?
+              </h3>
+              <p className="mt-2 text-sm text-gray-600 dark:text-dark-text-secondary">
+                A pessoa perde o acesso ao app.
+              </p>
+            </div>
+
+            {exigeNome && (
+              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-900/20 dark:text-red-300">
+                <ul className="space-y-1">
+                  {impactoDesativar.clientes > 0 && (
+                    <li>
+                      <strong>{impactoDesativar.clientes}</strong> cliente
+                      {impactoDesativar.clientes === 1 ? "" : "s"} saem da
+                      carteira e ficam sem cobrador.
+                    </li>
+                  )}
+                  {impactoDesativar.agendamentos > 0 && (
+                    <li>
+                      <strong>{impactoDesativar.agendamentos}</strong>{" "}
+                      agendamento
+                      {impactoDesativar.agendamentos === 1 ? "" : "s"} ativo
+                      {impactoDesativar.agendamentos === 1 ? " é cancelado" : "s são cancelados"}.
+                    </li>
+                  )}
+                  <li className="font-semibold">
+                    Ativar de novo depois não devolve a carteira.
+                  </li>
+                </ul>
+              </div>
+            )}
+
+            {exigeNome && (
+              <div className="mt-4">
+                <label htmlFor="desativar-nome" className={cfgLabel}>
+                  Para confirmar, digite{" "}
+                  <strong>{desativarFor.name.trim().split(/\s+/)[0]}</strong>
+                </label>
+                <input
+                  id="desativar-nome"
+                  type="text"
+                  value={desativarNome}
+                  onChange={(e) => setDesativarNome(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") void handleConfirmDesativar();
+                  }}
+                  className={inputClass}
+                  autoComplete="off"
+                  autoFocus
+                />
+              </div>
+            )}
+
+            <div className="mt-6 flex justify-end space-x-3">
+              <button
+                type="button"
+                onClick={() => setDesativarFor(null)}
+                className={cfgBtnSecondary}
+                disabled={desativando}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmDesativar()}
+                className={`${cfgBtnPrimary} !bg-red-600 hover:!bg-red-700 disabled:opacity-50`}
+                disabled={!nomeConfere || desativando}
+              >
+                {desativando ? "Desativando..." : "Desativar"}
               </button>
             </div>
           </div>
