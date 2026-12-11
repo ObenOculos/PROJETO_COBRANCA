@@ -23,7 +23,7 @@ const ABAS: { id: Situacao; rotulo: string }[] = [
   { id: "entrou", rotulo: "Já entraram (90 dias)" },
   { id: "voltou", rotulo: "Voltaram" },
 ];
-const POR_PAGINA = 10;
+const POR_PAGINA = 5;
 
 const dataBR = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
 
@@ -163,7 +163,8 @@ const ChequesPreDatados: React.FC<Props> = ({ onAbrirFicha, fichaPendente }) => 
                       <button
                         onClick={() => abrir(c.baixa)}
                         className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold ${
-                          voltou
+                          // Vermelho so onde ja pode ter voltado (passou da data).
+                          c.situacao !== "entrou"
                             ? "border-gray-200 text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text dark:hover:bg-dark-bg"
                             : "border-red-200 text-red-700 hover:bg-red-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-900/20"
                         }`}
