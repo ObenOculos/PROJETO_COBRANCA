@@ -2289,6 +2289,7 @@ export type Database = {
           collector_id: string;
           collector_name: string | null;
           created_at: string | null;
+          desfaz_estorno: string | null;
           discount_amount: number | null;
           distribution_details: Json | null;
           estorno_de: string | null;
@@ -2312,6 +2313,7 @@ export type Database = {
           collector_id: string;
           collector_name?: string | null;
           created_at?: string | null;
+          desfaz_estorno?: string | null;
           discount_amount?: number | null;
           distribution_details?: Json | null;
           estorno_de?: string | null;
@@ -2335,6 +2337,7 @@ export type Database = {
           collector_id?: string;
           collector_name?: string | null;
           created_at?: string | null;
+          desfaz_estorno?: string | null;
           discount_amount?: number | null;
           distribution_details?: Json | null;
           estorno_de?: string | null;
@@ -3650,6 +3653,10 @@ export type Database = {
       encerrar_regra_carteira: {
         Args: { p_regra_id: string };
         Returns: undefined;
+      };
+      desfazer_estorno: {
+        Args: { p_estorno: string; p_motivo: string };
+        Returns: Json;
       };
       estornar_pagamento: {
         Args: { p_motivo: string; p_pagamento: string; p_valor: number };

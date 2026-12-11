@@ -4191,6 +4191,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
             jurosAmount: Number(payment.juros_amount) || 0,
             clientName: payment.client_name,
             estornoDe: payment.estorno_de,
+            desfazEstorno: payment.desfaz_estorno,
             motivo: payment.motivo,
           }) as unknown as SalePayment,
       );
@@ -4398,6 +4399,36 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         setGlobalLoading(false);
       }
     };
+
+  // Item 138: desfaz um estorno (RPC desfazer_estorno, migration
+  // 20261211000002).
+  const desfazerEstorno: CollectionContextType["desfazerEstorno"] = async ({
+    estornoId,
+    motivo,
+  }) => {
+    setGlobalLoading(true, "Desfazendo estorno...");
+    try {
+      const { data, error } = await supabase.rpc("desfazer_estorno", {
+        p_estorno: estornoId,
+        p_motivo: motivo,
+      });
+      if (error) throw new Error(error.message);
+      const r = (data ?? {}) as {
+        valor?: number;
+        parcelas?: number;
+        nao_reaplicado?: number;
+      };
+      invalidatePayments();
+      await fetchSalePayments(false);
+      return {
+        valor: Number(r.valor ?? 0),
+        parcelas: Number(r.parcelas ?? 0),
+        naoReaplicado: Number(r.nao_reaplicado ?? 0),
+      };
+    } finally {
+      setGlobalLoading(false);
+    }
+  };
 
   // Item 62: estorno de um pagamento do app (RPC estornar_pagamento, migration
   // 20261113000006). A RPC valida gestor, motivo e saldo do pagamento, grava o
@@ -5807,6 +5838,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     processGeneralPayment,
     registrarAjusteRecebimento,
     estornarPagamento,
+    desfazerEstorno,
     decidirPedidoCorrecao,
     getSalePayments,
     calculateSaleBalance,

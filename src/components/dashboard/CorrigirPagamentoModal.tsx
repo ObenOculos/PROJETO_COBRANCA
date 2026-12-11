@@ -59,8 +59,12 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
   onClose,
   onSuccess,
 }) => {
-  const { salePayments, estornarPagamento, decidirPedidoCorrecao } =
-    useCollection();
+  const {
+    salePayments,
+    estornarPagamento,
+    desfazerEstorno,
+    decidirPedidoCorrecao,
+  } = useCollection();
   const gestor = modo === "estornar";
   const [escolhido, setEscolhido] = useState<string | null>(null);
   const [valorTexto, setValorTexto] = useState("");
@@ -151,6 +155,49 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
       onSuccess();
     } catch (e) {
       setErro(e instanceof Error ? e.message : "Falha ao desfazer.");
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  // Estornos do cliente que ainda valem (11/12): estorno feito por engano
+  // volta por aqui, sem ajuste manual no banco.
+  const estornos = useMemo(() => {
+    if (!gestor) return [];
+    const doCliente = (salePayments ?? []).filter(
+      (p) => p.clientDocument === clientGroup.document,
+    );
+    const desfeitos = new Set(doCliente.map((p) => p.desfazEstorno));
+    const porId = new Map(doCliente.map((p) => [p.id, p]));
+    return doCliente
+      .filter(
+        (p) => !!p.estornoDe && p.paymentAmount < 0 && !desfeitos.has(p.id),
+      )
+      .map((p) => ({ ...p, original: porId.get(p.estornoDe ?? "") }))
+      .sort((a, b) => (b.createdAt ?? "").localeCompare(a.createdAt ?? ""));
+  }, [salePayments, clientGroup.document, gestor]);
+
+  const confirmarDesfazerEstorno = async (estornoId: string, quem: string) => {
+    if (!motivoDesfazer.trim()) return;
+    setSalvando(true);
+    setErro(null);
+    try {
+      const r = await desfazerEstorno({
+        estornoId,
+        motivo: motivoDesfazer.trim(),
+      });
+      invalidarHistoricoCliente(clientGroup.document);
+      setAvisoDesfeito(
+        `Estorno desfeito: ${formatCurrency(r.valor)} voltou para ${quem}.` +
+          (r.naoReaplicado > 0.009
+            ? ` ${formatCurrency(r.naoReaplicado)} não voltou para a parcela (já paga de outra forma, em acordo ou renegociada).`
+            : ""),
+      );
+      setDesfazendo(null);
+      setVersao((v) => v + 1);
+      onSuccess();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : "Falha ao desfazer o estorno.");
     } finally {
       setSalvando(false);
     }
@@ -516,6 +563,98 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
                 </div>
               )}
 
+              {estornos.length > 0 && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text">
+                    <RotateCcw className="h-3.5 w-3.5 text-red-600" />
+                    Estornos feitos
+                  </div>
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
+                    {estornos.map((e) => {
+                      const quem = e.collectorName || "o cobrador";
+                      const valorEstorno = -e.paymentAmount;
+                      return (
+                        <div key={e.id} className="px-3 py-2.5 space-y-2">
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="min-w-0">
+                              <div className="text-sm font-medium text-gray-900 dark:text-dark-text">
+                                {formatDate(e.paymentDate)} · estorno
+                                {e.original
+                                  ? ` do pagamento de ${formatDate(e.original.paymentDate)}`
+                                  : ""}
+                              </div>
+                              <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                                {quem}
+                                {e.motivo ? ` · ${e.motivo}` : ""}
+                              </div>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 whitespace-nowrap">
+                              <div className="text-sm font-semibold text-red-600 dark:text-red-400">
+                                −{formatCurrency(valorEstorno)}
+                              </div>
+                              {desfazendo !== e.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setDesfazendo(e.id);
+                                    setMotivoDesfazer("");
+                                    setErro(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-gray-300 dark:border-dark-border px-2 py-0.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                                  title="O estorno foi um engano: o pagamento volta a valer (fica registrado quem desfez e por quê)"
+                                >
+                                  <Undo2 className="h-3.5 w-3.5" />
+                                  Desfazer estorno
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {desfazendo === e.id && (
+                            <div className="rounded-lg bg-gray-50 dark:bg-dark-bg p-3 space-y-2">
+                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                                {formatCurrency(valorEstorno)} volta a contar
+                                para {quem} com a data de hoje, e a parcela
+                                volta a ficar paga no que o estorno tinha tirado.
+                              </div>
+                              <input
+                                type="text"
+                                value={motivoDesfazer}
+                                onChange={(ev) =>
+                                  setMotivoDesfazer(ev.target.value)
+                                }
+                                placeholder="Motivo (obrigatório). Ex.: estornei o pagamento errado"
+                                className="w-full rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg px-2.5 py-1.5 text-sm text-gray-900 dark:text-dark-text placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-amber-500"
+                              />
+                              <div className="flex justify-end gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setDesfazendo(null)}
+                                  className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 dark:text-dark-text"
+                                >
+                                  Cancelar
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void confirmarDesfazerEstorno(e.id, quem)
+                                  }
+                                  disabled={salvando || !motivoDesfazer.trim()}
+                                  className="rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-40"
+                                >
+                                  {salvando
+                                    ? "Gravando…"
+                                    : "Confirmar: o pagamento vale"}
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {gestor && lotesAtribuidos.length > 0 && (
                 <div className="space-y-1.5">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text">
@@ -616,6 +755,15 @@ const CorrigirPagamentoModal: React.FC<Props> = ({
                     })}
                   </div>
                 </div>
+              )}
+
+              {atual?.paymentMethod === "Cedrus" && (
+                <p className="rounded-lg bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+                  Pagamento importado do Cedrus: o estorno não reabre a parcela,
+                  só tira {formatCurrency(atual.paymentAmount)} do recebido de{" "}
+                  {atual.collectorName || "quem recebeu"}, com a data de hoje.
+                  Use só se o cliente não fez este pagamento.
+                </p>
               )}
 
               {atual && (

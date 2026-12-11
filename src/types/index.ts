@@ -770,6 +770,13 @@ export interface CollectionContextType {
     parcelas: number;
     descontoRevertido: number;
   }>;
+  // Item 138: desfaz um estorno feito por engano (registro novo ligado ao
+  // estorno; devolve as parcelas o que ele tirou). So gestor.
+  desfazerEstorno: (params: { estornoId: string; motivo: string }) => Promise<{
+    valor: number;
+    parcelas: number;
+    naoReaplicado: number;
+  }>;
   // Item 62 etapa 2: gestor decide o pedido de correcao do cobrador
   // (aprovar = estorna e liga ao pedido; recusar exige resposta).
   decidirPedidoCorrecao: (params: {
@@ -885,6 +892,8 @@ export interface SalePayment {
   updatedAt?: string;
   /** Pagamento que este registro estorna (valor negativo). */
   estornoDe?: string | null;
+  /** Estorno que este registro desfaz (valor positivo, com estornoDe). */
+  desfazEstorno?: string | null;
   /** Motivo de estorno/ajuste. */
   motivo?: string | null;
 }

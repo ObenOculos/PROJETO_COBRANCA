@@ -875,7 +875,10 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         },
         estorno: {
           icone: <Undo2 className="h-4 w-4 text-red-600" />,
-          titulo: "Estorno de pagamento",
+          titulo:
+            recebido > 0 || desconto > 0
+              ? "Estorno desfeito"
+              : "Estorno de pagamento",
         },
       }[primeira.origem] ?? {
         icone: <History className="h-4 w-4 text-gray-400" />,

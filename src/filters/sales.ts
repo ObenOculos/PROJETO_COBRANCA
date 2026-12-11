@@ -47,7 +47,8 @@ export const valorRecebidoTotal = (p: {
  * juros_amount 0 (o CHECK nao aceita negativo), entao os juros do original
  * continuariam somando depois do estorno. Aqui o estorno recebe, so na
  * leitura, juros negativos na proporcao do valor estornado — estorno total
- * zera os juros do original. Nao altera nada gravado.
+ * zera os juros do original. "Estorno desfeito" (valor positivo) devolve os
+ * juros na mesma proporcao. Nao altera nada gravado.
  */
 export const jurosDosEstornos = <
   T extends {
@@ -70,9 +71,28 @@ export const jurosDosEstornos = <
       1,
       Math.abs(Number(p.paymentAmount) || 0) / valorOriginal,
     );
-    const juros = -Math.round(jurosOriginal * fracao * 100) / 100;
+    const sinal = Number(p.paymentAmount) > 0 ? 1 : -1;
+    const juros = (sinal * Math.round(jurosOriginal * fracao * 100)) / 100;
     return { ...p, jurosAmount: juros };
   });
+};
+
+/**
+ * Ids dos pagamentos com estorno VALENDO: soma os registros ligados por
+ * estornoDe, entao estorno desfeito (registro positivo) nao conta.
+ */
+export const idsComEstorno = (
+  payments: { paymentAmount: number; estornoDe?: string | null }[],
+): Set<string> => {
+  const liquido = new Map<string, number>();
+  payments.forEach((p) => {
+    if (!p.estornoDe) return;
+    liquido.set(
+      p.estornoDe,
+      (liquido.get(p.estornoDe) ?? 0) + (Number(p.paymentAmount) || 0),
+    );
+  });
+  return new Set([...liquido].filter(([, v]) => v < -0.009).map(([id]) => id));
 };
 
 export const resolveSaleKey = (

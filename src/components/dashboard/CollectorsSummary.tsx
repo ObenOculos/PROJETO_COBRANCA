@@ -83,7 +83,7 @@ import VisitScheduler from "./VisitScheduler";
 import SaidasSemAcaoModal from "./SaidasSemAcao";
 import { useSaidasSemAcao } from "../../hooks/useSaidasSemAcao";
 import { useCarteiraMovimentacao } from "../../hooks/useCarteiraMovimentacao";
-import { valorRecebidoTotal } from "../../filters/sales";
+import { idsComEstorno, valorRecebidoTotal } from "../../filters/sales";
 import { metaDoMes } from "../../filters/metas";
 import CardMetasAtraso from "./CardMetasAtraso";
 import { useMetasCobranca } from "../../hooks/useMetasCobranca";
@@ -652,10 +652,7 @@ const CollectorsSummary: React.FC<{
   // Pagamentos que ja foram estornados (o estorno aponta para o original):
   // o cliente nao conta como "pagou no periodo".
   const estornados = useMemo(
-    () =>
-      new Set(
-        salePayments.map((p) => p.estornoDe).filter((id): id is string => !!id),
-      ),
+    () => idsComEstorno(salePayments),
     [salePayments],
   );
 
