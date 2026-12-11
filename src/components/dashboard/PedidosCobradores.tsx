@@ -152,14 +152,16 @@ const rotuloResultado = (r: string): string =>
   (ATTEMPT_RESULT_LABELS as Record<string, string>)[r] ?? r;
 const ehAcordo = (p: PedidoDescontoGestor) => p.tipo === "acordo";
 
-/** Agrupa as parcelas de credito por lote. */
+/** Agrupa as parcelas de credito por lote. Lote com parte desfeita (11/12:
+ * correcao do contado em dobro) vira dois grupos: o que vale e o desfeito. */
 const agrupar = (lista: AtribuicaoPagamento[]): Lote[] => {
   const m = new Map<string, Lote>();
   lista.forEach((p) => {
-    const l = m.get(p.lote) ?? { lote: p.lote, itens: [], total: 0 };
+    const chave = p.desfeita_em ? `${p.lote}:desfeito` : p.lote;
+    const l = m.get(chave) ?? { lote: p.lote, itens: [], total: 0 };
     l.itens.push(p);
     l.total = round2(l.total + Number(p.valor_aprovado ?? p.valor));
-    m.set(p.lote, l);
+    m.set(chave, l);
   });
   return [...m.values()];
 };
@@ -168,7 +170,7 @@ const montarItens = (d: Dados): Item[] => [
   ...agrupar(d.creditos).map((l): Item => {
     const p0 = l.itens[0];
     return {
-      key: `c:${l.lote}`,
+      key: `c:${l.lote}${p0.desfeita_em ? ":desfeito" : ""}`,
       tipo: "credito",
       documento: p0.documento,
       cliente: p0.cliente,

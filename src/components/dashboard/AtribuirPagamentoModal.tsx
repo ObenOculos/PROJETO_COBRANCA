@@ -131,19 +131,21 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
     }
   };
 
-  // Ultimos pedidos deste cliente (um por lote).
+  // Ultimos pedidos deste cliente (um por lote; parcela desfeita separada da
+  // que continua valendo no mesmo lote).
   const lotes = useMemo(() => {
     const m = new Map<
       string,
       AtribuicaoPagamento & { soma: number; qtd: number }
     >();
     pedidos.forEach((p) => {
-      const atual = m.get(p.lote);
+      const chave = p.desfeita_em ? `${p.lote}:desfeito` : p.lote;
+      const atual = m.get(chave);
       if (atual) {
         atual.soma += Number(p.valor_aprovado ?? p.valor);
         atual.qtd += 1;
       } else {
-        m.set(p.lote, {
+        m.set(chave, {
           ...p,
           soma: Number(p.valor_aprovado ?? p.valor),
           qtd: 1,
@@ -395,7 +397,7 @@ const AtribuirPagamentoModal: React.FC<Props> = ({ clientGroup, onClose }) => {
                   <ul className="space-y-1">
                     {lotes.map((l) => (
                       <li
-                        key={l.lote}
+                        key={`${l.lote}${l.desfeita_em ? ":desfeito" : ""}`}
                         className="text-[11px] text-gray-600 dark:text-dark-text-secondary"
                       >
                         <span
