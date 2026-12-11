@@ -24,7 +24,7 @@ export const useFichaCliente = (
   const abrir = (documento: string) => {
     setFalhou(null);
     setPendente(documento);
-    void requestCollections()
+    void requestCollections({ semTelaCheia: true })
       .then(() =>
         opcoes.incluirQuitados ? ensureSettledCollections() : undefined,
       )

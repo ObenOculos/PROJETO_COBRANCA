@@ -1634,11 +1634,20 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   // "active" exclui. Sem isso os numeros dessas telas ficam subestimados.
   // Carga sob demanda da Cobranca do gestor. Idempotente: se os dados ja foram
   // pedidos (por aqui ou por uma aba que promoveu o escopo), nao refaz nada.
-  const requestCollections = (): Promise<void> => {
+  //
+  // `semTelaCheia`: `loading` vira o "Carregando" do app inteiro, que desmonta
+  // a pagina de baixo (perde a aba e o clique que pediu a carga). Quem so quer
+  // abrir a Ficha carrega sem isso e mostra o proprio indicador no botao.
+  const requestCollections = (
+    opcoes: { semTelaCheia?: boolean } = {},
+  ): Promise<void> => {
     // Carga em voo: devolve a MESMA promise em vez de uma ja resolvida, senao
     // quem faz `await requestCollections()` (ensureSettledCollections) acha
     // que terminou antes da hora.
     if (requestCollectionsPromiseRef.current) {
+      // Carga discreta em voo e agora uma tela precisa da carteira: sobe o
+      // "Carregando" (a propria carga o baixa no finally).
+      if (!opcoes.semTelaCheia) setLoading(true);
       return requestCollectionsPromiseRef.current;
     }
     if (collectionsRequestedRef.current) return Promise.resolve();
@@ -1650,7 +1659,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
     // fetchCollections so baixa o loading no finally e nunca o sobe — sem isto
     // o botao nao teria como indicar que a consulta esta em andamento.
-    setLoading(true);
+    if (!opcoes.semTelaCheia) setLoading(true);
     const sessao = sessaoRef.current;
     const promise = (async () => {
       try {

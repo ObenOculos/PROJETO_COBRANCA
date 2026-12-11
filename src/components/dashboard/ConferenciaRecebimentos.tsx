@@ -861,7 +861,7 @@ const ConferenciaRecebimentos: React.FC = () => {
   const [baseCompleta, setBaseCompleta] = useState(false);
   const fichaDe = (documento: string): (() => void) => () => {
     setFichaPendente(documento);
-    void requestCollections()
+    void requestCollections({ semTelaCheia: true })
       .then(() => ensureSettledCollections())
       .then(() => setBaseCompleta(true));
   };

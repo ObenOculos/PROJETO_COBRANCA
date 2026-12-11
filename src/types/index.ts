@@ -496,8 +496,10 @@ export interface CollectionContextType {
   /**
    * Dispara a carga de cobranças sob demanda (botão "Consultar" do gestor).
    * Idempotente: não refaz nada se os dados já foram pedidos.
+   * `semTelaCheia`: carrega sem o "Carregando" do app inteiro (a página não
+   * desmonta); quem chama mostra o próprio indicador.
    */
-  requestCollections: () => Promise<void>;
+  requestCollections: (opcoes?: { semTelaCheia?: boolean }) => Promise<void>;
   error: string | null;
   isOnline: boolean;
   fetchCollections: () => Promise<void>;
