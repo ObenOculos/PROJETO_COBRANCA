@@ -4,9 +4,17 @@ import React, {
   useState,
 } from "react";
 import {
+  addDiasStr,
   fimDoMes,
   inicioDoMes,
 } from "../../filters/periodo";
+import {
+  intervaloDaJanela,
+  JANELA_CAPACIDADE_PADRAO,
+  JANELAS_CAPACIDADE,
+  JanelaCapacidade,
+} from "../../filters/capacidade";
+import { CardCapacidade, FiltroJanelaCapacidade } from "./CardCapacidade";
 import { PeriodoResumo } from "../../hooks/usePeriodoResumo";
 import FiltroPeriodoResumo from "./FiltroPeriodoResumo";
 import { buscarComCacheTela, lerCacheTela } from "../../utils/cacheTela";
@@ -100,6 +108,9 @@ interface CollectorRow {
   type: UserType;
   // Situacao atual (nao depende do periodo escolhido).
   clientesCarteira: number;
+  // Clientes que ainda devem, SEM o recorte do periodo (o mesmo "Numero de
+  // clientes" do painel do cobrador). Base da Capacidade de atendimento.
+  clientesDevendo: number;
   // Cliente com pelo menos 1 titulo vencido dentro do periodo (pior status
   // -- nao soma junto com "em dia", que e clientesCarteira - este numero).
   clientesComAtraso: number;
@@ -465,6 +476,22 @@ const CollectorsSummary: React.FC<{
     dateFrom,
     dateTo,
   );
+  // Capacidade de atendimento (filters/capacidade): janela propria, fora do
+  // filtro de periodo da tela -- padrao 30 dias para tras.
+  const [janelaCap, setJanelaCap] = useState<JanelaCapacidade>(
+    JANELA_CAPACIDADE_PADRAO,
+  );
+  const [intervaloCap, setIntervaloCap] = useState(() => ({
+    de: addDiasStr(todayLocalStr(), -29),
+    ate: todayLocalStr(),
+  }));
+  const cap = intervaloDaJanela(janelaCap, today, intervaloCap);
+  const rotuloCap =
+    janelaCap === "intervalo"
+      ? `${cap.de.slice(8, 10)}/${cap.de.slice(5, 7)} a ${cap.ate.slice(8, 10)}/${cap.ate.slice(5, 7)}`
+      : (JANELAS_CAPACIDADE.find((j) => j.key === janelaCap)?.label ?? "");
+  const { atendimentos: atendCap, erro: atendCapErro } =
+    useAtendimentosPeriodo(cap.de, cap.ate);
 
   // Pagamentos de parcela de acordo (acordo_pagamentos). Nao vem de
   // salePayments: registrar_pagamento_acordo grava so em acordo_pagamentos
@@ -673,6 +700,7 @@ const CollectorsSummary: React.FC<{
         );
 
         const clientesCarteiraSet = new Set<string>();
+        const clientesDevendoSet = new Set<string>();
         // Cliente com pelo menos 1 titulo vencido (dentro do periodo) entra
         // so aqui, nao soma nos dois grupos do card "Numero de clientes".
         const clientesVencidosSet = new Set<string>();
@@ -685,6 +713,8 @@ const CollectorsSummary: React.FC<{
         let aReceberValor = 0;
 
         myCollections.forEach((c) => {
+          if (c.documento && hasInstallmentBalance(c))
+            clientesDevendoSet.add(c.documento);
           // Saldo, vencida e "vence no periodo": mesma regra do card Valores
           // da Atribuicao de Cobradores (filters/clientStatus).
           const parcela = parcelaNoPeriodo(c, dateFrom, dateTo);
@@ -855,6 +885,7 @@ const CollectorsSummary: React.FC<{
           name: collector.name,
           type: collector.type,
           clientesCarteira: clientesCarteiraSet.size,
+          clientesDevendo: clientesDevendoSet.size,
           clientesComAtraso: clientesVencidosSet.size,
           valorCarteira,
           vencidaQtd,
@@ -1125,6 +1156,7 @@ const CollectorsSummary: React.FC<{
       rows.reduce(
         (acc, r) => ({
           clientesCarteira: acc.clientesCarteira + r.clientesCarteira,
+          clientesDevendo: acc.clientesDevendo + r.clientesDevendo,
           clientesComAtraso: acc.clientesComAtraso + r.clientesComAtraso,
           valorCarteira: acc.valorCarteira + r.valorCarteira,
           vencidaQtd: acc.vencidaQtd + r.vencidaQtd,
@@ -1155,6 +1187,7 @@ const CollectorsSummary: React.FC<{
         }),
         {
           clientesCarteira: 0,
+          clientesDevendo: 0,
           clientesComAtraso: 0,
           valorCarteira: 0,
           vencidaQtd: 0,
@@ -1582,6 +1615,15 @@ const CollectorsSummary: React.FC<{
               <ModoVisualizacao modo={modo} onChange={setModo} />
             </div>
           </div>
+          {modo === "cards" && (
+            <FiltroJanelaCapacidade
+              janela={janelaCap}
+              onJanela={setJanelaCap}
+              intervalo={intervaloCap}
+              onIntervalo={setIntervaloCap}
+              hoje={today}
+            />
+          )}
 
           {modo === "cards" ? (
             // Com 1 cobrador so, o card usa a largura toda em vez de ficar
@@ -1715,6 +1757,20 @@ const CollectorsSummary: React.FC<{
                           de: dateFrom,
                           ate: dateTo,
                         }}
+                      />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <CardCapacidade
+                        atendidos={
+                          atendCap
+                            ? (atendCap.get(row.id)?.clientes ?? 0)
+                            : null
+                        }
+                        erro={atendCapErro}
+                        dias={cap.dias}
+                        rotuloJanela={rotuloCap}
+                        carteira={row.clientesDevendo}
+                        visita={ehExterno(row.type)}
                       />
                     </div>
                     {carteiraAuto.regrasPor.has(row.id) &&
