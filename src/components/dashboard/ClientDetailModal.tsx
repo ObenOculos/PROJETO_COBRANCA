@@ -51,7 +51,7 @@ import {
   valorEmCheque,
   valorPerda,
 } from "../../filters/clientStatus";
-import { parseAndNormalizeDate } from "../../filters/dates";
+import { parseAndNormalizeDate, toYYYYMMDD } from "../../filters/dates";
 import {
   encargoCliente,
   encargoParcela,
@@ -142,6 +142,11 @@ const CampoFicha: React.FC<{
     </div>
   );
 };
+
+/** Colunas das parcelas da venda (15/12): celular = Parcela | Vencimento |
+ * Pago em (Valor e Pago na 2a linha); computador = as 5 lado a lado. */
+const GRADE_PARCELAS =
+  "grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_6.5rem_7.5rem] gap-x-2 gap-y-0.5";
 
 const formatDate = (dateString: string | null): string => {
   if (!dateString) return "-";
@@ -1829,7 +1834,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                             {/* Tabela de Parcelas */}
                             <div className="space-y-1">
 
-                              {/* Mobile: Cards compactos */}
+                              {/* Parcelas em colunas (15/12): Parcela,
+                                  Vencimento, Pago em, Valor, Pago. No
+                                  celular, Valor e Pago descem para uma 2a
+                                  linha, embaixo de Vencimento e Pago em. */}
+                              <div className={`${GRADE_PARCELAS} px-2 pb-1 border-b border-gray-200 text-[10px] font-semibold uppercase tracking-wide text-gray-400`}>
+                                <span>Parcela</span>
+                                <span>Vencimento</span>
+                                <span>Pago em</span>
+                                <span className="hidden sm:block text-right">Valor</span>
+                                <span className="hidden sm:block text-right">Pago</span>
+                              </div>
                               <div className="space-y-1.5">
                                 {[...sale.installments]
                                   .sort(
@@ -1880,7 +1895,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   return (
                                     <div
                                       key={installment.id_parcela}
-                                      className={`flex items-center justify-between py-1.5 px-2 border-b border-gray-100 last:border-0 rounded transition-colors ${
+                                      className={`${GRADE_PARCELAS} items-start py-1.5 px-2 border-b border-gray-100 last:border-0 rounded transition-colors ${
                                         situacao === "atrasada"
                                           ? "bg-red-50 hover:bg-red-100"
                                           : "hover:bg-gray-50"
@@ -1892,7 +1907,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                           situacao={situacao}
                                         />
                                         <div className="min-w-0">
-                                          <div className="flex items-center gap-2">
+                                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                             <span
                                               className="text-xs font-medium text-gray-700"
                                               title={`ID da parcela: ${installment.id_parcela}`}
@@ -1961,16 +1976,58 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                               </div>
                                             ) : null;
                                           })()}
-                                          <div className="text-xs text-gray-600 truncate">
-                                            {formatDate(
-                                              installment.data_vencimento,
-                                            )}
-                                          </div>
                                         </div>
                                       </div>
 
-                                      {/* Right: Valores */}
-                                      <div className="text-right flex-shrink-0">
+                                      {/* Vencimento */}
+                                      <div className="text-xs text-gray-600 tabular-nums">
+                                        {formatDate(installment.data_vencimento)}
+                                      </div>
+
+                                      {/* Pago em: verde ate o vencimento,
+                                          laranja depois; em mais de uma
+                                          data, a ultima e a lista na dica. */}
+                                      {(() => {
+                                        const pags =
+                                          pagamentosDaParcela(installment);
+                                        if (pags.length === 0) {
+                                          return (
+                                            <div className="text-xs text-gray-300">—</div>
+                                          );
+                                        }
+                                        const ultimo = pags[pags.length - 1];
+                                        const venc = toYYYYMMDD(
+                                          installment.data_vencimento,
+                                        );
+                                        const atrasado = !!venc && ultimo.data > venc;
+                                        return (
+                                          <div
+                                            className={`text-xs tabular-nums font-medium ${
+                                              atrasado ? "text-amber-600" : "text-green-600"
+                                            }`}
+                                            title={[
+                                              atrasado
+                                                ? "Pago depois do vencimento"
+                                                : "Pago até o vencimento",
+                                              ...pags.map(
+                                                (p) =>
+                                                  `${formatDate(p.data)}: ${formatCurrency(p.valor)}`,
+                                              ),
+                                            ].join("\n")}
+                                          >
+                                            {formatDate(ultimo.data)}
+                                            {pags.length > 1 && (
+                                              <span className="block text-[10px] font-normal text-gray-500">
+                                                {pags.length} pagamentos
+                                              </span>
+                                            )}
+                                          </div>
+                                        );
+                                      })()}
+
+                                      {/* Valor (no celular, 2a linha embaixo
+                                          do Vencimento) */}
+                                      <div className="col-start-2 sm:col-start-auto sm:text-right">
                                         <div className="font-medium text-xs text-gray-900">
                                           {formatCurrency(
                                             installment.valor_original,
@@ -1987,38 +2044,20 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                           </div>
                                         )}
-                                        {installment.valor_recebido > 0 && (
+                                      </div>
+
+                                      {/* Pago (e o que sobra da parcela) */}
+                                      <div className="sm:text-right">
+                                        {installment.valor_recebido > 0 ? (
                                           <div className="text-xs text-green-600">
                                             ✓{" "}
                                             {formatCurrency(
                                               installment.valor_recebido,
                                             )}
                                           </div>
+                                        ) : (
+                                          <div className="text-xs text-gray-300">—</div>
                                         )}
-                                        {/* Data do pagamento (15/12); em
-                                            mais de uma data, a ultima e a
-                                            lista na dica. */}
-                                        {(() => {
-                                          const pags =
-                                            pagamentosDaParcela(installment);
-                                          if (pags.length === 0) return null;
-                                          const ultimo = pags[pags.length - 1];
-                                          return (
-                                            <div
-                                              className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
-                                              title={pags
-                                                .map(
-                                                  (p) =>
-                                                    `${formatDate(p.data)}: ${formatCurrency(p.valor)}`,
-                                                )
-                                                .join("\n")}
-                                            >
-                                              {pags.length > 1
-                                                ? `${pags.length} pagtos · último ${formatDate(ultimo.data)}`
-                                                : `pago ${formatDate(ultimo.data)}`}
-                                            </div>
-                                          );
-                                        })()}
                                         {perdaDaParcela(installment) >
                                           0.01 && (
                                           <div
