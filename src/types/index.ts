@@ -662,7 +662,7 @@ export interface CollectionContextType {
     multaPercentualAplicado: number;
     jurosPercentualAmAplicado: number;
     descontoPercentualAplicado: number;
-    descontoBase?: "total" | "encargos";
+    descontoBase?: "total" | "encargos" | "fechado";
     formaPagamentoParcelas: string;
     testemunha1Nome: string;
     testemunha1Cpf: string;

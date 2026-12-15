@@ -18,8 +18,9 @@ export interface TituloComEncargo {
 
 /** Sobre o que incide o desconto do acordo: 'encargos' (so multa + juros)
  * para TODOS desde 07/12 (migration 20261207000005 recusa 'total' em acordo
- * novo). 'total' fica so para ler acordos antigos. */
-export type DescontoBase = "total" | "encargos";
+ * novo). 'total' fica so para ler acordos antigos. 'fechado' (15/12): o
+ * gestor digitou o valor do acordo e o desconto saiu da diferenca. */
+export type DescontoBase = "total" | "encargos" | "fechado";
 
 /** Descontos em botao do cobrador externo (so em multa e juros). */
 export const DESCONTOS_EXTERNO = [0, 10, 20, 30, 40, 50];
@@ -323,6 +324,62 @@ export const aplicarAcrescimo = (
 /** Soma do acrescimo (multa + juros) de um cronograma. */
 export const totalAcrescimo = (ps: ParcelaComAcrescimo[]): number =>
   r2(ps.reduce((s, p) => s + p.multa + p.juros, 0));
+
+/** Valor fechado pelo gestor (15/12): o gestor digita o total do acordo e a
+ * diferenca para a divida (saldo + multa + juros) vira desconto -- pode
+ * passar da multa e dos juros e tocar no saldo. O desconto e repartido entre
+ * os titulos na proporcao do bruto de cada um; o ultimo absorve os centavos,
+ * para a soma dar exatamente o valor fechado. Retorna null se o valor for
+ * maior que a divida (nao e desconto) ou invalido. O criar_acordo aceita
+ * desconto_base 'fechado' so do gestor (migration 20261215000001). */
+export const repartirValorFechado = (
+  brutos: number[],
+  valorFechado: number,
+): number[] | null => {
+  const totalBruto = r2(brutos.reduce((s, b) => s + b, 0));
+  if (!(valorFechado > 0) || totalBruto <= 0) return null;
+  if (valorFechado > totalBruto + 0.005) return null;
+  const desconto = r2(totalBruto - valorFechado);
+  const out: number[] = [];
+  let acumulado = 0;
+  brutos.forEach((b, i) => {
+    const d =
+      i === brutos.length - 1
+        ? r2(desconto - acumulado)
+        : r2(Math.min(b, (b / totalBruto) * desconto));
+    acumulado = r2(acumulado + d);
+    out.push(d);
+  });
+  // Ultimo titulo pequeno demais para os centavos: devolve o excesso aos
+  // anteriores (nunca desconto maior que o bruto do titulo).
+  const ultimo = out.length - 1;
+  let excesso = r2(out[ultimo] - brutos[ultimo]);
+  if (excesso > 0) {
+    out[ultimo] = r2(brutos[ultimo]);
+    for (let i = 0; i < ultimo && excesso > 0; i++) {
+      const folga = r2(brutos[i] - out[i]);
+      const usa = Math.min(folga, excesso);
+      out[i] = r2(out[i] + usa);
+      excesso = r2(excesso - usa);
+    }
+  }
+  return out;
+};
+
+/** Parcela de valor fixo (15/12, gestor): todas com `valor`, a ultima com o
+ * que sobra. Ex.: 11.813 em parcelas de 500 = 23x 500 + 1x 313. */
+export const parcelasDeValorFixo = (total: number, valor: number): number[] => {
+  if (!(valor > 0) || total <= 0) return [];
+  const n = Math.max(1, Math.ceil(r2(total / valor) - 1e-9));
+  const out: number[] = [];
+  for (let i = 0; i < n - 1; i++) out.push(r2(valor));
+  out.push(r2(total - valor * (n - 1)));
+  return out;
+};
+
+/** Teto de parcelas quando o gestor fixa o valor (evita 1.000 linhas por
+ * engano de digitacao). */
+export const MAX_PARCELAS_VALOR_FIXO = 120;
 
 /** Menor parcela dos planos do cobrador externo (decisao 01/12: planos
  * como "16x R$ 8,51" nao fazem sentido para o cliente). */

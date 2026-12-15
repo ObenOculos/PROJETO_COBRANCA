@@ -50,6 +50,9 @@ import {
   primeiraDataSugerida,
   TituloAberto,
   titulosAbertosDoCliente,
+  repartirValorFechado,
+  parcelasDeValorFixo,
+  MAX_PARCELAS_VALOR_FIXO,
 } from "../../filters/acordoCalculo";
 import { ClientGroup } from "../../types";
 import { gerarPixCopiaECola } from "../../utils/pix";
@@ -222,8 +225,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     simulacao?.pedirLiberacao ? 2 : simulacao?.travada ? 4 : 1,
   );
   // Desconto so em multa e juros para todos os perfis (07/12, migration
-  // 20261207000005 recusa 'total' em acordo novo).
-  const descontoBase: DescontoBase = "encargos";
+  // 20261207000005 recusa 'total' em acordo novo) -- exceto o valor fechado
+  // pelo gestor (15/12), ver descontoBase mais abaixo.
   // O botao "Criar Acordo" nasce na mesma posicao em que "Continuar" estava:
   // num toque rapido (ghost click/replay de touch em mobile) o clique que
   // avanca a etapa pode "vazar" pro botao novo que aparece no mesmo lugar,
@@ -258,6 +261,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // percentual liberado. O gestor nao tem limite. O criar_acordo confere de
   // novo no banco (migration 20261124000007).
   const isGestor = user?.type === "manager";
+  // Valor fechado (15/12, so gestor): ele digita o total do acordo e a
+  // diferenca para a divida vira desconto (pode passar da multa e dos juros).
+  // O valor e o final: sem acrescimo de parcelamento por cima.
+  const [valorFechadoInput, setValorFechadoInput] = useState("");
+  const valorFechado = isGestor ? lerValorDigitado(valorFechadoInput) : 0;
+  const modoFechado = valorFechado > 0;
+  const descontoBase: DescontoBase = modoFechado ? "fechado" : "encargos";
+  // Parcela de valor fixo (15/12, so gestor): todas iguais, a ultima com o resto.
+  const [parcelaFixaInput, setParcelaFixaInput] = useState("");
+  const parcelaFixaDigitada = isGestor ? lerValorDigitado(parcelaFixaInput) : 0;
   const [pedidoLiberacao, setPedidoLiberacao] =
     useState<PedidoDescontoAcordo | null>(null);
   const [motivoLiberacao, setMotivoLiberacao] = useState("");
@@ -286,10 +299,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const pedidoLiberacaoEmAnalise = pedidoLiberacao?.decisao === null;
   const diasEntreParcelasPadrao = acordoConfiguracaoPadrao?.diasEntreParcelas ?? 30;
   // Acrescimo de parcelamento e limite de parcelas (07/12): padrao do gestor.
-  const regraAcrescimo = useMemo(
-    () => regraAcrescimoDoPadrao(acordoConfiguracaoPadrao),
-    [acordoConfiguracaoPadrao],
-  );
+  // Valor fechado ou parcela fixa do gestor (15/12): o valor que ele define e
+  // o que o cliente paga, sem acrescimo de parcelamento por cima.
+  const gestorDefineValor = modoFechado || parcelaFixaDigitada > 0;
+  const regraAcrescimo = useMemo(() => {
+    const r = regraAcrescimoDoPadrao(acordoConfiguracaoPadrao);
+    return gestorDefineValor ? { ...r, multaPercentual: 0, jurosPercentualAm: 0 } : r;
+  }, [acordoConfiguracaoPadrao, gestorDefineValor]);
   const maxParcelasCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
   const [formaPagamentoParcelas, setFormaPagamentoParcelas] = useState(
     FORMAS_PAGAMENTO_PARCELAS[0],
@@ -339,19 +355,41 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     const multa = Number(multaPercentual) || 0;
     const juros = Number(jurosPercentualAm) || 0;
     const desconto = Number(descontoPercentual) || 0;
-    return titulosEmAberto
-      .filter((t) => selecionados.has(t.collectionId))
-      .map((t) => ({
-        ...t,
-        ...encargoDoTituloAcordo(
-          t.saldo,
-          t.diasAtraso,
-          multa,
-          juros,
-          desconto,
-          descontoBase,
-        ),
-      }));
+    const marcados = titulosEmAberto.filter((t) => selecionados.has(t.collectionId));
+    if (modoFechado) {
+      // Valor fechado (15/12): multa e juros normais; o desconto de cada
+      // titulo sai da diferenca para o valor digitado.
+      const brutos = marcados.map((t) => {
+        const e = encargoDoTituloAcordo(t.saldo, t.diasAtraso, multa, juros, 0, "encargos");
+        return { t, e, bruto: e.totalFinal };
+      });
+      const descontos = repartirValorFechado(
+        brutos.map((b) => b.bruto),
+        valorFechado,
+      );
+      if (descontos) {
+        return brutos.map(({ t, e, bruto }, i) => ({
+          ...t,
+          multaValor: e.multaValor,
+          jurosValor: e.jurosValor,
+          descontoValor: descontos[i],
+          totalFinal: Math.round((bruto - descontos[i]) * 100) / 100,
+        }));
+      }
+      // Valor acima da divida: segue sem desconto (o aviso aparece na tela).
+      return brutos.map(({ t, e }) => ({ ...t, ...e }));
+    }
+    return marcados.map((t) => ({
+      ...t,
+      ...encargoDoTituloAcordo(
+        t.saldo,
+        t.diasAtraso,
+        multa,
+        juros,
+        desconto,
+        descontoBase,
+      ),
+    }));
   }, [
     titulosEmAberto,
     selecionados,
@@ -359,6 +397,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     jurosPercentualAm,
     descontoPercentual,
     descontoBase,
+    modoFechado,
+    valorFechado,
   ]);
 
   const totalNegociado = useMemo(
@@ -393,6 +433,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       ),
     [titulosComEncargo],
   );
+  const descontoTotalAcordo = titulosComEncargo.reduce((s, t) => s + t.descontoValor, 0);
+  const valorFechadoAcimaDivida =
+    modoFechado && valorFechado > totalSemDesconto + 0.005;
+  // Percentual gravado no acordo: no valor fechado, o desconto efetivo sobre
+  // o total (so informativo -- o banco confere o desconto titulo a titulo).
+  const percentualAplicado = modoFechado
+    ? totalSemDesconto > 0
+      ? percentualDoAcordo((descontoTotalAcordo / totalSemDesconto) * 100)
+      : 0
+    : percentualDoAcordo(Number(descontoPercentual));
 
   const enviarPedidoLiberacao = async () => {
     setErroLiberacao("");
@@ -454,6 +504,14 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     return v.toFixed(2).replace(".", ",");
   });
   const valorEntrada = lerValorDigitado(valorEntradaInput);
+  // Parcela fixa do gestor (15/12): a quantidade sai da conta; acima do teto
+  // (erro de digitacao, ex.: R$ 5) fica valendo o plano escolhido.
+  const valoresParcelaFixa = parcelasDeValorFixo(
+    Math.round((totalNegociado - valorEntrada) * 100) / 100,
+    parcelaFixaDigitada,
+  );
+  const parcelaFixaExcede = valoresParcelaFixa.length > MAX_PARCELAS_VALOR_FIXO;
+  const parcelaFixa = parcelaFixaExcede ? 0 : parcelaFixaDigitada;
 
   const montarParcelasComEntrada = (
     entrada: number,
@@ -462,7 +520,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     per: Periodicidade = periodicidade,
   ): ParcelaDraft[] => {
     const restante = Math.round((totalNegociado - entrada) * 100) / 100;
-    const demais = dividirEmParcelas(restante, nParcelasInput).map((valor, i) => ({
+    const valores =
+      parcelaFixa > 0
+        ? parcelasDeValorFixo(restante, parcelaFixa)
+        : dividirEmParcelas(restante, nParcelasInput);
+    const demais = valores.map((valor, i) => ({
       numero: i + 2,
       valor: valor.toFixed(2),
       data: dataDaParcela(primeira, i, per),
@@ -500,23 +562,31 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // Ultimos valores que geraram as parcelas: so recalcula quando um deles
   // MUDA de fato (01/12: com "isFirstRender", o StrictMode rodava o efeito
   // duas vezes na abertura e jogava fora o cronograma vindo da simulacao).
-  const baseParcelasRef = useRef({ totalNegociado, numeroParcelas, valorEntrada });
+  const baseParcelasRef = useRef({ totalNegociado, numeroParcelas, valorEntrada, parcelaFixa });
 
   useEffect(() => {
     const base = baseParcelasRef.current;
     if (
       Math.abs(base.totalNegociado - totalNegociado) < 0.005 &&
       base.numeroParcelas === numeroParcelas &&
-      Math.abs(base.valorEntrada - valorEntrada) < 0.005
+      Math.abs(base.valorEntrada - valorEntrada) < 0.005 &&
+      Math.abs(base.parcelaFixa - parcelaFixa) < 0.005
     ) {
       return;
     }
-    baseParcelasRef.current = { totalNegociado, numeroParcelas, valorEntrada };
+    baseParcelasRef.current = { totalNegociado, numeroParcelas, valorEntrada, parcelaFixa };
     setParcelas(montarParcelasComEntrada(valorEntrada, numeroParcelas));
     setRecalcNotice(parcelasDirty);
     setParcelasDirty(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [totalNegociado, numeroParcelas, valorEntrada]);
+  }, [totalNegociado, numeroParcelas, valorEntrada, parcelaFixa]);
+
+  // Parcela fixa: a quantidade acompanha a conta (lista de planos, resumo).
+  useEffect(() => {
+    if (parcelaFixa > 0 && valoresParcelaFixa.length > 0 && valoresParcelaFixa.length !== numeroParcelas) {
+      setNumeroParcelas(valoresParcelaFixa.length);
+    }
+  }, [parcelaFixa, valoresParcelaFixa.length, numeroParcelas]);
 
   /** Re-data as demais parcelas (valores ficam) a partir da 1a data e da
    * periodicidade -- substitui o "Recalcular datas", que usava sempre o
@@ -755,7 +825,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         })),
         multaPercentualAplicado: Number(multaPercentual) || 0,
         jurosPercentualAmAplicado: Number(jurosPercentualAm) || 0,
-        descontoPercentualAplicado: percentualDoAcordo(Number(descontoPercentual)),
+        descontoPercentualAplicado: percentualAplicado,
         descontoBase,
         formaPagamentoParcelas,
         testemunha1Nome: testemunha1Nome.trim(),
@@ -906,6 +976,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   /** Valida a etapa 2 (multa/juros/desconto) e avanca pra parcelas. */
   const handleAvancarEncargos = () => {
     setError("");
+    if (valorFechadoAcimaDivida) {
+      setError(
+        `O valor fechado (${formatCurrency(valorFechado)}) é maior que a dívida com multa e juros (${formatCurrency(totalSemDesconto)}). Ajuste o valor ou a multa e os juros.`,
+      );
+      return;
+    }
     if (descontoExcede) {
       setError(
         `O desconto (${descontoDigitado}%) passa do máximo permitido (${descontoMaximoPercentual}%). Ajuste ou peça a liberação ao gestor logo abaixo.`,
@@ -933,6 +1009,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     if (!isGestor && parcelas.length - 1 > maxParcelasCfg) {
       setError(
         `O acordo vai até ${maxParcelasCfg} parcelas, fora a entrada. Hoje são ${parcelas.length - 1}.`,
+      );
+      return;
+    }
+    if (parcelaFixaExcede) {
+      setError(
+        `Com parcela de ${formatCurrency(parcelaFixaDigitada)} seriam ${valoresParcelaFixa.length} parcelas (máximo ${MAX_PARCELAS_VALOR_FIXO}). Aumente o valor da parcela ou apague o campo.`,
       );
       return;
     }
@@ -1390,6 +1472,63 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               </dl>
 
               <div className="rounded-2xl border border-gray-100 bg-gray-50 p-4 dark:border-dark-border dark:bg-dark-bg-secondary space-y-4">
+              {isGestor && (
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="acordo-valor-fechado"
+                      className="text-sm font-semibold text-gray-800 dark:text-dark-text"
+                    >
+                      Fechar em (R$)
+                    </label>
+                    {modoFechado && (
+                      <button
+                        type="button"
+                        onClick={() => setValorFechadoInput("")}
+                        className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                      >
+                        usar desconto em %
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative mt-1.5">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400">
+                      R$
+                    </span>
+                    <input
+                      id="acordo-valor-fechado"
+                      type="text"
+                      inputMode="decimal"
+                      autoComplete="off"
+                      placeholder="valor combinado com o cliente"
+                      value={valorFechadoInput}
+                      onChange={(e) => setValorFechadoInput(e.target.value)}
+                      className={`w-full pl-10 pr-3 py-3 rounded-xl border bg-white text-xl font-semibold tabular-nums outline-none focus:ring-2 dark:bg-dark-bg-secondary dark:text-dark-text ${
+                        valorFechadoAcimaDivida
+                          ? "border-red-300 focus:ring-red-200"
+                          : "border-gray-200 focus:ring-indigo-200 dark:border-dark-border"
+                      }`}
+                    />
+                  </div>
+                  {valorFechadoAcimaDivida ? (
+                    <p className="mt-1 text-xs text-red-600">
+                      Maior que a dívida ({formatCurrency(totalSemDesconto)}).
+                    </p>
+                  ) : modoFechado ? (
+                    <p className="mt-1 text-xs text-green-700 dark:text-green-400">
+                      Desconto de {formatCurrency(descontoTotalAcordo)} ({percentualAplicado.toFixed(2).replace(".", ",")}% da dívida)
+                      {descontoTotalAcordo >
+                        titulosComEncargo.reduce((s, t) => s + t.multaValor + t.jurosValor, 0) + 0.005 &&
+                        " · passa da multa e dos juros"}
+                      . Sem acréscimo de parcelamento.
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                      Opcional. A diferença para a dívida vira desconto.
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1420,6 +1559,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   />
                 </div>
               </div>
+              {!modoFechado && (
               <div>
                 <div className="flex items-baseline justify-between gap-2">
                   <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1491,6 +1631,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               {!isGestor && percentualLiberado != null && (
                 <div className="p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm rounded-xl flex items-center gap-2">
@@ -1536,12 +1677,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     type="button"
                     onClick={() =>
                       setValorEntradaInput(
-                        entradaParteIgual(numeroParcelas).toFixed(2).replace(".", ","),
+                        (parcelaFixa > 0
+                          ? Math.min(parcelaFixa, totalNegociado)
+                          : entradaParteIgual(numeroParcelas)
+                        )
+                          .toFixed(2)
+                          .replace(".", ","),
                       )
                     }
                     className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
                   >
-                    usar parte igual
+                    {parcelaFixa > 0 ? "igual à parcela" : "usar parte igual"}
                   </button>
                 </div>
                 <div className="relative mt-1.5">
@@ -1636,6 +1782,71 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     </button>
                   ))}
                 </div>
+                {/* Parcela de valor fixo (15/12, gestor): todas iguais, a
+                    ultima com o resto -- no lugar da lista de planos. */}
+                {isGestor && (
+                  <div className="mt-2">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <label
+                        htmlFor="acordo-parcela-fixa"
+                        className="text-xs font-semibold text-gray-700 dark:text-dark-text"
+                      >
+                        Valor de cada parcela (R$)
+                      </label>
+                      {parcelaFixaInput && (
+                        <button
+                          type="button"
+                          onClick={() => setParcelaFixaInput("")}
+                          className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                        >
+                          voltar aos planos
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative mt-1">
+                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
+                        R$
+                      </span>
+                      <input
+                        id="acordo-parcela-fixa"
+                        type="text"
+                        inputMode="decimal"
+                        autoComplete="off"
+                        placeholder="opcional: ex. 500"
+                        value={parcelaFixaInput}
+                        onChange={(e) => setParcelaFixaInput(e.target.value)}
+                        className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums outline-none focus:ring-2 focus:ring-indigo-200 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                      />
+                    </div>
+                    {parcelaFixaExcede && (
+                      <p className="mt-1 text-xs text-red-600">
+                        Daria {valoresParcelaFixa.length} parcelas (máximo {MAX_PARCELAS_VALOR_FIXO}). Aumente o valor.
+                      </p>
+                    )}
+                  </div>
+                )}
+                {parcelaFixa > 0 ? (
+                  <div className="mt-2 rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-2.5 text-sm dark:border-indigo-900/40 dark:bg-indigo-900/20">
+                    {(() => {
+                      const n = valoresParcelaFixa.length;
+                      const ultima = valoresParcelaFixa[n - 1] ?? 0;
+                      const quebrada = Math.abs(ultima - parcelaFixa) >= 0.005;
+                      const iguais = quebrada ? n - 1 : n;
+                      return (
+                        <>
+                          <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
+                            {iguais > 0 && `${iguais}× ${formatCurrency(parcelaFixa)}`}
+                            {quebrada && `${iguais > 0 ? " + " : ""}1× ${formatCurrency(ultima)}`}
+                          </strong>
+                          <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                            {n} parcela{n > 1 ? "s" : ""} · última em {formatDate(ultimaParcela?.data ?? null)}
+                          </span>
+                        </>
+                      );
+                    })()}
+                  </div>
+                ) : (
+                <>
                 <div className="mt-2 rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
                   {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
                       divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
@@ -1691,6 +1902,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       onEscolher={setNumeroParcelas}
                     />
                   </div>
+                )}
+                </>
                 )}
                 {acrescimoTotal > 0 && (
                   <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
