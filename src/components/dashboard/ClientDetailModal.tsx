@@ -143,10 +143,12 @@ const CampoFicha: React.FC<{
   );
 };
 
-/** Colunas das parcelas da venda (15/12): celular = Parcela | Vencimento |
- * Pago em (Valor e Pago na 2a linha); computador = as 5 lado a lado. */
+/** Colunas das parcelas da venda (15/12). Computador: Parcela | Vencimento |
+ * Pago em | Valor | Pago lado a lado. Celular: 2 linhas por parcela --
+ * "Parcela ... Valor" e "Venc. · Pago ... ✓ pago" (ordem via `order-*`; o
+ * bloco das datas vira `contents` no computador). */
 const GRADE_PARCELAS =
-  "grid grid-cols-[minmax(0,1fr)_5.5rem_5.5rem] sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_6.5rem_7.5rem] gap-x-2 gap-y-0.5";
+  "grid-cols-[minmax(0,1fr)_auto] sm:grid-cols-[minmax(0,1fr)_5.5rem_5.5rem_6.5rem_7.5rem] gap-x-3 gap-y-0.5";
 
 const formatDate = (dateString: string | null): string => {
   if (!dateString) return "-";
@@ -1705,6 +1707,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                       {resumo.vencido > 0.01 && (
                                         <span className="inline-flex items-center gap-1 rounded-md bg-red-100 px-1.5 py-0.5 font-semibold text-red-700">
                                           <AlertTriangle className="h-3 w-3" />
+                                          <span className="sm:hidden">Vencido</span>
                                           <span className="hidden sm:inline">
                                             Em atraso
                                           </span>{" "}
@@ -1721,9 +1724,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                       {resumo.aVencer > 0.01 && (
                                         <span className="inline-flex items-center gap-1 rounded-md bg-gray-100 px-1.5 py-0.5 font-medium text-gray-600">
                                           <Clock className="h-3 w-3 sm:hidden" />
-                                          <span className="hidden sm:inline">
-                                            A vencer
-                                          </span>{" "}
+                                          A vencer{" "}
                                           {formatCurrency(resumo.aVencer)}
                                           {resumo.proximoVencimento && (
                                             <span className="hidden sm:inline">
@@ -1734,15 +1735,6 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                       )}
                                     </div>
                                   )}
-                                {temSelos && (
-                                  <p className="sm:hidden mt-1 text-[11px] text-gray-500">
-                                    Pago{" "}
-                                    <span className="text-green-600 font-medium">
-                                      {formatCurrency(saleBalance.totalPaid)}
-                                    </span>{" "}
-                                    de {formatCurrency(sale.totalValue)}
-                                  </p>
-                                )}
                                 {(() => {
                                   const lojasVenda =
                                     lojasCliente.length > 1
@@ -1777,14 +1769,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               </div>
                             </div>
 
-                            {/* Right: Valores. No celular, com selos, some:
-                                os selos e o "Pago X de Y" ja dizem tudo. */}
-                            <div
-                              className={`text-right flex-shrink-0 ${temSelos ? "hidden sm:block" : ""}`}
-                            >
+                            {/* Right: Valores. No celular, com selos, fica
+                                so o total: os selos e a barra de pago
+                                dizem o resto. */}
+                            <div className="text-right flex-shrink-0 self-start">
                               <div className="text-sm font-semibold text-gray-900">
                                 {formatCurrency(sale.totalValue)}
                               </div>
+                              <div className={temSelos ? "hidden sm:block" : ""}>
                               <div className="text-xs text-gray-500">
                                 Pago{" "}
                                 <span className="text-green-600">
@@ -1824,8 +1816,36 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   </div>
                                 )
                               )}
+                              </div>
                             </div>
                           </div>
+                          {/* Celular (15/12): barra do quanto ja foi pago da
+                              venda, na largura inteira do card. */}
+                          {temSelos && (
+                            <div className="sm:hidden mt-2 flex items-center gap-2 text-[11px] text-gray-500">
+                              <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-100">
+                                <div
+                                  className="h-full rounded-full bg-green-500"
+                                  style={{
+                                    width: `${
+                                      sale.totalValue > 0
+                                        ? Math.min(
+                                            100,
+                                            (saleBalance.totalPaid / sale.totalValue) * 100,
+                                          )
+                                        : 0
+                                    }%`,
+                                  }}
+                                />
+                              </div>
+                              <span className="whitespace-nowrap">
+                                Pago{" "}
+                                <span className="font-medium text-green-600">
+                                  {formatCurrency(saleBalance.totalPaid)}
+                                </span>
+                              </span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Expanded Sale Details - Minimalista */}
@@ -1836,9 +1856,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
 
                               {/* Parcelas em colunas (15/12): Parcela,
                                   Vencimento, Pago em, Valor, Pago. No
-                                  celular, Valor e Pago descem para uma 2a
-                                  linha, embaixo de Vencimento e Pago em. */}
-                              <div className={`${GRADE_PARCELAS} px-2 pb-1 border-b border-gray-200 text-[10px] font-semibold uppercase tracking-wide text-gray-400`}>
+                                  celular, sem cabecalho: 2 linhas por
+                                  parcela (ver GRADE_PARCELAS). */}
+                              <div className={`hidden sm:grid ${GRADE_PARCELAS} px-2 pb-1 border-b border-gray-200 text-[10px] font-semibold uppercase tracking-wide text-gray-400`}>
                                 <span>Parcela</span>
                                 <span>Vencimento</span>
                                 <span>Pago em</span>
@@ -1887,6 +1907,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   const encargo = acordoAtivo
                                     ? null
                                     : encargoParcela(installment);
+                                  // Paga inteira: no celular o valor aparece
+                                  // uma vez so, verde com check (15/12).
+                                  const pagaInteira =
+                                    installment.valor_recebido > 0 &&
+                                    round2(installment.valor_recebido) >=
+                                      round2(installment.valor_original);
                                   const reajusteDiferente =
                                     installment.valor_reajustado > 0 &&
                                     round2(installment.valor_reajustado) !==
@@ -1895,14 +1921,15 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   return (
                                     <div
                                       key={installment.id_parcela}
-                                      className={`${GRADE_PARCELAS} items-start py-1.5 px-2 border-b border-gray-100 last:border-0 rounded transition-colors ${
+                                      className={`grid ${GRADE_PARCELAS} items-start py-1.5 px-2 border-b border-gray-100 last:border-0 rounded transition-colors ${
                                         situacao === "atrasada"
                                           ? "bg-red-50 hover:bg-red-100"
                                           : "hover:bg-gray-50"
                                       }`}
                                     >
                                       {/* Left: ID, Data, Status */}
-                                      <div className="flex items-center gap-2 min-w-0 flex-1">
+                                      <div className="order-1 sm:order-none flex items-center gap-2 min-w-0">
+
                                         <InstallmentStatusDot
                                           situacao={situacao}
                                         />
@@ -1979,7 +2006,11 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                         </div>
                                       </div>
 
-                                      {/* Vencimento */}
+                                      {/* Datas: no celular, uma linha
+                                          "Venc. ... · Pago ..." embaixo do
+                                          nome; no computador (contents),
+                                          as colunas Vencimento e Pago em. */}
+                                      <div className="order-3 sm:order-none flex flex-wrap items-baseline gap-x-1.5 pl-4 sm:pl-0 sm:contents">
                                       <div className="text-xs text-gray-600 tabular-nums">
                                         {formatDate(installment.data_vencimento)}
                                       </div>
@@ -1992,7 +2023,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                           pagamentosDaParcela(installment);
                                         if (pags.length === 0) {
                                           return (
-                                            <div className="text-xs text-gray-300">—</div>
+                                            <div className="hidden sm:block text-xs text-gray-300">—</div>
                                           );
                                         }
                                         const ultimo = pags[pags.length - 1];
@@ -2015,20 +2046,31 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                               ),
                                             ].join("\n")}
                                           >
+                                            <span className="sm:hidden font-normal text-gray-400">· Pago </span>
                                             {formatDate(ultimo.data)}
                                             {pags.length > 1 && (
-                                              <span className="block text-[10px] font-normal text-gray-500">
+                                              <span className="sm:block ml-1 sm:ml-0 text-[10px] font-normal text-gray-500">
                                                 {pags.length} pagamentos
                                               </span>
                                             )}
                                           </div>
                                         );
                                       })()}
+                                      </div>
 
-                                      {/* Valor (no celular, 2a linha embaixo
-                                          do Vencimento) */}
-                                      <div className="col-start-2 sm:col-start-auto sm:text-right">
-                                        <div className="font-medium text-xs text-gray-900">
+                                      {/* Valor (no celular, 1a linha a
+                                          direita) */}
+                                      <div className="order-2 sm:order-none text-right">
+                                        <div
+                                          className={`font-medium text-xs ${
+                                            pagaInteira
+                                              ? "text-green-600 sm:text-gray-900"
+                                              : "text-gray-900"
+                                          }`}
+                                        >
+                                          {pagaInteira && (
+                                            <span className="sm:hidden">✓ </span>
+                                          )}
                                           {formatCurrency(
                                             installment.valor_original,
                                           )}
@@ -2047,16 +2089,20 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                       </div>
 
                                       {/* Pago (e o que sobra da parcela) */}
-                                      <div className="sm:text-right">
+                                      <div className="order-4 sm:order-none text-right">
                                         {installment.valor_recebido > 0 ? (
-                                          <div className="text-xs text-green-600">
+                                          <div
+                                            className={`text-xs text-green-600 ${
+                                              pagaInteira ? "hidden sm:block" : ""
+                                            }`}
+                                          >
                                             ✓{" "}
                                             {formatCurrency(
                                               installment.valor_recebido,
                                             )}
                                           </div>
                                         ) : (
-                                          <div className="text-xs text-gray-300">—</div>
+                                          <div className="hidden sm:block text-xs text-gray-300">—</div>
                                         )}
                                         {perdaDaParcela(installment) >
                                           0.01 && (
