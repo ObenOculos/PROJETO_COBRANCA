@@ -141,6 +141,32 @@ export const recebidoNoPeriodo = (
   return dia && dia >= de && dia <= ate ? total : 0;
 };
 
+/**
+ * Datas em que a parcela foi paga (15/12, Ficha do cliente), na mesma regra
+ * de `recebidoNoPeriodo`: as partes quando a soma fecha com o recebido; senao
+ * a data unica. Vazio se nada foi pago ou a origem nao trouxe a data.
+ */
+export const pagamentosDaParcela = (
+  c: Pick<
+    Collection,
+    "valor_recebido" | "data_de_recebimento" | "recebido_partes"
+  >,
+): { data: string; valor: number }[] => {
+  const total = c.valor_recebido || 0;
+  if (total <= 0) return [];
+  const partes = c.recebido_partes;
+  if (
+    partes?.length &&
+    Math.abs(partes.reduce((s, p) => s + p.v, 0) - total) <= 0.011
+  ) {
+    return partes
+      .map((p) => ({ data: p.d, valor: p.v }))
+      .sort((a, b) => a.data.localeCompare(b.data));
+  }
+  const dia = toYYYYMMDD(c.data_de_recebimento);
+  return dia ? [{ data: dia, valor: total }] : [];
+};
+
 /** Cheque a compensar do cliente inteiro (todas as vendas). */
 export const totalEmCheque = (group: Pick<ClientGroup, "sales">): number =>
   round2(

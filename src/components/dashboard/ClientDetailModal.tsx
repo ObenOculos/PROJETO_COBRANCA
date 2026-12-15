@@ -47,6 +47,7 @@ import {
   hasInstallmentBalance,
   round2,
   descontoNegociado,
+  pagamentosDaParcela,
   valorEmCheque,
   valorPerda,
 } from "../../filters/clientStatus";
@@ -1994,6 +1995,30 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                             )}
                                           </div>
                                         )}
+                                        {/* Data do pagamento (15/12); em
+                                            mais de uma data, a ultima e a
+                                            lista na dica. */}
+                                        {(() => {
+                                          const pags =
+                                            pagamentosDaParcela(installment);
+                                          if (pags.length === 0) return null;
+                                          const ultimo = pags[pags.length - 1];
+                                          return (
+                                            <div
+                                              className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                                              title={pags
+                                                .map(
+                                                  (p) =>
+                                                    `${formatDate(p.data)}: ${formatCurrency(p.valor)}`,
+                                                )
+                                                .join("\n")}
+                                            >
+                                              {pags.length > 1
+                                                ? `${pags.length} pagtos · último ${formatDate(ultimo.data)}`
+                                                : `pago ${formatDate(ultimo.data)}`}
+                                            </div>
+                                          );
+                                        })()}
                                         {perdaDaParcela(installment) >
                                           0.01 && (
                                           <div
