@@ -5,6 +5,7 @@
 import { Collection, ClientGroup, SaleGroup } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
 import { toYYYYMMDD } from "./dates";
+import { isForaDaCobranca } from "../types/status";
 
 export type ClientPaymentStatus = "pago" | "parcial" | "pendente";
 
@@ -87,10 +88,17 @@ export const hasOpenBalance = (pendingValue: number): boolean =>
  * A PARCELA ainda tem saldo (original - recebido - desconto)? Mesma regra e
  * tolerancia de hasOpenBalance, aplicada a uma parcela so. Nao use a coluna
  * `status` para isso: ela diverge dos valores (ver docs/PROGRESSO.md, 1c).
+ * Excecao (16/12/2026): parcela fora da cobranca (cancelada, agrupada,
+ * renegociada -- isForaDaCobranca) nunca tem saldo. O cancelamento da
+ * SSOtica grava "Cancelado" sem zerar o valor (desconto 0), e a Ficha, que
+ * monta as vendas com as canceladas para mostrar o selo, cobrava a venda
+ * cancelada inteira no topo (vencido, a vencer, atraso, multa e juros).
  */
 export const hasInstallmentBalance = (
-  c: Pick<Collection, "valor_original" | "valor_recebido" | "desconto">,
+  c: Pick<Collection, "valor_original" | "valor_recebido" | "desconto"> &
+    Partial<Pick<Collection, "status">>,
 ): boolean =>
+  !isForaDaCobranca(c.status) &&
   hasOpenBalance(
     (c.valor_original || 0) - (c.valor_recebido || 0) - (c.desconto || 0),
   );
