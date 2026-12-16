@@ -153,14 +153,6 @@ const PagamentosCobradorModal: React.FC<{
     };
   }, [cobradorId, de, ate]);
 
-  /** Valor da linha dentro do filtro de faixa escolhido. */
-  const valorNoFiltro = (p: Pagamento): number => {
-    if (filtroFaixa === "tudo") return p.valor;
-    if (filtroFaixa === "cobranca")
-      return p.valor - valorNaFaixa(p, FAIXA_OUTROS);
-    return valorNaFaixa(p, filtroFaixa);
-  };
-
   const porOrigem = useMemo(
     () =>
       (lista ?? []).filter(
@@ -169,14 +161,15 @@ const PagamentosCobradorModal: React.FC<{
     [lista, filtroOrigem],
   );
 
-  /** Totais por faixa (para os botoes) com o filtro de "como recebeu". */
+  /** Totais por faixa (para os botoes) com o filtro de "como recebeu".
+   * Filtro por linha inteira (correcao 16/12): o pagamento fica na faixa do
+   * cliente quando pagou; a sobra "alem do que devia" de cliente atrasado
+   * aparece so na coluna "Conta como", nao joga a linha em "Nao". */
   const somaFaixa = useMemo(() => {
     const t: Record<number, number> = {};
-    porOrigem.forEach((p) =>
-      FAIXAS_RECEBIMENTO.forEach((f) => {
-        t[f] = (t[f] ?? 0) + valorNaFaixa(p, f);
-      }),
-    );
+    porOrigem.forEach((p) => {
+      t[p.faixa] = (t[p.faixa] ?? 0) + p.valor;
+    });
     return t;
   }, [porOrigem]);
   const somaTudo = FAIXAS_RECEBIMENTO.reduce(
@@ -189,17 +182,16 @@ const PagamentosCobradorModal: React.FC<{
     const termo = busca.trim().toLowerCase();
     const r = porOrigem.filter(
       (p) =>
-        Math.abs(valorNoFiltro(p)) > 0.004 &&
+        (filtroFaixa === "tudo" ||
+          (filtroFaixa === "cobranca"
+            ? p.faixa !== FAIXA_OUTROS
+            : p.faixa === filtroFaixa)) &&
         (!termo ||
           p.cliente.toLowerCase().includes(termo) ||
           p.documento.includes(termo.replace(/\D/g, "") || "\u0000")),
     );
     const v = (p: Pagamento): number | string =>
-      chave === "dia"
-        ? p.dia
-        : chave === "cliente"
-          ? p.cliente
-          : valorNoFiltro(p);
+      chave === "dia" ? p.dia : chave === "cliente" ? p.cliente : p.valor;
     return r.sort((a, b) => {
       const va = v(a);
       const vb = v(b);
@@ -209,11 +201,9 @@ const PagamentosCobradorModal: React.FC<{
           : va - (vb as number);
       return dir === "asc" ? c : -c;
     });
-    // valorNoFiltro depende so de filtroFaixa.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [porOrigem, busca, chave, dir, filtroFaixa]);
 
-  const totalVisivel = visiveis.reduce((s, p) => s + valorNoFiltro(p), 0);
+  const totalVisivel = visiveis.reduce((s, p) => s + p.valor, 0);
   const clientesVisiveis = new Set(
     visiveis.map((p) => p.documento || p.cliente),
   ).size;
@@ -221,11 +211,10 @@ const PagamentosCobradorModal: React.FC<{
   /** Destaque do topo: credito de loja de quem nao estava atrasado. */
   const destaque = useMemo(() => {
     const r = (lista ?? []).filter(
-      (p) =>
-        p.origem === "loja_credito" && valorNaFaixa(p, FAIXA_OUTROS) > 0.004,
+      (p) => p.origem === "loja_credito" && p.faixa === FAIXA_OUTROS,
     );
     return {
-      valor: r.reduce((s, p) => s + valorNaFaixa(p, FAIXA_OUTROS), 0),
+      valor: r.reduce((s, p) => s + p.valor, 0),
       clientes: new Set(r.map((p) => p.documento || p.cliente)).size,
     };
   }, [lista]);
@@ -236,6 +225,12 @@ const PagamentosCobradorModal: React.FC<{
     0,
   );
   const totalNao = totalGeral - totalCobranca;
+  /** Sobra de cliente atrasado que pagou alem do que devia (esta no cinza,
+   * mas a linha aparece em "Sim"). */
+  const totalAlem = (lista ?? []).reduce(
+    (s, p) => s + (p.faixa !== FAIXA_OUTROS ? p.valorAlem : 0),
+    0,
+  );
 
   const ordenar = (k: Chave) => {
     if (k === chave) setDir((d) => (d === "desc" ? "asc" : "desc"));
@@ -449,6 +444,13 @@ const PagamentosCobradorModal: React.FC<{
                       {Math.round(100 - pctCob)}%)
                     </span>
                   </div>
+                  {totalAlem > 0.5 && (
+                    <p className="mt-1 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                      O cinza inclui {fmt(totalAlem)} que clientes atrasados
+                      pagaram além do que deviam (a linha deles fica em “Sim”,
+                      com a sobra em “Além do que devia”).
+                    </p>
+                  )}
                 </div>
                 {destaque.valor > 0.004 && (
                   <button
@@ -662,9 +664,15 @@ const PagamentosCobradorModal: React.FC<{
                                   ? "text-amber-700 dark:text-amber-400"
                                   : "text-gray-700 dark:text-dark-text"
                               }`}
-                              title={DICA_ORIGEM[p.origem]}
+                              title={
+                                p.valor < 0
+                                  ? "Estorno: um lançamento desfeito. Desconta do total."
+                                  : DICA_ORIGEM[p.origem]
+                              }
                             >
-                              {ROTULO_ORIGEM[p.origem]}
+                              {p.valor < 0
+                                ? "Estorno (desconta)"
+                                : ROTULO_ORIGEM[p.origem]}
                             </div>
                             {p.aprovadoPor && (
                               <div className="text-[11px] text-gray-400">
@@ -699,15 +707,6 @@ const PagamentosCobradorModal: React.FC<{
                           {visiveis.length === 1 ? "pagamento" : "pagamentos"} ·{" "}
                           {clientesVisiveis}{" "}
                           {clientesVisiveis === 1 ? "cliente" : "clientes"}
-                          {filtroFaixa !== "tudo" && (
-                            <span className="ml-2 text-[11px] font-normal text-gray-500">
-                              (somando só a parte{" "}
-                              {filtroFaixa === "cobranca"
-                                ? "que é cobrança"
-                                : `“${ROTULO_CURTO_FAIXA[filtroFaixa]}”`}
-                              )
-                            </span>
-                          )}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-900 dark:text-dark-text">
                           {fmt(totalVisivel)}
