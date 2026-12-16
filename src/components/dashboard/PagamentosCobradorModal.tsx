@@ -153,12 +153,41 @@ const PagamentosCobradorModal: React.FC<{
     };
   }, [cobradorId, de, ate]);
 
+  /** Lancamento desfeito: o lancamento e o estorno dele (mesmo cliente, dia
+   * e valor) se anulam -- caso real: lancado com a data errada, estornado e
+   * lancado de novo com a data certa. Saem da lista; o total nao muda. */
+  const { ativos, desfeitos } = useMemo(() => {
+    const todos = lista ?? [];
+    const fora = new Set<string>();
+    todos
+      .filter((e) => e.valor < 0)
+      .forEach((e) => {
+        const par = todos.find(
+          (p) =>
+            !fora.has(p.id) &&
+            p.valor > 0 &&
+            p.origem === e.origem &&
+            p.documento === e.documento &&
+            p.dia === e.dia &&
+            Math.abs(p.valor + e.valor) < 0.005,
+        );
+        if (par) {
+          fora.add(par.id);
+          fora.add(e.id);
+        }
+      });
+    return {
+      ativos: todos.filter((p) => !fora.has(p.id)),
+      desfeitos: fora.size / 2,
+    };
+  }, [lista]);
+
   const porOrigem = useMemo(
     () =>
-      (lista ?? []).filter(
+      ativos.filter(
         (p) => filtroOrigem === "tudo" || p.origem === filtroOrigem,
       ),
-    [lista, filtroOrigem],
+    [ativos, filtroOrigem],
   );
 
   /** Totais por faixa (para os botoes) com o filtro de "como recebeu".
@@ -213,7 +242,7 @@ const PagamentosCobradorModal: React.FC<{
    * interno so deveria receber atrasado; pedido do usuario, 16/12). */
   const destaque = useMemo(() => {
     const de = (o: Origem) => {
-      const r = (lista ?? []).filter(
+      const r = ativos.filter(
         (p) => p.origem === o && p.faixa === FAIXA_OUTROS && p.valor > 0,
       );
       return {
@@ -222,7 +251,7 @@ const PagamentosCobradorModal: React.FC<{
       };
     };
     return { loja: de("loja_credito"), app: de("app") };
-  }, [lista]);
+  }, [ativos]);
 
   const totalGeral = (lista ?? []).reduce((s, p) => s + p.valor, 0);
   const totalCobranca = (lista ?? []).reduce(
@@ -755,6 +784,17 @@ const PagamentosCobradorModal: React.FC<{
                           {visiveis.length === 1 ? "pagamento" : "pagamentos"} ·{" "}
                           {clientesVisiveis}{" "}
                           {clientesVisiveis === 1 ? "cliente" : "clientes"}
+                          {desfeitos > 0 && (
+                            <span
+                              className="ml-2 text-[11px] font-normal text-gray-500"
+                              title="Lançamento que o cobrador fez e depois estornou (por exemplo, com a data errada). Um anula o outro, então não aparecem."
+                            >
+                              · {desfeitos}{" "}
+                              {desfeitos === 1
+                                ? "lançamento desfeito não aparece"
+                                : "lançamentos desfeitos não aparecem"}
+                            </span>
+                          )}
                         </td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-900 dark:text-dark-text">
                           {fmt(totalVisivel)}
