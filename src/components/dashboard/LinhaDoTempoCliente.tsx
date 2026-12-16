@@ -1231,13 +1231,15 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
                           {ev.contexto}
                         </p>
                       )}
+                      {/* div, nao p: um detalhe pode trazer <details>
+                          ("ver parcelas"), que nao pode ficar dentro de <p>. */}
                       {ev.detalhes?.map((d, i) => (
-                        <p
+                        <div
                           key={i}
                           className="text-xs text-gray-700 mt-1 whitespace-pre-wrap break-words"
                         >
                           {d}
-                        </p>
+                        </div>
                       ))}
                     </div>
                     <div className="hidden sm:block shrink-0 text-right">
