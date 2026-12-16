@@ -405,6 +405,10 @@ export const CardClientes: React.FC<{
   /** Card estreito (1/3 da linha, 05/12): numeros em 2 colunas -- em 4 o
    * rotulo cortava ("agendamento a..."). */
   compacto?: boolean;
+  /** Item 145: clientes que pagaram na loja sem registro do cobrador, pela
+   * regra de filters/origemRecebido. Ausente = conta antiga (pagaramSoErp);
+   * null = carregando. */
+  semEleClientes?: number | null;
 }> = ({
   r,
   cobrador = false,
@@ -413,6 +417,7 @@ export const CardClientes: React.FC<{
   faixa = false,
   faixaEmpilhada = false,
   compacto = false,
+  semEleClientes,
 }) => {
   const c = r.clientes;
   const atrasoComCobrador = c.emAtraso - c.semCobrador;
@@ -562,7 +567,14 @@ export const CardClientes: React.FC<{
               },
               {
                 label: "Pagaram só na loja (sem o cobrador)",
-                value: fmtNum(c.pagaramSoErp),
+                value:
+                  semEleClientes === undefined
+                    ? fmtNum(c.pagaramSoErp)
+                    : semEleClientes === null
+                      ? "…"
+                      : fmtNum(semEleClientes),
+                loading: semEleClientes === null,
+                hint: "Clientes da carteira dele no dia do pagamento que pagaram na loja sem registro dele",
               },
             ]
           : []),
@@ -1054,6 +1066,10 @@ export const CardDesempenho: React.FC<{
   /** Ritmo da meta (03/12, visao da equipe): meta de hoje, ritmo por dia e
    * "nesse ritmo fecha o mes com". null = mes que ja passou. */
   ritmo?: RitmoMeta | null;
+  /** Item 145: o que a loja recebeu de clientes da carteira dele no dia do
+   * pagamento, sem registro dele (filters/origemRecebido). Ausente = a conta
+   * antiga (r.recebido.soErp); null = carregando (linha some). */
+  semEle?: number | null;
 }> = ({
   r,
   recebido,
@@ -1065,7 +1081,9 @@ export const CardDesempenho: React.FC<{
   mesMeta,
   titulo = "Recebido",
   ritmo,
+  semEle,
 }) => {
+  const naoConta = semEle === undefined ? r.recebido.soErp : semEle;
   const doMes = mesMeta ? `de ${mesMeta}` : "do mês";
   const pct = meta && meta.meta > 0 ? (meta.recebido / meta.meta) * 100 : 0;
   const pilulas: Pilula[] = meta
@@ -1216,14 +1234,14 @@ export const CardDesempenho: React.FC<{
       detalhesExtra={
         // 01/12: nao e dinheiro do cobrador -- fica separado, em cinza,
         // para nao parecer parte do recebido ou da meta.
-        r.recebido.soErp > 0.01 ? (
+        naoConta != null && naoConta > 0.01 ? (
           <div
             className="mt-1.5 border-t border-dashed border-gray-300 dark:border-dark-border/60 pt-1.5 text-[11px] leading-snug text-gray-500 dark:text-dark-text-secondary"
-            title="Baixado no ERP no período, de clientes da carteira sem registro do cobrador"
+            title="Baixado no ERP no período, de clientes da carteira dele no dia do pagamento, sem pagamento no app nem atribuição do mesmo cliente"
           >
             Não conta para o cobrador:{" "}
             <strong className="font-semibold text-gray-700 dark:text-dark-text">
-              {fmtValor(r.recebido.soErp)}
+              {fmtValor(naoConta)}
             </strong>{" "}
             pagos na loja sem registro dele
           </div>

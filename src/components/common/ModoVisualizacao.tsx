@@ -1,5 +1,5 @@
 import React from "react";
-import { LayoutGrid, Table2 } from "lucide-react";
+import { LayoutGrid, LucideIcon, Table2 } from "lucide-react";
 
 export type Modo = "table" | "cards";
 
@@ -8,7 +8,16 @@ export type Modo = "table" | "cards";
 const ModoVisualizacao: React.FC<{
   modo: Modo;
   onChange: (m: Modo) => void;
-}> = ({ modo, onChange }) => (
+  /** Terceira opcao so de uma aba (item 145: "Origem do recebido" no Por
+   * cobrador). Ativa, Tabela e Cards ficam desmarcados. */
+  extra?: {
+    rotulo: string;
+    icone: LucideIcon;
+    ativo: boolean;
+    onClick: () => void;
+    title?: string;
+  };
+}> = ({ modo, onChange, extra }) => (
   <div
     className="flex bg-gray-100 dark:bg-dark-bg rounded-lg p-0.5"
     role="group"
@@ -24,9 +33,9 @@ const ModoVisualizacao: React.FC<{
         key={id}
         type="button"
         onClick={() => onChange(id)}
-        aria-pressed={modo === id}
+        aria-pressed={modo === id && !extra?.ativo}
         className={`flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-all touch-manipulation ${
-          modo === id
+          modo === id && !extra?.ativo
             ? "bg-white dark:bg-dark-bg-secondary text-blue-600 dark:text-blue-400 shadow-sm"
             : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text"
         }`}
@@ -35,6 +44,22 @@ const ModoVisualizacao: React.FC<{
         {rotulo}
       </button>
     ))}
+    {extra && (
+      <button
+        type="button"
+        onClick={extra.onClick}
+        aria-pressed={extra.ativo}
+        title={extra.title}
+        className={`flex items-center px-3 py-1.5 rounded-md text-sm font-medium transition-all touch-manipulation whitespace-nowrap ${
+          extra.ativo
+            ? "bg-white dark:bg-dark-bg-secondary text-blue-600 dark:text-blue-400 shadow-sm"
+            : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text"
+        }`}
+      >
+        <extra.icone className="h-4 w-4 mr-1.5" />
+        {extra.rotulo}
+      </button>
+    )}
   </div>
 );
 

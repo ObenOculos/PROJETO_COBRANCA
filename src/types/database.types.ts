@@ -4058,6 +4058,23 @@ export type Database = {
           isSetofReturn: true;
         };
       };
+      recebido_loja_por_cobrador: {
+        Args: { p_ate: string; p_de: string };
+        Returns: {
+          app_janela: number;
+          app_valor: number;
+          atribuido_valor: number;
+          base_em_dia: number;
+          base_janela: number;
+          base_parcelas: number;
+          base_valor: number;
+          cliente: string;
+          cobrador_id: string;
+          documento: string;
+          lojas: string;
+          ultima_baixa: string;
+        }[];
+      };
       redefinir_senha_usuario: {
         Args: { p_senha: string; p_user_id: string };
         Returns: undefined;

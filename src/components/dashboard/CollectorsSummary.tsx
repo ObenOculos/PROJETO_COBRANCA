@@ -27,6 +27,7 @@ import {
   UserX,
   Shuffle,
   History,
+  ArrowRightLeft,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { isCollectorType, UserType } from "../../types";
@@ -55,6 +56,13 @@ import ResumoEmpresa, {
 import { origemVazia, RecebidoOrigem } from "../../filters/resumoEmpresa";
 import { ritmoDaMeta } from "../../filters/ritmoMeta";
 import RecebidoPorLojaModal from "./RecebidoPorLojaModal";
+import OrigemRecebidoCobradores, {
+  OrigemCobradorLinha,
+} from "./OrigemRecebidoCobradores";
+import {
+  LojaSemCobradorLinha,
+  semElePorCobrador,
+} from "../../filters/origemRecebido";
 import { rotuloMes, rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
   resumoEmpresa,
@@ -398,6 +406,107 @@ const CollectorsSummary: React.FC<{
       cancelado = true;
     };
   }, []);
+  // Item 145: o que a loja recebeu de clientes da carteira de cada cobrador
+  // (dono no inicio do dia do pagamento) sem registro dele -- RPC
+  // recebido_loja_por_cobrador, uma linha por cobrador x cliente. Por
+  // periodo; guardada no cache de tela como as atribuicoes.
+  const chaveSemEle = `recebidoLojaPorCobrador|${dateFrom}|${dateTo}`;
+  const [semEleEstado, setSemEleEstado] = useState<{
+    chave: string;
+    linhas: LojaSemCobradorLinha[] | null;
+    erro: string | null;
+  }>(() => ({
+    chave: chaveSemEle,
+    linhas: lerCacheTela<LojaSemCobradorLinha[]>(chaveSemEle)?.valor ?? null,
+    erro: null,
+  }));
+  useEffect(() => {
+    let cancelado = false;
+    const guardado = lerCacheTela<LojaSemCobradorLinha[]>(chaveSemEle);
+    setSemEleEstado({ chave: chaveSemEle, linhas: guardado?.valor ?? null, erro: null });
+    if (guardado?.fresco) return;
+    buscarComCacheTela(chaveSemEle, async () => {
+      const { data, error } = await supabase.rpc("recebido_loja_por_cobrador", {
+        p_de: dateFrom,
+        p_ate: dateTo,
+      });
+      if (error) throw error;
+      return (data || []).map(
+        (r): LojaSemCobradorLinha => ({
+          cobradorId: r.cobrador_id,
+          documento: r.documento ?? "",
+          cliente: r.cliente ?? "",
+          lojas: r.lojas ?? "",
+          baseValor: Number(r.base_valor) || 0,
+          baseParcelas: Number(r.base_parcelas) || 0,
+          baseEmDia: Number(r.base_em_dia) || 0,
+          ultimaBaixa: String(r.ultima_baixa ?? "").slice(0, 10),
+          appValor: Number(r.app_valor) || 0,
+          atribuidoValor: Number(r.atribuido_valor) || 0,
+          baseJanela: Number(r.base_janela) || 0,
+          appJanela: Number(r.app_janela) || 0,
+        }),
+      );
+    })
+      .then((linhas) => {
+        if (!cancelado) setSemEleEstado({ chave: chaveSemEle, linhas, erro: null });
+      })
+      .catch((error) => {
+        console.error("Erro ao buscar o recebido na loja sem o cobrador:", error);
+        if (!cancelado)
+          setSemEleEstado({
+            chave: chaveSemEle,
+            linhas: null,
+            erro: error?.message ?? "erro desconhecido",
+          });
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [chaveSemEle, dateFrom, dateTo]);
+  const semEleAtual = semEleEstado.chave === chaveSemEle ? semEleEstado : null;
+  const semEleMapa = useMemo(
+    () => (semEleAtual?.linhas ? semElePorCobrador(semEleAtual.linhas) : null),
+    [semEleAtual?.linhas],
+  );
+  /** Valor do "sem ele" de um cobrador para o card Desempenho (null =
+   * carregando/erro: a linha some, nunca mostra a conta antiga). */
+  const semEleDe = (id: string): number | null =>
+    semEleMapa ? (semEleMapa.get(id)?.valor ?? 0) : null;
+
+  // Pedidos de "Cliente pagou na loja" aguardando o gestor, por cobrador
+  // (pagamento no periodo). So para a etiqueta da tabela; nao somam.
+  const [aguardandoAtrib, setAguardandoAtrib] = useState<
+    { collectorId: string; valor: number; data: string }[]
+  >([]);
+  useEffect(() => {
+    let cancelado = false;
+    supabase
+      .from("atribuicoes_pagamento")
+      .select("solicitado_por_id, valor, data_pagamento")
+      .is("decisao", null)
+      .is("desfeita_em", null)
+      .then(({ data, error }) => {
+        if (error) {
+          console.error("Erro ao buscar pedidos de pago na loja:", error);
+          return;
+        }
+        if (cancelado) return;
+        setAguardandoAtrib(
+          (data || [])
+            .filter((r) => r.solicitado_por_id && r.data_pagamento)
+            .map((r) => ({
+              collectorId: r.solicitado_por_id as string,
+              valor: Number(r.valor) || 0,
+              data: String(r.data_pagamento).slice(0, 10),
+            })),
+        );
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, []);
+
   /** Recebido em "…" ate o pago na loja chegar (1a entrada na aba). */
   // Recebido so aparece com as duas buscas prontas (pago na loja e acordo).
   const fmtRecebido = (v: number): string =>
@@ -431,6 +540,14 @@ const CollectorsSummary: React.FC<{
   useEffect(() => {
     localStorage.setItem("resumoGeralModo", modo);
   }, [modo]);
+  // Item 145: terceira opcao so do Por cobrador ("Origem do recebido"),
+  // salva a parte para nao vazar para o Por loja.
+  const [verOrigem, setVerOrigem] = useState<boolean>(
+    () => localStorage.getItem("resumoCobradorOrigem") === "1",
+  );
+  useEffect(() => {
+    localStorage.setItem("resumoCobradorOrigem", verOrigem ? "1" : "0");
+  }, [verOrigem]);
   // "Visao geral" e sempre colapsavel, em qualquer contexto (1 cobrador ou
   // vários) — o botao no cabecalho funciona igual nos dois casos. Só o
   // VALOR PADRAO muda: comeca fechada quando sobra 1 só (ver efeito abaixo,
@@ -971,6 +1088,39 @@ const CollectorsSummary: React.FC<{
     });
     return { origem, porLoja };
   }, [rows]);
+  // Item 145: linhas da tabela "Origem do recebido" (mesmas somas do card
+  // Desempenho + pedidos de pago na loja aguardando, no periodo).
+  const linhasOrigem = useMemo<OrigemCobradorLinha[]>(
+    () =>
+      rows.map((r) => {
+        const aguardando = { qtd: 0, valor: 0 };
+        aguardandoAtrib.forEach((a) => {
+          if (a.collectorId === r.id && a.data >= dateFrom && a.data <= dateTo) {
+            aguardando.qtd++;
+            aguardando.valor += a.valor;
+          }
+        });
+        return {
+          id: r.id,
+          name: r.name,
+          type: r.type,
+          direto: r.recebidoOrigem.direto,
+          acordo: r.recebidoOrigem.acordo,
+          atribuido: r.recebidoOrigem.naLoja,
+          aguardando,
+        };
+      }),
+    [rows, aguardandoAtrib, dateFrom, dateTo],
+  );
+  // "Sem ele" da equipe = soma dos cobradores da lista.
+  const semEleEquipe = useMemo(
+    () =>
+      semEleMapa
+        ? rows.reduce((s, r) => s + (semEleMapa.get(r.id)?.valor ?? 0), 0)
+        : null,
+    [rows, semEleMapa],
+  );
+
   // Janela "Recebido por loja": id do cobrador ou "todos" (Visao geral).
   const [porLojaAlvo, setPorLojaAlvo] = useState<string | null>(null);
 
@@ -1546,6 +1696,7 @@ const CollectorsSummary: React.FC<{
                   meta={metaGeral.meta > 0 ? metaGeral : null}
                   mesMeta={rotuloMes(`${mesMeta}-01`)}
                   ritmo={ritmoEquipe}
+                  semEle={semEleEquipe}
                   atendimentos={[]}
                 />
               </div>
@@ -1592,6 +1743,14 @@ const CollectorsSummary: React.FC<{
               <div className="grid min-w-0 xl:col-span-2">
                 <CardClientes
                   r={resumoCobradores}
+                  semEleClientes={
+                    semEleMapa
+                      ? rows.reduce(
+                          (s, r) => s + (semEleMapa.get(r.id)?.clientes ?? 0),
+                          0,
+                        )
+                      : null
+                  }
                   cobrador
                   faixa
                   faixaEmpilhada
@@ -1626,9 +1785,32 @@ const CollectorsSummary: React.FC<{
               />
             </div>
             <div className="ml-auto">
-              <ModoVisualizacao modo={modo} onChange={setModo} />
+              <ModoVisualizacao
+                modo={modo}
+                onChange={(m) => {
+                  setModo(m);
+                  setVerOrigem(false);
+                }}
+                extra={{
+                  rotulo: "Origem do recebido",
+                  icone: ArrowRightLeft,
+                  ativo: verOrigem,
+                  onClick: () => setVerOrigem(true),
+                  title:
+                    "Por cobrador: o que ele recebeu, o pago na loja atribuído e o que a loja recebeu sem ele",
+                }}
+              />
             </div>
           </div>
+          {verOrigem ? (
+            <OrigemRecebidoCobradores
+              linhas={linhasOrigem}
+              semEle={semEleMapa}
+              erro={semEleAtual?.erro ?? null}
+              carregando={!atribuicoesProntas || !acordoPagosProntos}
+            />
+          ) : (
+          <>
           {modo === "cards" && (
             <FiltroJanelaCapacidade
               janela={janelaCap}
@@ -1735,6 +1917,7 @@ const CollectorsSummary: React.FC<{
                       onPorLoja={() => setPorLojaAlvo(row.id)}
                       meta={metaPorCobrador.get(row.id) ?? null}
                       mesMeta={rotuloMes(`${mesMeta}-01`)}
+                      semEle={semEleDe(row.id)}
                       atendimentos={linhaAtendimentos(
                         row.clientesAtendidos,
                         row.clientesConversaram,
@@ -1761,6 +1944,11 @@ const CollectorsSummary: React.FC<{
                     <div className="sm:col-span-2">
                       <CardClientes
                         r={row.resumo}
+                        semEleClientes={
+                          semEleMapa
+                            ? (semEleMapa.get(row.id)?.clientes ?? 0)
+                            : null
+                        }
                         cobrador
                         faixa
                         faixaEmpilhada
@@ -2425,6 +2613,8 @@ const CollectorsSummary: React.FC<{
                 )}
               </table>
             </div>
+          )}
+          </>
           )}
         </>
       )}
