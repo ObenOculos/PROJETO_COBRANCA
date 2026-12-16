@@ -132,7 +132,7 @@ const LadoFaixas: React.FC<{
               );
             })}
           </div>
-          <ul className="mt-2 space-y-0.5">
+          <ul className="mt-2 max-w-sm space-y-0.5">
             {lista.map((f) => {
               const v = Math.max(faixas?.[f] ?? 0, 0);
               return (
