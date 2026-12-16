@@ -1924,7 +1924,7 @@ const CollectorsSummary: React.FC<{
             <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border overflow-x-auto">
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-[9px] font-bold text-gray-400 dark:text-dark-text-secondary uppercase tracking-wider">
+                  <tr className="text-[10px] font-bold text-gray-600 dark:text-dark-text-secondary uppercase tracking-wider">
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
@@ -1946,7 +1946,7 @@ const CollectorsSummary: React.FC<{
                       Agenda
                     </th>
                   </tr>
-                  <tr className="border-b border-gray-100 dark:border-dark-border/40 text-[10px] font-bold text-gray-400 dark:text-dark-text-secondary uppercase tracking-wider">
+                  <tr className="border-b border-gray-200 dark:border-dark-border/40 text-[10px] font-bold text-gray-600 dark:text-dark-text-secondary uppercase tracking-wider">
                     <th className="px-2 py-2.5 text-center whitespace-nowrap bg-gray-50 dark:bg-dark-bg/50">
                       #
                     </th>
@@ -1962,7 +1962,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "clientesSaldo"}
                       dir={sortDir}
                       onClick={() => toggleSort("clientesSaldo")}
-                      className="px-3 py-2.5 text-right whitespace-nowrap bg-gray-50 dark:bg-dark-bg/50"
+                      className="px-3 py-2.5 text-center whitespace-nowrap bg-gray-50 dark:bg-dark-bg/50"
                       title="Clientes da carteira que ainda devem (em atraso + em dia)"
                     >
                       Clientes
@@ -1971,7 +1971,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "valorCarteira"}
                       dir={sortDir}
                       onClick={() => toggleSort("valorCarteira")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap border-l border-gray-200 dark:border-dark-border ${TONE_FINANCEIRO}`}
+                      className={`px-3 py-2.5 text-center whitespace-nowrap border-l border-gray-200 dark:border-dark-border ${TONE_FINANCEIRO}`}
                     >
                       Carteira
                     </SortTh>
@@ -1979,7 +1979,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "recebidoPeriodo"}
                       dir={sortDir}
                       onClick={() => toggleSort("recebidoPeriodo")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap ${TONE_FINANCEIRO}`}
+                      className={`px-3 py-2.5 text-center whitespace-nowrap ${TONE_FINANCEIRO}`}
                       title="Registrado pelo cobrador no app no período (a baixa do ERP fica na aba Geral)"
                     >
                       Recebido
@@ -1988,15 +1988,19 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "clientesAtendidos"}
                       dir={sortDir}
                       onClick={() => toggleSort("clientesAtendidos")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap border-l border-gray-200 dark:border-dark-border ${TONE_ATENDIMENTO}`}
+                      className={`px-2 py-2.5 text-center border-l border-gray-200 dark:border-dark-border ${TONE_ATENDIMENTO}`}
                     >
-                      Clientes atendidos
+                      <span className="block leading-tight">
+                        Clientes
+                        <br />
+                        atendidos
+                      </span>
                     </SortTh>
                     <SortTh
                       active={sortKey === "emAtrasoVisitas"}
                       dir={sortDir}
                       onClick={() => toggleSort("emAtrasoVisitas")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap border-l border-gray-200 dark:border-dark-border ${TONE_AGENDA}`}
+                      className={`px-2 py-2.5 text-center whitespace-nowrap border-l border-gray-200 dark:border-dark-border ${TONE_AGENDA}`}
                     >
                       Atrasados
                     </SortTh>
@@ -2004,7 +2008,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "agendadasQtd"}
                       dir={sortDir}
                       onClick={() => toggleSort("agendadasQtd")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap ${TONE_AGENDA}`}
+                      className={`px-2 py-2.5 text-center whitespace-nowrap ${TONE_AGENDA}`}
                     >
                       Agendados
                     </SortTh>
@@ -2012,7 +2016,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "realizadasQtd"}
                       dir={sortDir}
                       onClick={() => toggleSort("realizadasQtd")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap ${TONE_AGENDA}`}
+                      className={`px-2 py-2.5 text-center whitespace-nowrap ${TONE_AGENDA}`}
                     >
                       Feitos
                     </SortTh>
@@ -2020,7 +2024,7 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "reagendadasQtd"}
                       dir={sortDir}
                       onClick={() => toggleSort("reagendadasQtd")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap ${TONE_AGENDA}`}
+                      className={`px-2 py-2.5 text-center whitespace-nowrap ${TONE_AGENDA}`}
                     >
                       Remarcados
                     </SortTh>
@@ -2028,9 +2032,13 @@ const CollectorsSummary: React.FC<{
                       active={sortKey === "semAgendamentoClientes"}
                       dir={sortDir}
                       onClick={() => toggleSort("semAgendamentoClientes")}
-                      className={`px-3 py-2.5 text-right whitespace-nowrap ${TONE_AGENDA}`}
+                      className={`px-2 py-2.5 text-center ${TONE_AGENDA}`}
                     >
-                      Sem agendamento
+                      <span className="block leading-tight">
+                        Sem
+                        <br />
+                        agendamento
+                      </span>
                     </SortTh>
                   </tr>
                 </thead>
@@ -2040,7 +2048,7 @@ const CollectorsSummary: React.FC<{
                       key={row.id}
                       className="hover:bg-gray-50/50 dark:hover:bg-dark-bg/25 transition-colors"
                     >
-                      <td className="px-2 py-3 text-center text-[10px] text-gray-400 dark:text-dark-text-secondary whitespace-nowrap">
+                      <td className="px-2 py-3 text-center text-[10px] text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
                         {index + 1}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap">
@@ -2052,7 +2060,7 @@ const CollectorsSummary: React.FC<{
                         >
                           {row.name}
                         </button>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {USER_TYPE_LABELS[row.type]}
                         </div>
                         {isWalletCollectorType(row.type) && (
@@ -2104,17 +2112,17 @@ const CollectorsSummary: React.FC<{
                           </button>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <div className="font-semibold">
                           {fmtNum(clientesComSaldo(row.resumo))}
                         </div>
                         {row.resumo.clientes.emAtraso > 0 && (
-                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                          <div className="text-[10px] text-red-600 dark:text-red-400">
                             {fmtNum(row.resumo.clientes.emAtraso)} em atraso
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-3 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <div className="font-semibold">
                           {formatCurrency(
                             row.resumo.carteira.vencido +
@@ -2122,22 +2130,22 @@ const CollectorsSummary: React.FC<{
                             false,
                           )}
                         </div>
-                        <div className="text-[10px] text-red-500 dark:text-red-400">
+                        <div className="text-[10px] text-red-600 dark:text-red-400">
                           {formatCurrency(row.resumo.carteira.vencido, false)}{" "}
                           vencido
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {formatCurrency(row.resumo.carteira.aVencer, false)} a
                           vencer
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <div
                           className={`font-semibold text-green-600 dark:text-green-400 ${atribuicoesProntas ? "" : "animate-pulse"}`}
                         >
                           {fmtRecebido(row.recebidoPeriodo)}
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {formatCurrency(row.previstaValor, false)} ainda vence
                         </div>
                         {linhaMeta(row.id).map((m) => (
@@ -2150,9 +2158,9 @@ const CollectorsSummary: React.FC<{
                           </div>
                         ))}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-2 py-3 text-center border-l border-gray-100 dark:border-dark-border/40">
                         <div
-                          className="font-semibold text-blue-600 dark:text-blue-400"
+                          className="font-semibold text-blue-600 dark:text-blue-400 whitespace-nowrap"
                           title={atendimentoTexto(ehExterno(row.type)).clientes}
                         >
                           {atendimentosValor(row.clientesAtendidos)}
@@ -2160,49 +2168,54 @@ const CollectorsSummary: React.FC<{
                         {(row.clientesAtendidos > 0 ||
                           atendimentos === null ||
                           atendimentosErro) && (
-                          <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          <div className="whitespace-pre-line text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary">
+                            {/* "93 conversaram" em duas linhas, sempre: numero
+                                em cima, palavra embaixo (coluna estreita). */}
                             {atendimentosSub(
                               row.clientesConversaram,
                               ehExterno(row.type),
-                            )}
+                            ).replace(" ", "\n")}
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-2 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <span
                           className={`font-semibold ${row.emAtrasoVisitas > 0 ? "text-red-600 dark:text-red-400" : ""}`}
                         >
                           {fmtNum(row.emAtrasoVisitas)}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap font-semibold">
+                      <td className="px-2 py-3 text-center whitespace-nowrap font-semibold">
                         {fmtNum(row.agendadasQtd)}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-2 py-3 text-center whitespace-nowrap">
                         <div className="font-semibold">
                           {fmtNum(row.realizadasQtd)}
                         </div>
                         {row.naoEncontradoQtd > 0 && (
-                          <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
-                            {fmtNum(row.naoEncontradoQtd)} não encontrado
+                          <div className="text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary">
+                            {fmtNum(row.naoEncontradoQtd)} não
+                            <br />
+                            encontrado
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-2 py-3 text-center whitespace-nowrap">
                         <div className="font-semibold">
                           {fmtNum(row.reagendadasQtd)}
                         </div>
                         {row.reincidentes.length > 0 && (
-                          <div className="text-[10px] text-amber-600 dark:text-amber-400">
+                          <div className="text-[10px] leading-tight text-amber-700 dark:text-amber-400">
                             {row.reincidentes.length}{" "}
                             {row.reincidentes.length === 1
                               ? "cliente"
-                              : "clientes"}{" "}
+                              : "clientes"}
+                            <br />
                             3x ou mais
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap font-semibold">
+                      <td className="px-2 py-3 text-center whitespace-nowrap font-semibold">
                         {fmtNum(row.resumo.clientes.semAgendamento)}
                       </td>
                     </tr>
@@ -2211,7 +2224,7 @@ const CollectorsSummary: React.FC<{
                     <tr>
                       <td
                         colSpan={11}
-                        className="px-3 py-10 text-center text-sm text-gray-400 dark:text-dark-text-secondary"
+                        className="px-3 py-10 text-center text-sm text-gray-500 dark:text-dark-text-secondary"
                       >
                         Nenhum cobrador encontrado para esse filtro.
                       </td>
@@ -2224,22 +2237,22 @@ const CollectorsSummary: React.FC<{
                         <div className="font-medium text-amber-700 dark:text-amber-400">
                           Sem cobrador
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           clientes fora da carteira de todos
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <div className="font-semibold">
                           {fmtNum(clientesComSaldo(rodapeCobradores.sem))}
                         </div>
                         {rodapeCobradores.sem.clientes.emAtraso > 0 && (
-                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                          <div className="text-[10px] text-red-600 dark:text-red-400">
                             {fmtNum(rodapeCobradores.sem.clientes.emAtraso)} em
                             atraso
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-3 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <div className="font-semibold">
                           {formatCurrency(
                             rodapeCobradores.sem.carteira.vencido +
@@ -2247,14 +2260,14 @@ const CollectorsSummary: React.FC<{
                             false,
                           )}
                         </div>
-                        <div className="text-[10px] text-red-500 dark:text-red-400">
+                        <div className="text-[10px] text-red-600 dark:text-red-400">
                           {formatCurrency(
                             rodapeCobradores.sem.carteira.vencido,
                             false,
                           )}{" "}
                           vencido
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {formatCurrency(
                             rodapeCobradores.sem.carteira.aVencer,
                             false,
@@ -2267,7 +2280,7 @@ const CollectorsSummary: React.FC<{
                       {Array.from({ length: 7 }, (_, i) => (
                         <td
                           key={i}
-                          className={`px-3 py-3 text-right text-gray-300 dark:text-dark-text-secondary/50 ${i === 1 || i === 2 ? "border-l border-gray-100 dark:border-dark-border/40" : ""}`}
+                          className={`px-3 py-3 text-center text-gray-300 dark:text-dark-text-secondary/50 ${i === 1 || i === 2 ? "border-l border-gray-100 dark:border-dark-border/40" : ""}`}
                         >
                           —
                         </td>
@@ -2281,22 +2294,22 @@ const CollectorsSummary: React.FC<{
                       <td className="px-2 py-3" />
                       <td className="px-3 py-3 whitespace-nowrap">
                         <div className="font-bold">Total</div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           cliente com 2 cobradores conta 1 vez
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <div className="font-bold">
                           {fmtNum(clientesComSaldo(rodapeCobradores.total))}
                         </div>
                         {rodapeCobradores.total.clientes.emAtraso > 0 && (
-                          <div className="text-[10px] text-red-500 dark:text-red-400">
+                          <div className="text-[10px] text-red-600 dark:text-red-400">
                             {fmtNum(rodapeCobradores.total.clientes.emAtraso)}{" "}
                             em atraso
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-3 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <div className="font-bold">
                           {formatCurrency(
                             rodapeCobradores.total.carteira.vencido +
@@ -2304,14 +2317,14 @@ const CollectorsSummary: React.FC<{
                             false,
                           )}
                         </div>
-                        <div className="text-[10px] text-red-500 dark:text-red-400">
+                        <div className="text-[10px] text-red-600 dark:text-red-400">
                           {formatCurrency(
                             rodapeCobradores.total.carteira.vencido,
                             false,
                           )}{" "}
                           vencido
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {formatCurrency(
                             rodapeCobradores.total.carteira.aVencer,
                             false,
@@ -2319,51 +2332,52 @@ const CollectorsSummary: React.FC<{
                           a vencer
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-3 py-3 text-center whitespace-nowrap">
                         <div
                           className={`font-bold text-green-600 dark:text-green-400 ${atribuicoesProntas ? "" : "animate-pulse"}`}
                         >
                           {fmtRecebido(somaCobradores.recebido)}
                         </div>
-                        <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
                           {formatCurrency(somaCobradores.previstaValor, false)}{" "}
                           ainda vence
                         </div>
                       </td>
                       <td
-                        className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40"
+                        className="px-2 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40"
                         title="Soma dos cobradores: cliente atendido por 2 cobradores conta nos dois"
                       >
                         <div className="font-bold text-blue-600 dark:text-blue-400">
                           {atendimentosValor(somaCobradores.atendidos)}
                         </div>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
+                      <td className="px-2 py-3 text-center whitespace-nowrap border-l border-gray-100 dark:border-dark-border/40">
                         <span
                           className={`font-bold ${somaCobradores.emAtrasoVisitas > 0 ? "text-red-600 dark:text-red-400" : ""}`}
                         >
                           {fmtNum(somaCobradores.emAtrasoVisitas)}
                         </span>
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap font-bold">
+                      <td className="px-2 py-3 text-center whitespace-nowrap font-bold">
                         {fmtNum(somaCobradores.agendadas)}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap">
+                      <td className="px-2 py-3 text-center whitespace-nowrap">
                         <div className="font-bold">
                           {fmtNum(somaCobradores.realizadas)}
                         </div>
                         {somaCobradores.naoEncontrado > 0 && (
-                          <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                          <div className="text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary">
                             {fmtNum(somaCobradores.naoEncontrado)} não
+                            <br />
                             encontrado
                           </div>
                         )}
                       </td>
-                      <td className="px-3 py-3 text-right whitespace-nowrap font-bold">
+                      <td className="px-2 py-3 text-center whitespace-nowrap font-bold">
                         {fmtNum(somaCobradores.reagendadas)}
                       </td>
                       <td
-                        className="px-3 py-3 text-right whitespace-nowrap font-bold"
+                        className="px-2 py-3 text-center whitespace-nowrap font-bold"
                         title="Dos cobradores da lista (os sem cobrador não entram aqui)"
                       >
                         {fmtNum(rodapeCobradores.total.clientes.semAgendamento)}
@@ -2451,7 +2465,10 @@ const CollectorsSummary: React.FC<{
           className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50"
           onClick={() => setScheduleContactCollectorId(null)}
         >
-          <div onClick={(e) => e.stopPropagation()}>
+          <div
+            className="flex w-full max-w-5xl justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
             <ContactScheduler
               collectorId={scheduleContactCollectorId}
               onClose={() => setScheduleContactCollectorId(null)}

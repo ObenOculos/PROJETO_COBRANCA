@@ -1,12 +1,12 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import SeletorData from "../common/SeletorData";
+import Pagination from "../common/Pagination";
+import { MarcaSelecao } from "../common/KitListaGestor";
 import {
   Search,
   Clock,
   Save,
   X,
-  CheckSquare,
-  Square,
   AlertCircle,
   CheckCircle,
   Users,
@@ -108,10 +108,19 @@ const ContactScheduler: React.FC<ContactSchedulerProps> = ({
     1,
     Math.ceil(filteredClients.length / CLIENTS_PER_PAGE),
   );
+  // Pagina que passou do fim (a lista encolheu depois de agendar): volta
+  // para a ultima que existe.
+  const pageAtual = Math.min(page, totalPages);
   const paginatedClients = filteredClients.slice(
-    (page - 1) * CLIENTS_PER_PAGE,
-    page * CLIENTS_PER_PAGE,
+    (pageAtual - 1) * CLIENTS_PER_PAGE,
+    pageAtual * CLIENTS_PER_PAGE,
   );
+
+  // Trocar de pagina volta a lista para o topo.
+  const listaRef = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    listaRef.current?.scrollTo({ top: 0 });
+  }, [pageAtual]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
 
@@ -196,9 +205,14 @@ const ContactScheduler: React.FC<ContactSchedulerProps> = ({
     setResult({ success, errors });
   };
 
+
+  const nFiltradosMarcados = filteredClients.filter((c) =>
+    selected.has(c.document),
+  ).length;
+
   const content = (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
+    <div className="flex min-h-0 flex-1 flex-col gap-4">
+      <div className="flex shrink-0 items-center justify-between">
         <div>
           <h2 className="text-lg font-bold text-gray-900 dark:text-dark-text flex items-center gap-2">
             <Users className="w-5 h-5 text-indigo-600" />
@@ -222,7 +236,7 @@ const ContactScheduler: React.FC<ContactSchedulerProps> = ({
 
       {result && (
         <div
-          className={`p-3 rounded-xl text-sm flex items-start gap-2 ${
+          className={`shrink-0 p-3 rounded-xl text-sm flex items-start gap-2 max-h-32 overflow-y-auto ${
             result.errors.length === 0
               ? "bg-green-50 border border-green-100 text-green-700"
               : "bg-amber-50 border border-amber-100 text-amber-700"
@@ -250,212 +264,211 @@ const ContactScheduler: React.FC<ContactSchedulerProps> = ({
         </div>
       )}
 
-      <div className="bg-white dark:bg-dark-bg rounded-2xl border border-gray-200 dark:border-dark-border p-4 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => {
-                setSearch(e.target.value);
-                setPage(1);
-              }}
-              placeholder="Buscar por nome, razão social, CPF/CNPJ ou código..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-            />
-          </div>
-          <select
-            value={cityFilter}
-            onChange={(e) => {
-              setCityFilter(e.target.value);
-              setPage(1);
-            }}
-            className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-          >
-            <option value="">Todas as cidades</option>
-            {cities.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex items-center justify-between text-sm">
-          <button
-            type="button"
-            onClick={toggleAllFiltered}
-            className="flex items-center gap-2 text-indigo-600 font-bold hover:text-indigo-700"
-          >
-            {allFilteredSelected ? (
-              <CheckSquare className="w-4 h-4" />
-            ) : (
-              <Square className="w-4 h-4" />
-            )}
-            {allFilteredSelected
-              ? "Desmarcar todos filtrados"
-              : `Selecionar todos filtrados (${filteredClients.length})`}
-          </button>
-          <span className="text-gray-500 dark:text-dark-text-secondary font-bold">
-            {selected.size} selecionado{selected.size === 1 ? "" : "s"}
-          </span>
-        </div>
-
-        <div className="border border-gray-100 dark:border-dark-border rounded-xl divide-y divide-gray-100 dark:divide-dark-border max-h-96 overflow-y-auto">
-          {paginatedClients.length === 0 ? (
-            <p className="p-6 text-center text-sm text-gray-400">
-              Nenhum cliente disponível para agendar (todos já têm contato
-              agendado, ou nenhum resultado para o filtro).
-            </p>
-          ) : (
-            paginatedClients.map((c) => (
-              <label
-                key={c.document}
-                className="flex items-center gap-3 px-4 py-2.5 hover:bg-gray-50 dark:hover:bg-dark-bg-secondary cursor-pointer"
-              >
-                <input
-                  type="checkbox"
-                  checked={selected.has(c.document)}
-                  onChange={() => toggleOne(c.document)}
-                  className="w-4 h-4 accent-indigo-600"
-                />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-bold text-gray-800 dark:text-dark-text truncate">
-                    {c.client}
-                  </p>
-                  {c.razaoSocial && (
-                    <p
-                      className="text-[11px] text-gray-500 dark:text-dark-text-secondary truncate"
-                      title={`Razão social: ${c.razaoSocial}`}
-                    >
-                      {c.razaoSocial}
-                    </p>
-                  )}
-                  <p className="text-xs text-gray-400">
-                    {c.document}
-                    {c.codigoErp ? ` • Cód. ${c.codigoErp}` : ""}
-                    {c.city ? ` • ${c.city}` : ""}
-                  </p>
-                </div>
-              </label>
-            ))
-          )}
-        </div>
-
-        {totalPages > 1 && (
-          <div className="flex items-center justify-between text-xs text-gray-500">
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page === 1}
-              className="px-3 py-1.5 font-bold border border-gray-200 rounded-lg disabled:opacity-40"
-            >
-              Anterior
-            </button>
-            <span>
-              Página {page} de {totalPages}
-            </span>
-            <button
-              type="button"
-              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-              disabled={page === totalPages}
-              className="px-3 py-1.5 font-bold border border-gray-200 rounded-lg disabled:opacity-40"
-            >
-              Próxima
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className="bg-white dark:bg-dark-bg rounded-2xl border border-gray-200 dark:border-dark-border p-4 space-y-4">
-        <div className="space-y-1.5">
-          <label className="text-xs font-bold text-gray-400">Canal</label>
-          <div className="flex gap-2">
-            {(["ligacao", "whatsapp"] as ScheduledVisitChannel[]).map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => setChannel(c)}
-                className={`flex-1 px-4 py-2.5 rounded-xl border font-bold text-sm transition-all ${
-                  channel === c
-                    ? "bg-indigo-600 text-white border-indigo-600"
-                    : "bg-gray-50 text-gray-500 border-gray-200 dark:bg-dark-bg-secondary dark:border-dark-border"
-                }`}
-              >
-                {c === "ligacao" ? "Ligação" : "WhatsApp"}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-gray-400">
-              Data (pra todos selecionados)
-            </label>
-            <SeletorData
-              campo
-              valor={date}
-              onChange={setDate}
-              min={todayLocalStr()}
-              titulo="Data do contato"
-              ariaLabel="Data do contato"
-            />
-          </div>
-          <div className="space-y-1.5">
-            <label className="text-xs font-bold text-gray-400">
-              Horário (opcional)
-            </label>
+      {/* Duas colunas no computador: a lista (so ela rola) e, ao lado, canal,
+          data e o botao sempre a vista. No celular, uma embaixo da outra. */}
+      <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] lg:grid-rows-[minmax(0,1fr)]">
+        <div className="flex min-h-0 flex-col gap-3 rounded-2xl border border-gray-200 bg-white p-4 dark:border-dark-border dark:bg-dark-bg">
+          <div className="grid shrink-0 grid-cols-1 gap-3 sm:grid-cols-2">
             <div className="relative">
-              <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
               <input
-                type="time"
-                value={time}
-                onChange={(e) => setTime(e.target.value)}
+                type="text"
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Buscar por nome, razão social, CPF/CNPJ ou código..."
                 className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
               />
             </div>
+            <select
+              value={cityFilter}
+              onChange={(e) => {
+                setCityFilter(e.target.value);
+                setPage(1);
+              }}
+              className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+            >
+              <option value="">Todas as cidades</option>
+              {cities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
           </div>
-        </div>
 
-        <div className="space-y-1.5">
-          <label className="text-xs font-bold text-gray-400">
-            Observação (opcional, igual pra todos)
-          </label>
-          <textarea
-            value={notes}
-            onChange={(e) => setNotes(e.target.value)}
-            rows={2}
-            className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all resize-none dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-gray-200 dark:border-dark-border">
+            {filteredClients.length > 0 && (
+              <div className="flex shrink-0 items-center justify-between gap-3 border-b border-gray-200 bg-gray-50 px-3 py-2 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <MarcaSelecao
+                  marcado={allFilteredSelected}
+                  parcial={nFiltradosMarcados > 0}
+                  onChange={toggleAllFiltered}
+                  rotulo={
+                    allFilteredSelected
+                      ? "Desmarcar todos"
+                      : `Marcar todos (${filteredClients.length})`
+                  }
+                />
+                <span className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+                  {selected.size} marcado{selected.size === 1 ? "" : "s"}
+                </span>
+              </div>
+            )}
+
+            <ul
+              ref={listaRef}
+              className="max-h-96 divide-y divide-gray-100 overflow-y-auto dark:divide-dark-border lg:max-h-none lg:min-h-0 lg:flex-1"
+            >
+              {paginatedClients.length === 0 ? (
+                <li className="p-6 text-center text-sm text-gray-400">
+                  Nenhum cliente disponível para agendar (todos já têm contato
+                  agendado, ou nenhum resultado para o filtro).
+                </li>
+              ) : (
+                paginatedClients.map((c) => {
+                  const marcado = selected.has(c.document);
+                  return (
+                    <li
+                      key={c.document}
+                      onClick={() => toggleOne(c.document)}
+                      className={`flex cursor-pointer items-center gap-3 border-l-4 px-3 py-2.5 transition-colors ${
+                        marcado
+                          ? "border-l-teal-500 bg-teal-50/70 dark:bg-teal-900/10"
+                          : "border-l-transparent hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
+                      }`}
+                    >
+                      <MarcaSelecao
+                        marcado={marcado}
+                        onChange={() => toggleOne(c.document)}
+                        titulo={`Marcar ${c.client}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-semibold text-gray-800 dark:text-dark-text">
+                          {c.client}
+                        </p>
+                        {c.razaoSocial && (
+                          <p
+                            className="truncate text-[11px] text-gray-500 dark:text-dark-text-secondary"
+                            title={`Razão social: ${c.razaoSocial}`}
+                          >
+                            {c.razaoSocial}
+                          </p>
+                        )}
+                        <p className="truncate text-xs text-gray-400">
+                          {c.document}
+                          {c.codigoErp ? ` • Cód. ${c.codigoErp}` : ""}
+                          {c.city ? ` • ${c.city}` : ""}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })
+              )}
+            </ul>
+          </div>
+
+          <Pagination
+            page={pageAtual}
+            total={filteredClients.length}
+            perPage={CLIENTS_PER_PAGE}
+            onChange={setPage}
+            className="shrink-0"
           />
         </div>
 
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={selected.size === 0 || !date || submitting}
-          className="w-full px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50 flex items-center justify-center gap-2"
-        >
-          {submitting ? (
-            <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-          ) : (
-            <>
-              <Save className="w-4 h-4" />
-              Agendar {selected.size > 0 ? `(${selected.size})` : ""}
-            </>
-          )}
-        </button>
+        <div className="space-y-4 rounded-2xl border border-gray-200 bg-white p-4 dark:border-dark-border dark:bg-dark-bg lg:self-start">
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-gray-400">Canal</label>
+            <div className="flex gap-2">
+              {(["ligacao", "whatsapp"] as ScheduledVisitChannel[]).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setChannel(c)}
+                  className={`flex-1 px-4 py-2.5 rounded-xl border font-bold text-sm transition-all ${
+                    channel === c
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-gray-50 text-gray-500 border-gray-200 dark:bg-dark-bg-secondary dark:border-dark-border"
+                  }`}
+                >
+                  {c === "ligacao" ? "Ligação" : "WhatsApp"}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-1">
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-400">
+                Data (pra todos selecionados)
+              </label>
+              <SeletorData
+                campo
+                valor={date}
+                onChange={setDate}
+                min={todayLocalStr()}
+                titulo="Data do contato"
+                ariaLabel="Data do contato"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-gray-400">
+                Horário (opcional)
+              </label>
+              <div className="relative">
+                <Clock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400" />
+                <input
+                  type="time"
+                  value={time}
+                  onChange={(e) => setTime(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-gray-400">
+              Observação (opcional, igual pra todos)
+            </label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              className="w-full px-4 py-3 rounded-xl border border-gray-200 bg-gray-50 focus:bg-white focus:ring-2 focus:ring-indigo-200 outline-none transition-all resize-none dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSubmit}
+            disabled={selected.size === 0 || !date || submitting}
+            className="w-full px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {submitting ? (
+              <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+            ) : (
+              <>
+                <Save className="w-4 h-4" />
+                Agendar {selected.size > 0 ? `(${selected.size})` : ""}
+              </>
+            )}
+          </button>
+        </div>
       </div>
     </div>
   );
 
   // Modal (gestor, via Resumo por Cobrador): o chamador ja envolve em
-  // overlay fixo, aqui so o cartao de conteudo. Pagina propria (cobrador):
-  // sem moldura extra, o layout da aba ja cuida disso.
+  // overlay fixo, aqui so o cartao de conteudo -- altura da tela no
+  // computador (so a lista rola); no celular o cartao rola inteiro. Pagina
+  // propria (cobrador): sem moldura extra, o layout da aba ja cuida disso.
   if (!onClose) return <div className="p-4 sm:p-6">{content}</div>;
   return (
-    <div className="bg-white dark:bg-dark-bg rounded-2xl w-full max-w-2xl shadow-2xl p-6 max-h-[90vh] overflow-y-auto">
+    <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-y-auto rounded-2xl bg-white p-6 shadow-2xl dark:bg-dark-bg lg:h-[90vh] lg:overflow-hidden">
       {content}
     </div>
   );
