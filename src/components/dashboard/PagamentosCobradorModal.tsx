@@ -372,7 +372,7 @@ const PagamentosCobradorModal: React.FC<{
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-xl">
+      <div className="flex max-h-[94vh] w-full max-w-[min(96vw,1600px)] flex-col overflow-hidden rounded-2xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-xl">
         {/* Cabecalho */}
         <div className="flex items-start justify-between gap-3 border-b border-gray-200 dark:border-dark-border px-5 py-3">
           <div>
