@@ -1936,7 +1936,7 @@ const CollectorsSummary: React.FC<{
             // Tabela: as mesmas perguntas da Visao geral, uma coluna cada; o
             // detalhe vai na linha de baixo da celula. Antes eram 15 colunas.
             <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border overflow-x-auto">
-              <table className="w-full text-sm">
+              <table className="w-full text-sm [&_td.text-center>*:nth-child(2)]:mt-1">
                 <thead>
                   <tr className="text-[10px] font-bold text-gray-600 dark:text-dark-text-secondary uppercase tracking-wider">
                     <th className="px-3 py-1.5 bg-gray-50 dark:bg-dark-bg/50" />
@@ -2194,13 +2194,14 @@ const CollectorsSummary: React.FC<{
                         {(row.clientesAtendidos > 0 ||
                           atendimentos === null ||
                           atendimentosErro) && (
-                          <div className="whitespace-pre-line text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary">
-                            {/* "93 conversaram" em duas linhas, sempre: numero
-                                em cima, palavra embaixo (coluna estreita). */}
+                          <div className="whitespace-nowrap text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary">
+                            {/* "93 conversaram" numa linha so, mesmo tamanho
+                                das outras linhas pequenas, com um respiro
+                                abaixo do numero (16/12). */}
                             {atendimentosSub(
                               row.clientesConversaram,
                               ehExterno(row.type),
-                            ).replace(" ", "\n")}
+                            )}
                           </div>
                         )}
                       </td>

@@ -421,7 +421,7 @@ const ResumoPorLoja: React.FC<{
         </div>
       ) : (
         <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border overflow-x-auto">
-          <table className="w-full text-sm">
+          <table className="w-full text-sm [&_td.text-center>*:nth-child(2)]:mt-1">
             <thead>
               <tr className="border-b border-gray-200 dark:border-dark-border/40 text-[10px] font-bold text-gray-600 dark:text-dark-text-secondary uppercase tracking-wider bg-gray-50 dark:bg-dark-bg/50">
                 <th className="px-2 py-2.5 text-center">#</th>
