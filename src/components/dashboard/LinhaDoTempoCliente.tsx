@@ -106,6 +106,13 @@ const MOTIVO_CARTEIRA_AUTOMATICO: Record<string, string> = {
   quitado: "cliente quitado — sai da carteira dias depois de quitar",
 };
 
+// Correcoes de carteira feitas direto no banco (SQL aprovado pela gestao),
+// sem usuario gravado. 11/12/2026: cobradora inativada por engano, 1.179
+// clientes devolvidos.
+const MOTIVO_CARTEIRA_CORRECAO: Record<string, string> = {
+  correcao_inativacao_engano: "correção: inativação por engano",
+};
+
 type CarteiraRow = Database["public"]["Tables"]["atribuicoes_historico"]["Row"];
 type RecebimentoRow =
   Database["public"]["Tables"]["recebimentos_historico"]["Row"];
@@ -704,6 +711,10 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
       // Movimentos que o proprio sistema faz (gatilhos/rotinas do banco).
       const automatico = MOTIVO_CARTEIRA_AUTOMATICO[motivo];
       if (automatico) titulo = `${titulo} (${automatico})`;
+      // Correcoes feitas direto no banco, a pedido da gestao: nao sao regra
+      // automatica nem tem usuario gravado.
+      const correcao = MOTIVO_CARTEIRA_CORRECAO[motivo];
+      if (correcao) titulo = `${titulo} (${correcao})`;
       lista.push({
         chave: `carteira-${row.id}`,
         ordem: instante(row.assigned_at),
@@ -715,6 +726,8 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
           ? quem && motivo === "cobrador_inativado"
             ? `automático do sistema, quando ${quem} inativou o cobrador`
             : "automático do sistema"
+          : correcao
+            ? (quem ?? "correção feita direto no banco, a pedido da gestão")
           : (quem ??
             (motivo.endsWith("sem_registro")
               ? "sem registro de quem fez (caminho antigo)"
