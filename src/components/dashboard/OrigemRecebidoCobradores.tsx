@@ -26,7 +26,14 @@ export interface OrigemCobradorLinha {
   aguardando: { qtd: number; valor: number };
 }
 
-type Chave = "name" | "app" | "atribuido" | "conta" | "semEle" | "pct";
+type Chave =
+  | "name"
+  | "app"
+  | "atribuido"
+  | "conta"
+  | "semEle"
+  | "total"
+  | "pct";
 
 const fmtValor = (n: number) => formatCurrency(n, false);
 const plural = (n: number, um: string, varios: string) =>
@@ -110,6 +117,8 @@ const OrigemRecebidoCobradores: React.FC<{
           return c.atribuido;
         case "semEle":
           return c.semEleValor;
+        case "total":
+          return c.total;
         case "pct":
           return c.pct ?? -1;
         default:
@@ -243,11 +252,20 @@ const OrigemRecebidoCobradores: React.FC<{
                 A loja recebeu sem ele
               </SortTh>
               <SortTh
+                active={chave === "total"}
+                dir={dir}
+                onClick={() => ordenar("total")}
+                className={th}
+                title="Total recebido: o que conta para ele + o que a loja recebeu sem ele"
+              >
+                Total recebido
+              </SortTh>
+              <SortTh
                 active={chave === "pct"}
                 dir={dir}
                 onClick={() => ordenar("pct")}
                 className={th}
-                title="Do dinheiro que entrou dos clientes dele, quanto passou por ele"
+                title="Do total recebido, quanto passou por ele (conta para ele ÷ total recebido)"
               >
                 Passou por ele
               </SortTh>
@@ -324,6 +342,18 @@ const OrigemRecebidoCobradores: React.FC<{
                     </span>
                   )}
                 </td>
+                <td
+                  className="px-3 py-2.5 text-center tabular-nums"
+                  title={
+                    carregando || semEleCarregando || erro
+                      ? undefined
+                      : fmtValor(c.total)
+                  }
+                >
+                  <span className="font-bold text-gray-900 dark:text-dark-text">
+                    {erro ? "—" : v(c.total, carregando || semEleCarregando)}
+                  </span>
+                </td>
                 <td className="px-3 py-2.5 text-center tabular-nums">
                   {carregando || semEleCarregando || erro ? (
                     <span className="text-gray-400">…</span>
@@ -347,7 +377,7 @@ const OrigemRecebidoCobradores: React.FC<{
             {ordenadas.length === 0 && (
               <tr>
                 <td
-                  colSpan={7}
+                  colSpan={8}
                   className="px-6 py-12 text-center text-sm text-gray-400 dark:text-dark-text-secondary"
                 >
                   Nenhum cobrador encontrado para esse filtro.
@@ -395,6 +425,16 @@ const OrigemRecebidoCobradores: React.FC<{
                       {plural(total.semEleClientes, "cliente", "clientes")}
                     </span>
                   )}
+                </td>
+                <td
+                  className="px-3 py-2.5 text-center tabular-nums"
+                  title={
+                    carregando || semEleCarregando || erro
+                      ? undefined
+                      : fmtValor(total.total)
+                  }
+                >
+                  {erro ? "—" : v(total.total, carregando || semEleCarregando)}
                 </td>
                 <td className="px-3 py-2.5 text-center tabular-nums">
                   {carregando ||
