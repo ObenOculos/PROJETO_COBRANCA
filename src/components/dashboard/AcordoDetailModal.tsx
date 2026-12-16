@@ -54,6 +54,13 @@ const STATUS_COLOR: Record<string, string> = {
   quebrado: "bg-red-50 text-red-600 border-red-100",
 };
 
+// Atalhos do motivo da troca de crédito (16/12): preenchem o campo, que
+// continua obrigatório e editável.
+const MOTIVOS_TROCA_CREDITO = [
+  "Responsável negociou",
+  "Lançado no nome errado",
+] as const;
+
 const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   acordoId,
   onClose,
@@ -205,10 +212,21 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     return lista;
   };
 
+  // Troca de crédito como etapa do próprio modal (16/12, pedido do usuário:
+  // nada de modal empilhado). Guarda a rolagem das parcelas para voltar no
+  // mesmo ponto.
+  const corpoRef = useRef<HTMLDivElement>(null);
+  const rolagemAntesDaTroca = useRef<number | null>(null);
   const abrirTroca = (pg: AcordoPagamento) => {
+    rolagemAntesDaTroca.current = corpoRef.current?.scrollTop ?? 0;
     setTrocandoId(pg.id);
     setTrocaPara(null);
     setTrocaMotivo("");
+    setError("");
+    corpoRef.current?.scrollTo({ top: 0 });
+  };
+  const fecharTroca = () => {
+    setTrocandoId(null);
     setError("");
   };
 
@@ -404,6 +422,22 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const dataBr = (d: string) =>
     new Date(d + "T00:00:00").toLocaleDateString("pt-BR");
 
+  // Etapa "para quem conta": o pagamento escolhido e a parcela dele.
+  const pgTroca = trocandoId
+    ? pagamentos.find((pg) => pg.id === trocandoId)
+    : undefined;
+  const linhaTroca = pgTroca
+    ? linhasParcelas.find((l) => l.parcela.id === pgTroca.acordoParcelaId)
+    : undefined;
+  // Volta da etapa: parcelas na mesma rolagem (depois de recarregar, se
+  // a troca foi confirmada).
+  useEffect(() => {
+    if (trocandoId || loading || rolagemAntesDaTroca.current === null) return;
+    const topo = rolagemAntesDaTroca.current;
+    rolagemAntesDaTroca.current = null;
+    requestAnimationFrame(() => corpoRef.current?.scrollTo({ top: topo }));
+  }, [trocandoId, loading]);
+
   // Formulário de cancelamento abre no fim da rolagem: leva até ele.
   const cancelFormRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -526,13 +560,82 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
           </div>
         </div>
 
-        <div className="p-6 space-y-5 overflow-y-auto minimal-scrollbar">
+        <div
+          ref={corpoRef}
+          className="p-6 space-y-5 overflow-y-auto minimal-scrollbar"
+        >
           {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
           <AvisoTopo mensagem={error} onFechar={() => setError("")} />
 
           {loading ? (
             <div className="flex justify-center py-10">
               <div className="w-8 h-8 border-2 border-indigo-200 border-t-indigo-600 rounded-full animate-spin" />
+            </div>
+          ) : acordo && pgTroca ? (
+            // Etapa "para quem conta" (16/12): ocupa o corpo do modal.
+            <div className="space-y-4">
+              <p className="text-sm font-bold text-gray-900 dark:text-dark-text">
+                Para quem conta este pagamento
+              </p>
+              <div className="p-3 rounded-xl border border-gray-200 dark:border-dark-border bg-gray-50 dark:bg-dark-bg-secondary space-y-1">
+                <p className="text-sm text-gray-800 dark:text-dark-text">
+                  {linhaTroca
+                    ? `Parcela #${linhaTroca.parcela.numero}${linhaTroca.parcela.numero === 1 ? " (entrada)" : ""} · `
+                    : ""}
+                  <strong className="tabular-nums">
+                    {formatCurrency(pgTroca.valorPago)}
+                  </strong>
+                  {" · "}
+                  {dataBr(pgTroca.dataPagamento)}
+                </p>
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  Hoje conta para{" "}
+                  <strong className="text-gray-700 dark:text-dark-text">
+                    {nomeUsuario(pgTroca.collectorId)}
+                  </strong>
+                  {pgTroca.registradoPorId &&
+                    pgTroca.registradoPorId !== pgTroca.collectorId &&
+                    ` · registrado por ${nomeUsuario(pgTroca.registradoPorId)}`}
+                </p>
+              </div>
+              <EscolhaCreditoAcordo
+                titulo="Passa a contar para:"
+                opcoes={opcoesTroca(pgTroca)}
+                escolhido={trocaPara}
+                onEscolher={setTrocaPara}
+              />
+              <div className="space-y-2">
+                <p className="text-xs font-bold text-gray-400">
+                  Motivo (obrigatório)
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  {MOTIVOS_TROCA_CREDITO.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setTrocaMotivo(m)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                        trocaMotivo === m
+                          ? "border-teal-500 bg-teal-50 text-teal-700 dark:bg-teal-900/20 dark:text-teal-300"
+                          : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                      }`}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={trocaMotivo}
+                  onChange={(e) => setTrocaMotivo(e.target.value)}
+                  placeholder="Ou escreva o motivo"
+                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                />
+              </div>
+              <p className="text-[11px] text-gray-400">
+                Muda só para quem o pagamento conta (desempenho e meta). Valor
+                e data não mudam; a troca fica registrada.
+              </p>
             </div>
           ) : acordo ? (
             <>
@@ -724,7 +827,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                           {nomeUsuario(pg.collectorId)}
                                         </strong>
                                       </span>
-                                      {opcoes.length > 0 && trocandoId !== pg.id && (
+                                      {opcoes.length > 0 && (
                                         <button
                                           type="button"
                                           onClick={() => abrirTroca(pg)}
@@ -734,51 +837,6 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                         </button>
                                       )}
                                     </div>
-                                    {trocandoId === pg.id && (
-                                      <div className="space-y-2">
-                                        <EscolhaCreditoAcordo
-                                          titulo="Passa a contar para:"
-                                          opcoes={opcoes}
-                                          escolhido={trocaPara}
-                                          onEscolher={setTrocaPara}
-                                        />
-                                        <input
-                                          type="text"
-                                          value={trocaMotivo}
-                                          onChange={(e) =>
-                                            setTrocaMotivo(e.target.value)
-                                          }
-                                          placeholder="Motivo da troca (obrigatório)"
-                                          className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                                        />
-                                        <p className="text-[11px] text-gray-400">
-                                          Muda só para quem o pagamento conta
-                                          (desempenho e meta). Valor e data
-                                          não mudam; a troca fica registrada.
-                                        </p>
-                                        <div className="flex justify-end gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => setTrocandoId(null)}
-                                            className="px-3 py-2 text-gray-500 text-xs font-bold"
-                                          >
-                                            Cancelar
-                                          </button>
-                                          <button
-                                            type="button"
-                                            onClick={confirmarTroca}
-                                            disabled={
-                                              saving ||
-                                              !trocaPara ||
-                                              !trocaMotivo.trim()
-                                            }
-                                            className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50"
-                                          >
-                                            Confirmar troca
-                                          </button>
-                                        </div>
-                                      </div>
-                                    )}
                                   </div>
                                 );
                               })}
@@ -1020,6 +1078,28 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
             sempre à vista, sem rolar até o fim. Com o formulário aberto,
             vira Voltar (fecha o formulário) + Confirmar cancelamento. */}
         <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-4 border-t border-gray-100 dark:border-dark-border shrink-0 flex items-center gap-2 bg-white dark:bg-dark-bg">
+          {pgTroca && !loading ? (
+            // Etapa da troca: Voltar (às parcelas) + Confirmar troca.
+            <>
+              <button
+                type="button"
+                onClick={fecharTroca}
+                disabled={saving}
+                className="flex-1 px-4 py-3 border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-gray-50 transition-all disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+              >
+                Voltar
+              </button>
+              <button
+                type="button"
+                onClick={confirmarTroca}
+                disabled={saving || !trocaPara || !trocaMotivo.trim()}
+                className="flex-[2] px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-all disabled:opacity-50"
+              >
+                {saving ? "Salvando..." : "Confirmar troca"}
+              </button>
+            </>
+          ) : (
+          <>
           <button
             type="button"
             onClick={showCancelForm ? fecharCancelamento : onClose}
@@ -1050,6 +1130,8 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                 Cancelar acordo
               </button>
             ))}
+          </>
+          )}
         </div>
       </div>
     </div>
