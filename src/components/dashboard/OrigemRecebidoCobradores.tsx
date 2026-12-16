@@ -1,16 +1,27 @@
-import React, { useMemo, useState } from "react";
-import { Info } from "lucide-react";
+import React, { Fragment, useMemo, useState } from "react";
+import { ChevronDown, ChevronUp, Info } from "lucide-react";
 import SortTh from "../common/SortTh";
 import { formatCurrency, formatValorCurto } from "../../utils/formatters";
 import { USER_TYPE_LABELS } from "../../config/profiles";
 import { UserType } from "../../types";
-import { SemEleCobrador } from "../../filters/origemRecebido";
+import {
+  FAIXAS_RECEBIMENTO,
+  PorFaixa,
+  ROTULO_FAIXA_RECEBIMENTO,
+  SemEleCobrador,
+  somaAtrasado,
+} from "../../filters/origemRecebido";
+import { FAIXA_ACORDO, FAIXA_OUTROS } from "../../filters/metasCobranca";
 
-// Item 145, etapa 1: "De onde veio o recebido", uma linha por cobrador.
+// Item 145: "De onde veio o recebido", uma linha por cobrador.
 // Compara o que passou por ele (app + pago na loja atribuido pelo gestor) com
 // o que a loja recebeu de clientes dele sem nenhum registro dele. A conta do
-// "sem ele" e de filters/origemRecebido; app e atribuido vem das mesmas
-// somas do card Desempenho (CollectorsSummary).
+// "sem ele" e das faixas e de filters/origemRecebido; app e atribuido vem das
+// mesmas somas do card Desempenho (CollectorsSummary).
+// 16/12: clicar em "Conta para ele" ou "A loja recebeu sem ele" abre, embaixo
+// do cobrador, os dois lados por faixa de atraso do cliente no inicio do
+// periodo (regra das metas). "Passou por ele" conta so dinheiro de cliente
+// atrasado (decisao do usuario: em dia nao e trabalho de cobranca).
 
 export interface OrigemCobradorLinha {
   id: string;
@@ -39,29 +50,124 @@ const fmtValor = (n: number) => formatCurrency(n, false);
 const plural = (n: number, um: string, varios: string) =>
   `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
 
-/** Barra: verde = app, verde claro = atribuido, cinza = loja sem ele. */
-const Barra: React.FC<{ app: number; atribuido: number; semEle: number }> = ({
-  app,
-  atribuido,
+/** Cor de cada faixa: em dia neutro; atraso numa rampa de um tom so, do
+ * mais novo (claro) ao mais antigo (escuro); acordo a parte. */
+const COR_FAIXA: Record<number, string> = {
+  1: "bg-sky-300 dark:bg-sky-700",
+  2: "bg-sky-500",
+  3: "bg-sky-700 dark:bg-sky-400",
+  4: "bg-sky-900 dark:bg-sky-200",
+  [FAIXA_ACORDO]: "bg-violet-400",
+  [FAIXA_OUTROS]: "bg-gray-300 dark:bg-gray-600",
+};
+
+/** Barra do "Passou por ele": verde = o que passou por ele, cinza = loja sem
+ * ele, so de cliente atrasado. */
+const BarraPassou: React.FC<{ dele: number; semEle: number }> = ({
+  dele,
   semEle,
 }) => {
-  const t = Math.max(app, 0) + Math.max(atribuido, 0) + semEle;
+  const t = Math.max(dele, 0) + Math.max(semEle, 0);
   if (t <= 0) return null;
-  const w = (n: number) => `${(Math.max(n, 0) / t) * 100}%`;
   return (
     <div
       className="mx-auto mt-1 flex h-2 w-24 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border"
-      title={`App: ${fmtValor(app)} · Pago na loja atribuído: ${fmtValor(atribuido)} · Loja sem ele: ${fmtValor(semEle)}`}
+      title={`Cliente atrasado — passou por ele: ${fmtValor(dele)} · loja sem ele: ${fmtValor(semEle)}`}
     >
-      <div className="h-full bg-green-500" style={{ width: w(app) }} />
       <div
-        className="h-full bg-green-300 dark:bg-green-700"
-        style={{ width: w(atribuido) }}
+        className="h-full bg-green-500"
+        style={{ width: `${(Math.max(dele, 0) / t) * 100}%` }}
       />
       <div
         className="h-full bg-gray-400 dark:bg-gray-500"
-        style={{ width: w(semEle) }}
+        style={{ width: `${(Math.max(semEle, 0) / t) * 100}%` }}
       />
+    </div>
+  );
+};
+
+/** Um lado da linha expandida: total, barra dividida por faixa e legenda. */
+const LadoFaixas: React.FC<{
+  titulo: string;
+  total: number;
+  faixas: PorFaixa | undefined;
+  /** "Sem ele" nao tem acordo (acordo e sempre registro do cobrador). */
+  semAcordo?: boolean;
+  carregando: boolean;
+}> = ({ titulo, total, faixas, semAcordo = false, carregando }) => {
+  const lista = FAIXAS_RECEBIMENTO.filter(
+    (f) => !(semAcordo && f === FAIXA_ACORDO),
+  );
+  const soma = lista.reduce((s, f) => s + Math.max(faixas?.[f] ?? 0, 0), 0);
+  return (
+    <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600 dark:text-dark-text-secondary">
+          {titulo}
+        </span>
+        <span
+          className="text-base font-bold tabular-nums text-gray-900 dark:text-dark-text"
+          title={fmtValor(total)}
+        >
+          {carregando ? "…" : formatValorCurto(total)}
+        </span>
+      </div>
+      {carregando ? (
+        <div className="mt-2 h-3 rounded-full bg-gray-200 dark:bg-dark-border animate-pulse" />
+      ) : soma <= 0 ? (
+        <div className="mt-2 text-[11px] text-gray-400">Nada no período.</div>
+      ) : (
+        <>
+          <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border">
+            {lista.map((f) => {
+              const v = Math.max(faixas?.[f] ?? 0, 0);
+              if (v <= 0) return null;
+              return (
+                <div
+                  key={f}
+                  className={`h-full ${COR_FAIXA[f]}`}
+                  style={{ width: `${(v / soma) * 100}%` }}
+                  title={`${ROTULO_FAIXA_RECEBIMENTO[f]}: ${fmtValor(v)}`}
+                />
+              );
+            })}
+          </div>
+          <ul className="mt-2 space-y-0.5">
+            {lista.map((f) => {
+              const v = Math.max(faixas?.[f] ?? 0, 0);
+              return (
+                <li
+                  key={f}
+                  className={`flex items-center gap-2 text-[11px] ${
+                    f === FAIXA_OUTROS
+                      ? "mt-1 border-t border-dashed border-gray-200 dark:border-dark-border pt-1"
+                      : ""
+                  } ${v > 0 ? "text-gray-700 dark:text-dark-text" : "text-gray-400"}`}
+                >
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${COR_FAIXA[f]}`}
+                  />
+                  <span className="flex-1">
+                    {ROTULO_FAIXA_RECEBIMENTO[f]}
+                    {f === FAIXA_OUTROS && (
+                      <span className="text-gray-400"> · fora do %</span>
+                    )}
+                  </span>
+                  <span
+                    className="font-semibold tabular-nums"
+                    title={fmtValor(v)}
+                  >
+                    {formatValorCurto(v)}
+                  </span>
+                  <span className="w-9 text-right tabular-nums text-gray-400">
+                    {soma > 0 ? `${Math.round((v / soma) * 100)}%` : ""}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
     </div>
   );
 };
@@ -70,12 +176,15 @@ const OrigemRecebidoCobradores: React.FC<{
   linhas: OrigemCobradorLinha[];
   /** null = carregando. */
   semEle: Map<string, SemEleCobrador> | null;
+  /** Conta para ele por faixa (null = carregando). */
+  contaFaixas: Map<string, PorFaixa> | null;
   erro?: string | null;
   /** App e atribuido ainda carregando. */
   carregando?: boolean;
-}> = ({ linhas, semEle, erro, carregando = false }) => {
+}> = ({ linhas, semEle, contaFaixas, erro, carregando = false }) => {
   const [chave, setChave] = useState<Chave>("conta");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
+  const [aberto, setAberto] = useState<string | null>(null);
   const ordenar = (k: Chave) => {
     if (k === chave) setDir((d) => (d === "desc" ? "asc" : "desc"));
     else {
@@ -83,8 +192,18 @@ const OrigemRecebidoCobradores: React.FC<{
       setDir(k === "name" ? "asc" : "desc");
     }
   };
+  const alternar = (id: string) => setAberto((a) => (a === id ? null : id));
 
   const semEleCarregando = semEle === null && !erro;
+  const faixasCarregando = contaFaixas === null;
+  /** O % precisa das duas faixas (conta e sem ele). */
+  const pctCarregando = semEleCarregando || faixasCarregando;
+
+  const pctDe = (dele: number, semEleAtr: number): number | null => {
+    const t = Math.max(dele, 0) + Math.max(semEleAtr, 0);
+    return t > 0 ? Math.max(dele, 0) / t : null;
+  };
+
   const contas = useMemo(
     () =>
       linhas.map((l) => {
@@ -92,18 +211,24 @@ const OrigemRecebidoCobradores: React.FC<{
         const conta = app + l.atribuido;
         const s = semEle?.get(l.id);
         const semEleValor = s?.valor ?? 0;
-        const total = Math.max(conta, 0) + semEleValor;
+        const faixasConta = contaFaixas?.get(l.id);
+        const contaAtrasado = somaAtrasado(faixasConta);
+        const semEleAtrasado = somaAtrasado(s?.porFaixa);
         return {
           ...l,
           app,
           conta,
           semEleValor,
           semEleClientes: s?.clientes ?? 0,
-          total,
-          pct: total > 0 ? Math.max(conta, 0) / total : null,
+          total: Math.max(conta, 0) + semEleValor,
+          faixasConta,
+          faixasSemEle: s?.porFaixa,
+          contaAtrasado,
+          semEleAtrasado,
+          pct: pctDe(contaAtrasado, semEleAtrasado),
         };
       }),
-    [linhas, semEle],
+    [linhas, semEle, contaFaixas],
   );
 
   const ordenadas = useMemo(() => {
@@ -138,30 +263,29 @@ const OrigemRecebidoCobradores: React.FC<{
 
   const total = useMemo(() => {
     const t = {
-      direto: 0,
-      acordo: 0,
       app: 0,
       atribuido: 0,
       aguardandoQtd: 0,
       conta: 0,
       semEleValor: 0,
       semEleClientes: 0,
+      contaAtrasado: 0,
+      semEleAtrasado: 0,
     };
     contas.forEach((c) => {
-      t.direto += c.direto;
-      t.acordo += c.acordo;
       t.app += c.app;
       t.atribuido += c.atribuido;
       t.aguardandoQtd += c.aguardando.qtd;
       t.conta += c.conta;
       t.semEleValor += c.semEleValor;
       t.semEleClientes += c.semEleClientes;
+      t.contaAtrasado += c.contaAtrasado;
+      t.semEleAtrasado += c.semEleAtrasado;
     });
-    const soma = Math.max(t.conta, 0) + t.semEleValor;
     return {
       ...t,
-      total: soma,
-      pct: soma > 0 ? Math.max(t.conta, 0) / soma : null,
+      total: Math.max(t.conta, 0) + t.semEleValor,
+      pct: pctDe(t.contaAtrasado, t.semEleAtrasado),
     };
   }, [contas]);
 
@@ -172,25 +296,20 @@ const OrigemRecebidoCobradores: React.FC<{
     "px-3 py-2.5 text-center whitespace-nowrap bg-gray-50 dark:bg-dark-bg";
   const sub =
     "block text-[11px] font-normal text-gray-500 dark:text-dark-text-secondary";
+  /** Celula clicavel (abre as faixas): sublinhado pontilhado no hover. */
+  const botaoCelula =
+    "inline-flex flex-col items-center rounded-md px-2 py-0.5 hover:bg-blue-50 dark:hover:bg-blue-900/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400";
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-green-500" /> recebeu pelo
-          app
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-green-300 dark:bg-green-700" />{" "}
-          pago na loja atribuído pelo gestor
-        </span>
-        <span className="flex items-center gap-1.5">
-          <span className="h-2 w-2 rounded-full bg-gray-400" /> a loja recebeu
-          sem ele
+        <span>
+          Clique em <strong>Conta para ele</strong> ou{" "}
+          <strong>A loja recebeu sem ele</strong> para ver por faixa de atraso.
         </span>
         <span
           className="ml-auto inline-flex items-center gap-1"
-          title="“Sem ele”: o que o ERP baixou de clientes que eram da carteira do cobrador no dia do pagamento, sem pagamento no app nem atribuição do mesmo cliente. Registro num mês e baixa no vizinho (até 45 dias) não conta, como na Conferência."
+          title="“Sem ele”: o que o ERP baixou de clientes que eram da carteira do cobrador no dia do pagamento, sem pagamento no app nem atribuição do mesmo cliente (registro num mês e baixa no vizinho, até 45 dias, não conta). Faixa = atraso mais antigo do cliente no início do período, como nas Metas. “Passou por ele” conta só cliente atrasado."
         >
           <Info className="h-3.5 w-3.5" /> como é contado
         </span>
@@ -265,115 +384,178 @@ const OrigemRecebidoCobradores: React.FC<{
                 dir={dir}
                 onClick={() => ordenar("pct")}
                 className={th}
-                title="Do total recebido, quanto passou por ele (conta para ele ÷ total recebido)"
+                title="Só cliente atrasado: do dinheiro que entrou de cliente atrasado, quanto passou por ele. Cliente em dia pagando na loja não entra."
               >
                 Passou por ele
               </SortTh>
             </tr>
           </thead>
           <tbody>
-            {ordenadas.map((c, i) => (
-              <tr
-                key={c.id}
-                className="border-b border-gray-100 dark:border-dark-border even:bg-gray-50 dark:even:bg-dark-bg"
-              >
-                <td className="px-2 py-2.5 text-center text-[11px] text-gray-400">
-                  {i + 1}
-                </td>
-                <td className="px-3 py-2.5">
-                  <div className="font-semibold text-gray-900 dark:text-dark-text whitespace-nowrap">
-                    {c.name}
-                  </div>
-                  <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
-                    {USER_TYPE_LABELS[c.type]}
-                  </div>
-                </td>
-                <td
-                  className="px-3 py-2.5 text-center tabular-nums border-l border-gray-200 dark:border-dark-border"
-                  title={carregando ? undefined : fmtValor(c.app)}
-                >
-                  <span className="font-semibold text-gray-900 dark:text-dark-text">
-                    {v(c.app)}
-                  </span>
-                  {!carregando && c.acordo > 0.01 && (
-                    <span className={sub}>
-                      {formatValorCurto(c.acordo)} de acordo
-                    </span>
-                  )}
-                </td>
-                <td
-                  className="px-3 py-2.5 text-center tabular-nums"
-                  title={carregando ? undefined : fmtValor(c.atribuido)}
-                >
-                  <span className="font-semibold text-gray-900 dark:text-dark-text">
-                    {v(c.atribuido)}
-                  </span>
-                  {c.aguardando.qtd > 0 && (
-                    <span
-                      className="block text-[11px] font-semibold text-amber-700 dark:text-amber-400"
-                      title={`${fmtValor(c.aguardando.valor)} em pedidos aguardando sua decisão (Correções > Pagos na loja). Não somam até aprovar.`}
+            {ordenadas.map((c, i) => {
+              const estaAberto = aberto === c.id;
+              const Seta = estaAberto ? ChevronUp : ChevronDown;
+              return (
+                <Fragment key={c.id}>
+                  <tr
+                    className={`border-b border-gray-100 dark:border-dark-border ${
+                      estaAberto
+                        ? "bg-blue-50/60 dark:bg-blue-900/10"
+                        : "even:bg-gray-50 dark:even:bg-dark-bg"
+                    }`}
+                  >
+                    <td className="px-2 py-2.5 text-center text-[11px] text-gray-400">
+                      {i + 1}
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <div className="font-semibold text-gray-900 dark:text-dark-text whitespace-nowrap">
+                        {c.name}
+                      </div>
+                      <div className="text-[10px] text-gray-400 dark:text-dark-text-secondary">
+                        {USER_TYPE_LABELS[c.type]}
+                      </div>
+                    </td>
+                    <td
+                      className="px-3 py-2.5 text-center tabular-nums border-l border-gray-200 dark:border-dark-border"
+                      title={carregando ? undefined : fmtValor(c.app)}
                     >
-                      {plural(
-                        c.aguardando.qtd,
-                        "pedido aguardando",
-                        "pedidos aguardando",
-                      )}
-                    </span>
-                  )}
-                </td>
-                <td
-                  className="px-3 py-2.5 text-center tabular-nums"
-                  title={carregando ? undefined : fmtValor(c.conta)}
-                >
-                  <span className="text-base font-extrabold text-gray-900 dark:text-dark-text">
-                    {v(c.conta)}
-                  </span>
-                </td>
-                <td
-                  className="px-3 py-2.5 text-center tabular-nums border-l border-gray-200 dark:border-dark-border"
-                  title={semEleCarregando ? undefined : fmtValor(c.semEleValor)}
-                >
-                  <span className="font-semibold text-gray-600 dark:text-dark-text-secondary">
-                    {erro ? "—" : v(c.semEleValor, semEleCarregando)}
-                  </span>
-                  {!semEleCarregando && c.semEleClientes > 0 && (
-                    <span className={sub}>
-                      {plural(c.semEleClientes, "cliente", "clientes")}
-                    </span>
-                  )}
-                </td>
-                <td
-                  className="px-3 py-2.5 text-center tabular-nums"
-                  title={
-                    carregando || semEleCarregando || erro
-                      ? undefined
-                      : fmtValor(c.total)
-                  }
-                >
-                  <span className="font-bold text-gray-900 dark:text-dark-text">
-                    {erro ? "—" : v(c.total, carregando || semEleCarregando)}
-                  </span>
-                </td>
-                <td className="px-3 py-2.5 text-center tabular-nums">
-                  {carregando || semEleCarregando || erro ? (
-                    <span className="text-gray-400">…</span>
-                  ) : c.pct === null ? (
-                    <span className="text-gray-400">—</span>
-                  ) : (
-                    <>
                       <span className="font-semibold text-gray-900 dark:text-dark-text">
-                        {Math.round(c.pct * 100)}%
+                        {v(c.app)}
                       </span>
-                      <Barra
-                        app={c.app}
-                        atribuido={c.atribuido}
-                        semEle={c.semEleValor}
-                      />
-                    </>
+                      {!carregando && c.acordo > 0.01 && (
+                        <span className={sub}>
+                          {formatValorCurto(c.acordo)} de acordo
+                        </span>
+                      )}
+                    </td>
+                    <td
+                      className="px-3 py-2.5 text-center tabular-nums"
+                      title={carregando ? undefined : fmtValor(c.atribuido)}
+                    >
+                      <span className="font-semibold text-gray-900 dark:text-dark-text">
+                        {v(c.atribuido)}
+                      </span>
+                      {c.aguardando.qtd > 0 && (
+                        <span
+                          className="block text-[11px] font-semibold text-amber-700 dark:text-amber-400"
+                          title={`${fmtValor(c.aguardando.valor)} em pedidos aguardando sua decisão (Correções > Pagos na loja). Não somam até aprovar.`}
+                        >
+                          {plural(
+                            c.aguardando.qtd,
+                            "pedido aguardando",
+                            "pedidos aguardando",
+                          )}
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2 text-center tabular-nums">
+                      <button
+                        type="button"
+                        onClick={() => alternar(c.id)}
+                        aria-expanded={estaAberto}
+                        className={botaoCelula}
+                        title={
+                          carregando
+                            ? undefined
+                            : `${fmtValor(c.conta)} · clique para ver por faixa`
+                        }
+                      >
+                        <span className="inline-flex items-center gap-1 text-base font-extrabold text-gray-900 dark:text-dark-text">
+                          {v(c.conta)}
+                          <Seta className="h-3.5 w-3.5 text-gray-400" />
+                        </span>
+                      </button>
+                    </td>
+                    <td className="px-3 py-2 text-center tabular-nums border-l border-gray-200 dark:border-dark-border">
+                      <button
+                        type="button"
+                        onClick={() => alternar(c.id)}
+                        aria-expanded={estaAberto}
+                        className={botaoCelula}
+                        title={
+                          semEleCarregando
+                            ? undefined
+                            : `${fmtValor(c.semEleValor)} · clique para ver por faixa`
+                        }
+                      >
+                        <span className="inline-flex items-center gap-1 font-semibold text-gray-600 dark:text-dark-text-secondary">
+                          {erro ? "—" : v(c.semEleValor, semEleCarregando)}
+                          <Seta className="h-3.5 w-3.5 text-gray-400" />
+                        </span>
+                        {!semEleCarregando && c.semEleClientes > 0 && (
+                          <span className={sub}>
+                            {plural(c.semEleClientes, "cliente", "clientes")}
+                          </span>
+                        )}
+                      </button>
+                    </td>
+                    <td
+                      className="px-3 py-2.5 text-center tabular-nums"
+                      title={
+                        carregando || semEleCarregando || erro
+                          ? undefined
+                          : fmtValor(c.total)
+                      }
+                    >
+                      <span className="font-bold text-gray-900 dark:text-dark-text">
+                        {erro
+                          ? "—"
+                          : v(c.total, carregando || semEleCarregando)}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-center tabular-nums">
+                      {erro ? (
+                        <span className="text-gray-400">—</span>
+                      ) : pctCarregando ? (
+                        <span className="text-gray-400">…</span>
+                      ) : c.pct === null ? (
+                        <span
+                          className="text-gray-400"
+                          title="Nenhum dinheiro de cliente atrasado no período"
+                        >
+                          —
+                        </span>
+                      ) : (
+                        <>
+                          <span className="font-semibold text-gray-900 dark:text-dark-text">
+                            {Math.round(c.pct * 100)}%
+                          </span>
+                          <BarraPassou
+                            dele={c.contaAtrasado}
+                            semEle={c.semEleAtrasado}
+                          />
+                        </>
+                      )}
+                    </td>
+                  </tr>
+                  {estaAberto && (
+                    <tr className="border-b border-gray-200 dark:border-dark-border bg-blue-50/40 dark:bg-blue-900/10">
+                      <td />
+                      <td colSpan={7} className="px-3 pb-4 pt-2">
+                        <div className="mb-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                          Por faixa de atraso do cliente no início do período (a
+                          mesma das Metas contra o atraso).
+                        </div>
+                        <div className="grid gap-6 md:grid-cols-2">
+                          <LadoFaixas
+                            titulo="Conta para ele"
+                            total={c.conta}
+                            faixas={c.faixasConta}
+                            carregando={carregando || faixasCarregando}
+                          />
+                          <LadoFaixas
+                            titulo="A loja recebeu sem ele"
+                            total={c.semEleValor}
+                            faixas={c.faixasSemEle}
+                            semAcordo
+                            carregando={semEleCarregando}
+                          />
+                        </div>
+                      </td>
+                    </tr>
                   )}
-                </td>
-              </tr>
-            ))}
+                </Fragment>
+              );
+            })}
             {ordenadas.length === 0 && (
               <tr>
                 <td
@@ -437,18 +619,16 @@ const OrigemRecebidoCobradores: React.FC<{
                   {erro ? "—" : v(total.total, carregando || semEleCarregando)}
                 </td>
                 <td className="px-3 py-2.5 text-center tabular-nums">
-                  {carregando ||
-                  semEleCarregando ||
-                  erro ||
-                  total.pct === null ? (
-                    <span className="text-gray-400">…</span>
+                  {erro || pctCarregando || total.pct === null ? (
+                    <span className="text-gray-400">
+                      {pctCarregando && !erro ? "…" : "—"}
+                    </span>
                   ) : (
                     <>
                       {Math.round(total.pct * 100)}%
-                      <Barra
-                        app={total.app}
-                        atribuido={total.atribuido}
-                        semEle={total.semEleValor}
+                      <BarraPassou
+                        dele={total.contaAtrasado}
+                        semEle={total.semEleAtrasado}
                       />
                     </>
                   )}

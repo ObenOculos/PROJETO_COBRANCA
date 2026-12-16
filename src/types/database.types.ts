@@ -4071,8 +4071,18 @@ export type Database = {
           cliente: string;
           cobrador_id: string;
           documento: string;
+          faixa_inicio: number;
+          atrasado_inicio: number;
           lojas: string;
           ultima_baixa: string;
+        }[];
+      };
+      recebido_faixas_por_cobrador: {
+        Args: { p_ate: string; p_de: string };
+        Returns: {
+          cobrador_id: string;
+          faixa: number;
+          valor: number;
         }[];
       };
       redefinir_senha_usuario: {

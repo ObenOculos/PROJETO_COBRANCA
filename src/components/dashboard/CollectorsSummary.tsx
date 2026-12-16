@@ -60,6 +60,7 @@ import OrigemRecebidoCobradores, {
   OrigemCobradorLinha,
 } from "./OrigemRecebidoCobradores";
 import {
+  contaPorFaixa,
   LojaSemCobradorLinha,
   semElePorCobrador,
 } from "../../filters/origemRecebido";
@@ -446,6 +447,8 @@ const CollectorsSummary: React.FC<{
           atribuidoValor: Number(r.atribuido_valor) || 0,
           baseJanela: Number(r.base_janela) || 0,
           appJanela: Number(r.app_janela) || 0,
+          faixaInicio: Number(r.faixa_inicio) || 6,
+          atrasadoInicio: Number(r.atrasado_inicio) || 0,
         }),
       );
     })
@@ -470,6 +473,56 @@ const CollectorsSummary: React.FC<{
     () => (semEleAtual?.linhas ? semElePorCobrador(semEleAtual.linhas) : null),
     [semEleAtual?.linhas],
   );
+  // Item 145 (16/12): o que conta para cada cobrador por faixa de atraso do
+  // cliente no inicio do periodo (RPC recebido_faixas_por_cobrador, regra
+  // das metas). Base do "Passou por ele" (so atrasados) e da expansao.
+  type LinhaFaixa = { cobradorId: string; faixa: number; valor: number };
+  const chaveFaixas = `recebidoFaixasPorCobrador|${dateFrom}|${dateTo}`;
+  const [faixasEstado, setFaixasEstado] = useState<{
+    chave: string;
+    linhas: LinhaFaixa[] | null;
+  }>(() => ({
+    chave: chaveFaixas,
+    linhas: lerCacheTela<LinhaFaixa[]>(chaveFaixas)?.valor ?? null,
+  }));
+  useEffect(() => {
+    let cancelado = false;
+    const guardado = lerCacheTela<LinhaFaixa[]>(chaveFaixas);
+    setFaixasEstado({ chave: chaveFaixas, linhas: guardado?.valor ?? null });
+    if (aba !== "cobrador" || guardado?.fresco) return;
+    buscarComCacheTela(chaveFaixas, async () => {
+      const { data, error } = await supabase.rpc(
+        "recebido_faixas_por_cobrador",
+        { p_de: dateFrom, p_ate: dateTo },
+      );
+      if (error) throw error;
+      return (data || []).map(
+        (r): LinhaFaixa => ({
+          cobradorId: r.cobrador_id,
+          faixa: Number(r.faixa),
+          valor: Number(r.valor) || 0,
+        }),
+      );
+    })
+      .then((linhas) => {
+        if (!cancelado) setFaixasEstado({ chave: chaveFaixas, linhas });
+      })
+      .catch((error) => {
+        console.error("Erro ao buscar o recebido por faixa:", error);
+        // Sem as faixas o "Passou por ele" fica em "—" (nunca um % errado).
+        if (!cancelado) setFaixasEstado({ chave: chaveFaixas, linhas: [] });
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [chaveFaixas, dateFrom, dateTo, aba]);
+  const faixasLinhas =
+    faixasEstado.chave === chaveFaixas ? faixasEstado.linhas : null;
+  const contaFaixasMapa = useMemo(
+    () => (faixasLinhas ? contaPorFaixa(faixasLinhas) : null),
+    [faixasLinhas],
+  );
+
   /** Valor do "sem ele" de um cobrador para o card Desempenho (null =
    * carregando/erro: a linha some, nunca mostra a conta antiga). */
   const semEleDe = (id: string): number | null =>
@@ -1809,6 +1862,7 @@ const CollectorsSummary: React.FC<{
             <OrigemRecebidoCobradores
               linhas={linhasOrigem}
               semEle={semEleMapa}
+              contaFaixas={contaFaixasMapa}
               erro={semEleAtual?.erro ?? null}
               carregando={!atribuicoesProntas || !acordoPagosProntos}
             />
