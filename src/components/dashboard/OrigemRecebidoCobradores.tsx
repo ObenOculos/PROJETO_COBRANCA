@@ -147,7 +147,14 @@ const LadoFaixas: React.FC<{
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${COR_FAIXA[f]}`}
                   />
-                  <span className="flex-1">
+                  <span
+                    className="flex-1"
+                    title={
+                      f === FAIXA_OUTROS
+                        ? "Cliente que não tinha atraso no início do período (inclui a parcela que venceu dentro dele), ou o que o cliente pagou além do atraso que tinha. Não é recuperação de atraso, por isso fica fora do “Passou por ele”."
+                        : undefined
+                    }
+                  >
                     {ROTULO_FAIXA_RECEBIMENTO[f]}
                     {f === FAIXA_OUTROS && (
                       <span className="text-gray-400"> · fora do %</span>

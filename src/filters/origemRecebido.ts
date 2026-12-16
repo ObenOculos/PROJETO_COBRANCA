@@ -49,7 +49,7 @@ export interface LojaSemCobradorLinha {
 // ---------------------------------------------------------------------------
 // Faixas de recebimento (expansao da tabela, 16/12). Mesmas faixas e regra
 // das Metas contra o atraso: atraso do cliente no INICIO do periodo; acordo
-// a parte; o que passa do saldo em atraso conta como em dia/adiantado.
+// a parte; o que passa do saldo em atraso conta como "sem atraso no inicio".
 
 /** Faixas na ordem da tela: atraso do mais novo ao mais antigo, acordo e,
  * por ultimo, em dia (fica fora do "Passou por ele"). */
@@ -62,7 +62,7 @@ export const FAIXAS_RECEBIMENTO: readonly number[] = [
 export const ROTULO_FAIXA_RECEBIMENTO: Record<number, string> = {
   ...ROTULO_FAIXA_ATRASO,
   [FAIXA_ACORDO]: "Acordo",
-  [FAIXA_OUTROS]: "Em dia / adiantado",
+  [FAIXA_OUTROS]: "Sem atraso no início do período",
 };
 
 /** Valor por faixa (chave = numero da faixa). */
