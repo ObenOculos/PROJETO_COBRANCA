@@ -34,6 +34,7 @@ import {
 } from "../../utils/formatters";
 import {
   clientBalanceSplit,
+  foraDaCobrancaCliente,
   getClientPaymentStatus,
   totalEmCheque,
   valorPerda,
@@ -912,17 +913,33 @@ export const CollectionTable = React.forwardRef<
                           {formatCurrency(clientGroup.totalReceived)}
                         </span>
                       )}
-                      {(clientGroup.totalDiscount || 0) -
-                        totalEmCheque(clientGroup) >
-                        0.01 && (
-                        <span className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-blue-100 text-blue-800">
-                          <TrendingDown className="h-3 w-3 mr-1" />
-                          {formatCurrency(
-                            (clientGroup.totalDiscount || 0) -
-                              totalEmCheque(clientGroup),
-                          )}
-                        </span>
-                      )}
+                      {(() => {
+                        // 16/12: cancelado/agrupado/renegociado do Ciclone
+                        // vem com desconto = valor; nao e desconto dado.
+                        const fora = foraDaCobrancaCliente(clientGroup);
+                        const desconto =
+                          (clientGroup.totalDiscount || 0) -
+                          totalEmCheque(clientGroup) -
+                          fora.desconto;
+                        return (
+                          <>
+                            {desconto > 0.01 && (
+                              <span className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-blue-100 text-blue-800">
+                                <TrendingDown className="h-3 w-3 mr-1" />
+                                {formatCurrency(desconto)}
+                              </span>
+                            )}
+                            {fora.cancelado > 0.01 && (
+                              <span
+                                title="Venda cancelada no sistema da loja: não é desconto nem dívida"
+                                className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-gray-200 text-gray-600"
+                              >
+                                Cancelado {formatCurrency(fora.cancelado)}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                       {totalEmCheque(clientGroup) > 0.01 && (
                         <span className="inline-flex items-center px-2 py-1 text-xs font-semibold rounded-2xl bg-sky-100 text-sky-800">
                           Em cheque {formatCurrency(totalEmCheque(clientGroup))}
@@ -1427,10 +1444,25 @@ export const CollectionTable = React.forwardRef<
                             );
                             // Item 139: cheque a compensar tambem.
                             const cheque = totalEmCheque(clientGroup);
+                            // 16/12: cancelado/agrupado/renegociado do
+                            // Ciclone vem com desconto = valor; nao e
+                            // desconto dado. Cancelado ganha chip cinza.
+                            const fora = foraDaCobrancaCliente(clientGroup);
                             const desconto =
-                              (clientGroup.totalDiscount || 0) - perda - cheque;
+                              (clientGroup.totalDiscount || 0) -
+                              perda -
+                              cheque -
+                              fora.desconto;
                             return (
                               <>
+                                {fora.cancelado > 0.01 && (
+                                  <span
+                                    title="Venda cancelada no sistema da loja: não é desconto nem dívida"
+                                    className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-gray-200 dark:bg-dark-bg-tertiary text-gray-600 dark:text-dark-text-secondary border border-gray-300 dark:border-dark-border"
+                                  >
+                                    Cancelado {formatCurrency(fora.cancelado)}
+                                  </span>
+                                )}
                                 {desconto > 0.01 && (
                                   <span
                                     title="Desconto já dado"

@@ -5,7 +5,7 @@
 import { Collection, ClientGroup, SaleGroup } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";
 import { toYYYYMMDD } from "./dates";
-import { isForaDaCobranca } from "../types/status";
+import { isCancelado, isForaDaCobranca } from "../types/status";
 
 export type ClientPaymentStatus = "pago" | "parcial" | "pendente";
 
@@ -110,6 +110,31 @@ export const hasInstallmentBalance = (
  */
 export const valorPerda = (c: Pick<Collection, "valor_perda">): number =>
   Number(c.valor_perda) || 0;
+
+/**
+ * Parcelas fora da cobranca do cliente (16/12/2026). O sync do Ciclone grava
+ * titulo cancelado/agrupado/renegociado com `desconto` = valor, so para o
+ * saldo zerar -- nao e desconto dado. `desconto`: quanto sair do chip
+ * "Desconto já dado". `cancelado`: valor das vendas canceladas (original -
+ * recebido), para o chip cinza "Cancelado". Agrupado/renegociado nao ganham
+ * chip: a divida mudou para outros titulos, que ja aparecem.
+ */
+export const foraDaCobrancaCliente = (
+  group: Pick<ClientGroup, "sales">,
+): { desconto: number; cancelado: number } => {
+  let desconto = 0;
+  let cancelado = 0;
+  group.sales?.forEach((sale) =>
+    sale.installments?.forEach((inst) => {
+      if (!isForaDaCobranca(inst.status)) return;
+      desconto += inst.desconto || 0;
+      if (isCancelado(inst.status)) {
+        cancelado += (inst.valor_original || 0) - (inst.valor_recebido || 0);
+      }
+    }),
+  );
+  return { desconto: round2(desconto), cancelado: round2(Math.max(cancelado, 0)) };
+};
 
 /**
  * Item 139: parte do `desconto` que e CHEQUE pre-datado ainda nao compensado
