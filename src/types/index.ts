@@ -681,6 +681,9 @@ export interface CollectionContextType {
     /** A conferência no título falhou: a tela avisa (pagas lá podem aparecer em aberto). */
     noTituloFalhou: boolean;
   }>;
+  /** id_parcela das parcelas do título que o próprio acordo gerou no
+   * Ciclone (renegociação lançada pelo financeiro). Vazio se não lançado. */
+  fetchParcelasTituloDoAcordo: (acordoId: string) => Promise<number[]>;
   fetchAcordoLancamentoCiclone: (
     acordoId: string,
     sistema?: SistemaLancamentoAcordo,

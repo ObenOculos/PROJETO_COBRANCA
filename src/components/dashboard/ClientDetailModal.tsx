@@ -334,6 +334,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     acordoAtivoOverdueMap,
     cadastroCredor,
     recarregarEnderecosAtuais,
+    fetchParcelasTituloDoAcordo,
   } = useCollection();
   const { user } = useAuth();
   const nomePorUsuario = React.useMemo(
@@ -442,6 +443,30 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           acordoAtivoOverdueMap,
         )
       : null;
+  // 16/12: parcelas do titulo que o PROPRIO acordo gerou no Ciclone. Elas
+  // sao o acordo (o cliente paga estas), nao divida renegociada por ele:
+  // mostram a situacao real e o selo "Parcela do acordo", nunca "Em acordo".
+  // Falha na busca: conjunto vazio (fica como antes, tudo "Em acordo").
+  const acordoAtivoId = acordoAtivo?.id;
+  const [parcelasDoAcordo, setParcelasDoAcordo] = useState<Set<number>>(
+    () => new Set(),
+  );
+  useEffect(() => {
+    setParcelasDoAcordo(new Set());
+    if (!acordoAtivoId) return;
+    let ativo = true;
+    fetchParcelasTituloDoAcordo(acordoAtivoId)
+      .then((ids) => {
+        if (ativo) setParcelasDoAcordo(new Set(ids));
+      })
+      .catch((err) =>
+        console.error("Erro ao buscar o título do acordo no Ciclone:", err),
+      );
+    return () => {
+      ativo = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [acordoAtivoId]);
   const [menuMaisAberto, setMenuMaisAberto] = useState(false);
   // Item 87: condicao de cheque -- selo ao lado do nome (detalhe ao clicar);
   // marcar/desmarcar no menu "Mais acoes" do gestor.
@@ -1887,8 +1912,17 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   );
                                   // Com acordo ativo, o saldo da parcela
                                   // antiga foi renegociado: nao e atraso.
+                                  // Excecao (16/12): parcela do titulo que o
+                                  // proprio acordo gerou no Ciclone -- e o
+                                  // acordo, vale a situacao real.
+                                  const parcelaDoAcordo =
+                                    !!acordoAtivo &&
+                                    parcelasDoAcordo.has(
+                                      Number(installment.id_parcela),
+                                    );
                                   const situacao: SituacaoParcela =
                                     acordoAtivo &&
+                                    !parcelaDoAcordo &&
                                     (situacaoBase === "atrasada" ||
                                       situacaoBase === "a_vencer")
                                       ? "em_acordo"
@@ -1973,6 +2007,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                                 title="Renegociada no acordo: o cliente paga as parcelas do acordo, não esta"
                                               >
                                                 Em acordo
+                                              </span>
+                                            )}
+                                            {parcelaDoAcordo && (
+                                              <span
+                                                className="text-[10px] font-bold px-1.5 py-0.5 rounded border border-indigo-200 text-indigo-700 dark:border-indigo-800 dark:text-indigo-300"
+                                                title="Este título é o acordo lançado no Ciclone: o cliente paga estas parcelas"
+                                              >
+                                                Parcela do acordo
                                               </span>
                                             )}
                                             {actualAtraso > 0 && (

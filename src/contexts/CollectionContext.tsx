@@ -2399,6 +2399,19 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     };
   };
 
+  // Parcelas do titulo gerado pelo proprio acordo no Ciclone (16/12): na
+  // Ficha elas sao o acordo, nao divida renegociada por ele.
+  const fetchParcelasTituloDoAcordo = async (
+    acordoId: string,
+  ): Promise<number[]> => {
+    const { data, error: rpcError } = await supabase.rpc(
+      "acordo_parcelas_erp",
+      { p_acordo_id: acordoId },
+    );
+    if (rpcError) throw rpcError;
+    return (data ?? []).map((r) => Number(r.id_parcela_erp));
+  };
+
   // Conferencia so-leitura do acordo contra o lancamento no ERP Ciclone
   // (RPC acordo_lancamento_ciclone, migration 20261106000002) ou na SSOtica
   // (acordo_lancamento_ssotica, migration 20261112000003) -- mesmo formato.
@@ -5881,6 +5894,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     criarAcordo,
     fetchAcordoDetalhe,
     fetchAcordoLancamentoCiclone,
+    fetchParcelasTituloDoAcordo,
     registrarPagamentoAcordo,
     corrigirCreditoPagamentoAcordo,
     marcarAcordoEnviadoFinanceiro,
