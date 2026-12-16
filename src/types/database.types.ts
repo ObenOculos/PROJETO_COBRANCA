@@ -2940,6 +2940,34 @@ export type Database = {
         Args: { p_acordo_id: string };
         Returns: Json;
       };
+      acordo_parcela_quitada: {
+        Args: { p_parcela_id: string };
+        Returns: boolean;
+      };
+      acordo_parcelas_quitadas_no_titulo: {
+        Args: { p_acordo_ids: string[] };
+        Returns: { acordo_parcela_id: string }[];
+      };
+      acordo_parcelas_erp: {
+        Args: { p_acordo_id: string };
+        Returns: {
+          acordo_parcela_id: string;
+          bate: boolean;
+          data_recebimento_titulo: string | null;
+          id_parcela_erp: number;
+          numero_titulo_erp: string;
+          quitada_titulo: boolean;
+          recebido_titulo: number;
+        }[];
+      };
+      acordo_renegociacao_ciclone: {
+        Args: { p_acordo_id: string };
+        Returns: {
+          baixa_uuid: string | null;
+          candidatas: number;
+          via: string;
+        }[];
+      };
       aplicar_distribuicao_carteira: {
         Args: { p_perfis: Json; p_retirar_de?: string[] };
         Returns: Json;
@@ -3787,6 +3815,7 @@ export type Database = {
         Args: { p_documento: string; p_marcar: boolean; p_motivo: string };
         Returns: Json;
       };
+      marcar_acordos_cumpridos_no_titulo: { Args: never; Returns: number };
       marcar_acordos_quebrados: { Args: never; Returns: number };
       metas_cobranca_mes: {
         Args: { p_mes: string; p_collector?: string | null };

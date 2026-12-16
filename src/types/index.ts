@@ -676,6 +676,10 @@ export interface CollectionContextType {
     titulos: AcordoTitulo[];
     parcelas: AcordoParcela[];
     pagamentos: AcordoPagamento[];
+    /** Parcelas do acordo quitadas no título do Ciclone (16/12). */
+    noTitulo: AcordoParcelaNoTitulo[];
+    /** A conferência no título falhou: a tela avisa (pagas lá podem aparecer em aberto). */
+    noTituloFalhou: boolean;
   }>;
   fetchAcordoLancamentoCiclone: (
     acordoId: string,
@@ -1015,6 +1019,21 @@ export interface AcordoPagamento {
   motivo?: string | null;
   registradoPorId?: string | null;
   createdAt: string;
+}
+
+/**
+ * Parcela do acordo ao lado da parcela do título que o financeiro gerou no
+ * Ciclone (RPC acordo_parcelas_erp, migration 20261216000001). `quitada` só
+ * quando vencimento e valor batem e o título está com saldo zero (pago pelo
+ * app na venda ou baixado no Ciclone). A parcela conta como paga se o app OU
+ * o título diz que está paga — nunca soma os dois (a entrada aparece nos dois).
+ */
+export interface AcordoParcelaNoTitulo {
+  acordoParcelaId: string;
+  numeroTitulo: string;
+  quitada: boolean;
+  recebido: number;
+  dataRecebimento: string | null;
 }
 
 // Conferencia "acordo do app x lancamento no ERP Ciclone" (RPC

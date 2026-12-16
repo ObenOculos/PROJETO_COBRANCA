@@ -31,6 +31,7 @@ import {
   AcordoTitulo,
   AcordoParcela,
   AcordoPagamento,
+  AcordoParcelaNoTitulo,
   AcordoConfiguracaoPadrao,
   CredorLoja,
   CredorMarca,
@@ -1089,6 +1090,20 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
                 fetchAcordos();
               }
             });
+          // Mesmo esquema: acordo do Ciclone com todas as parcelas quitadas
+          // no titulo vira cumprido (migration 20261216000001).
+          supabase
+            .rpc("marcar_acordos_cumpridos_no_titulo")
+            .then(({ data, error: cumpridoError }) => {
+              if (cumpridoError) {
+                console.error("Erro ao checar acordos cumpridos no título:", cumpridoError);
+                return;
+              }
+              if ((data ?? 0) > 0) {
+                console.log(`${data} acordo(s) cumprido(s) pelo título do Ciclone.`);
+                fetchAcordos();
+              }
+            });
         } catch (error) {
           console.error("Erro ao carregar dados iniciais:", error);
           setError("Erro ao carregar dados iniciais. Tente novamente.");
@@ -2038,6 +2053,19 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       return;
     }
 
+    // 16/12: parcela quitada no titulo do Ciclone nao e atraso (migration
+    // 20261216000002). Falha aqui so loga: fica a conta antiga (so o app),
+    // como era antes.
+    const { data: quitadasTitulo, error: quitadasError } = await supabase.rpc(
+      "acordo_parcelas_quitadas_no_titulo",
+      { p_acordo_ids: acordosAtivos.map((a) => a.id) },
+    );
+    if (quitadasError)
+      console.error("Erro ao conferir parcelas no título do Ciclone:", quitadasError);
+    const quitadaNoTitulo = new Set(
+      (quitadasError ? [] : (quitadasTitulo ?? [])).map((r) => r.acordo_parcela_id),
+    );
+
     const pagoPorParcela = new Map<string, number>();
     (pagamentosData ?? []).forEach((pg) => {
       pagoPorParcela.set(
@@ -2056,7 +2084,9 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     (parcelasData ?? []).forEach((p) => {
       const documento = acordoIdParaDocumento.get(p.acordo_id);
       if (!documento) return;
-      const saldo = Number(p.valor_parcela) - (pagoPorParcela.get(p.id) ?? 0);
+      const saldo = quitadaNoTitulo.has(p.id)
+        ? 0
+        : Number(p.valor_parcela) - (pagoPorParcela.get(p.id) ?? 0);
       map.get(documento)!.push({ dataVencimento: p.data_vencimento, saldo });
     });
     setAcordoAtivoOverdueMap(map);
@@ -2243,8 +2273,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     titulos: AcordoTitulo[];
     parcelas: AcordoParcela[];
     pagamentos: AcordoPagamento[];
+    noTitulo: AcordoParcelaNoTitulo[];
+    noTituloFalhou: boolean;
   }> => {
-    const [acordoRes, titulosRes, parcelasRes, pagamentosRes] =
+    const [acordoRes, titulosRes, parcelasRes, pagamentosRes, noTituloRes] =
       await Promise.all([
         supabase.from("acordos").select("*").eq("id", acordoId).single(),
         supabase
@@ -2260,12 +2292,21 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           .from("acordo_pagamentos")
           .select("*, acordo_parcelas!inner(acordo_id)")
           .eq("acordo_parcelas.acordo_id", acordoId),
+        // Parcela paga no titulo do Ciclone conta como paga no acordo
+        // (migration 20261216000001). Acordo sem lancamento: lista vazia.
+        supabase.rpc("acordo_parcelas_erp", { p_acordo_id: acordoId }),
       ]);
 
     if (acordoRes.error) throw acordoRes.error;
     if (titulosRes.error) throw titulosRes.error;
     if (parcelasRes.error) throw parcelasRes.error;
     if (pagamentosRes.error) throw pagamentosRes.error;
+    // Falha na conferencia do titulo NAO derruba o detalhe (o AcordoModal
+    // usa esta carga para registrar a entrada logo apos criar o acordo):
+    // volta noTituloFalhou e a tela avisa. Pagar de novo pelo acordo segue
+    // barrado no banco (registrar_pagamento_acordo).
+    if (noTituloRes.error)
+      console.error("Erro ao conferir parcelas no título do Ciclone:", noTituloRes.error);
 
     const titulosRows = (titulosRes.data ?? []) as AcordoTituloRow[];
 
@@ -2347,6 +2388,14 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           createdAt: row.created_at,
         }),
       ),
+      noTituloFalhou: Boolean(noTituloRes.error),
+      noTitulo: (noTituloRes.error ? [] : (noTituloRes.data ?? [])).map((row) => ({
+        acordoParcelaId: row.acordo_parcela_id,
+        numeroTitulo: row.numero_titulo_erp,
+        quitada: Boolean(row.quitada_titulo),
+        recebido: Number(row.recebido_titulo ?? 0),
+        dataRecebimento: row.data_recebimento_titulo ?? null,
+      })),
     };
   };
 

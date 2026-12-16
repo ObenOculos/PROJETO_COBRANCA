@@ -25,6 +25,7 @@ import {
   Acordo,
   AcordoParcela,
   AcordoPagamento,
+  AcordoParcelaNoTitulo,
   AcordoTitulo,
 } from "../../types";
 import { gerarTermoAcordoPdf, nomeArquivoTermoAcordo } from "../../utils/termoAcordo";
@@ -76,6 +77,11 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const [titulos, setTitulos] = useState<AcordoTitulo[]>([]);
   const [parcelas, setParcelas] = useState<AcordoParcela[]>([]);
   const [pagamentos, setPagamentos] = useState<AcordoPagamento[]>([]);
+  // Parcela quitada no título do Ciclone (16/12): conta como paga.
+  const [noTitulo, setNoTitulo] = useState<Map<string, AcordoParcelaNoTitulo>>(
+    new Map(),
+  );
+  const [noTituloFalhou, setNoTituloFalhou] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [payingParcelaId, setPayingParcelaId] = useState<string | null>(null);
@@ -108,6 +114,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
       setTitulos(detalhe.titulos);
       setParcelas(detalhe.parcelas);
       setPagamentos(detalhe.pagamentos);
+      setNoTitulo(
+        new Map(detalhe.noTitulo.map((t) => [t.acordoParcelaId, t])),
+      );
+      setNoTituloFalhou(detalhe.noTituloFalhou);
     } catch (err) {
       setError(
         "Falha ao carregar acordo: " +
@@ -325,7 +335,13 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const linhasParcelas = [...parcelas]
     .sort((a, b) => a.numero - b.numero)
     .map((p) => {
-      const saldo = saldoDaParcela(p.id, p.valorParcela);
+      const saldoApp = saldoDaParcela(p.id, p.valorParcela);
+      // 16/12: quitada no título do Ciclone (paga na venda pelo app ou
+      // baixada no ERP) conta como paga. Vale o maior lado, nunca a soma: a
+      // entrada costuma estar paga nos dois.
+      const titulo = noTitulo.get(p.id);
+      const pagaNoTitulo = saldoApp > 0.01 && !!titulo?.quitada;
+      const saldo = pagaNoTitulo ? 0 : saldoApp;
       const paga = saldo <= 0.01;
       const pagsDaParcela = pagamentos
         .filter((pg) => pg.acordoParcelaId === p.id && !pg.estornoDe)
@@ -341,12 +357,16 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
         pago: p.valorParcela - saldo,
         atraso: paga ? 0 : calculateOverdueDays(p.dataVencimento),
         pagamentos: pagsDaParcela,
-        ultimaData:
-          pagsDaParcela.length > 0
+        pagaNoTitulo: pagaNoTitulo ? titulo : undefined,
+        ultimaData: pagaNoTitulo
+          ? (titulo?.dataRecebimento ?? null)
+          : pagsDaParcela.length > 0
             ? pagsDaParcela[pagsDaParcela.length - 1].dataPagamento
             : null,
       };
     });
+  // Pago exibido = app + o que só o título quitou (sem contar duas vezes).
+  const totalPagoExibido = linhasParcelas.reduce((s, l) => s + l.pago, 0);
   type LinhaParcela = (typeof linhasParcelas)[number];
   const totalParcelas = linhasParcelas.reduce(
     (s, l) => s + l.parcela.valorParcela,
@@ -537,7 +557,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                 >
                   <div
                     className="h-full bg-green-500"
-                    style={{ width: `${pctDoTotal(totalPagoNoAcordo)}%` }}
+                    style={{ width: `${pctDoTotal(totalPagoExibido)}%` }}
                   />
                   {mostraSaldo && (
                     <div
@@ -549,7 +569,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-green-100 dark:bg-green-900/20 text-green-800 dark:text-green-400 border border-green-200/40">
                     <CheckCircle2 className="h-3 w-3 mr-1.5" />
-                    Pago {formatCurrency(totalPagoNoAcordo)}
+                    Pago {formatCurrency(totalPagoExibido)}
                   </span>
                   {mostraSaldo && <SaldoAberto saldo={saldoSplit} />}
                 </div>
@@ -580,6 +600,12 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                   uma. O gestor vê para quem cada pagamento conta e troca. */}
               <div className="space-y-2">
                 <p className="text-xs font-bold text-gray-400">Parcelas</p>
+                {noTituloFalhou && (
+                  <p className="text-xs text-amber-700 dark:text-amber-400">
+                    Não deu para conferir o título do Ciclone agora: parcela
+                    paga lá pode aparecer em aberto. Feche e abra de novo.
+                  </p>
+                )}
                 <div className="border border-gray-200 dark:border-dark-border rounded-xl divide-y divide-gray-100 dark:divide-dark-border overflow-hidden">
                   {agrupaPagas && (
                     <button
@@ -608,7 +634,11 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                       const vencida = l.atraso > 0;
                       const parcial = !l.paga && l.pago > 0.01;
                       const situacao = l.paga
-                        ? `paga${l.ultimaData ? ` em ${dataBr(l.ultimaData)}` : ""}`
+                        ? `paga${l.ultimaData ? ` em ${dataBr(l.ultimaData)}` : ""}${
+                            l.pagaNoTitulo
+                              ? ` · no título ${l.pagaNoTitulo.numeroTitulo}`
+                              : ""
+                          }`
                         : [
                             parcial
                               ? `pago ${formatCurrency(l.pago)} · resta ${formatCurrency(l.saldo)}`
