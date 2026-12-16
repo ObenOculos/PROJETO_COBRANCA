@@ -179,6 +179,79 @@ const CollectorPerformanceModal: React.FC<CollectorPerformanceModalProps> = ({
     };
   }, [collector?.collectorId]);
 
+  // Recebido que nao passa por sale_payments (16/12, reclamacao do gestor:
+  // cliente que pagou na loja nao aparecia no mes a mes): parcelas de acordo
+  // (acordo_pagamentos; estorno e linha negativa) e pago na loja atribuido
+  // (view atribuicoes_pagamento_vigentes, valor_vigente). Mesmas fontes do
+  // Resumo por Cobrador e do Meu desempenho. Por mes YYYY-MM; null = buscando
+  // (mostra "…", nunca um total sem essas partes).
+  const [outrasEntradas, setOutrasEntradas] = useState<{
+    cobrador: string;
+    acordo: Map<string, number>;
+    loja: Map<string, number>;
+  } | null>(null);
+  const cobradorId = collector?.collectorId;
+  useEffect(() => {
+    if (!cobradorId) return;
+    let cancelled = false;
+    const id = cobradorId;
+    const somarPorMes = (
+      linhas: { data: string | null; valor: number | string | null }[],
+    ) => {
+      const m = new Map<string, number>();
+      linhas.forEach((l) => {
+        if (!l.data) return;
+        const ym = l.data.slice(0, 7);
+        m.set(ym, (m.get(ym) ?? 0) + (Number(l.valor) || 0));
+      });
+      return m;
+    };
+    (async () => {
+      const [acordo, loja] = await Promise.all([
+        fetchAllRows<{ valor_pago: number; data_pagamento: string | null }>(
+          (from, to) =>
+            supabase
+              .from("acordo_pagamentos")
+              .select("valor_pago, data_pagamento")
+              .eq("collector_id", id)
+              .order("id")
+              .range(from, to),
+          () => cancelled,
+        ),
+        fetchAllRows<{ valor_vigente: number | null; data_pagamento: string | null }>(
+          (from, to) =>
+            supabase
+              .from("atribuicoes_pagamento_vigentes")
+              .select("valor_vigente, data_pagamento")
+              .eq("solicitado_por_id", id)
+              .order("id")
+              .range(from, to),
+          () => cancelled,
+        ),
+      ]);
+      if (cancelled) return;
+      setOutrasEntradas({
+        cobrador: id,
+        acordo: somarPorMes(
+          acordo.map((r) => ({ data: r.data_pagamento, valor: r.valor_pago })),
+        ),
+        loja: somarPorMes(
+          loja.map((r) => ({ data: r.data_pagamento, valor: r.valor_vigente })),
+        ),
+      });
+    })().catch((err) => {
+      console.error("Erro ao carregar acordos e pagos na loja do cobrador:", err);
+      // Como no Meu desempenho: conta 0 destas fontes, nao trava em "…".
+      if (!cancelled)
+        setOutrasEntradas({ cobrador: id, acordo: new Map(), loja: new Map() });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cobradorId]);
+  const extrasProntos =
+    !!collector && outrasEntradas?.cobrador === collector.collectorId;
+
   // Function to parse dates consistently with the dashboard
   const parseDateSafely = (dateStr: string | null | undefined): Date | null => {
     if (!dateStr) return null;
@@ -271,7 +344,7 @@ const CollectorPerformanceModal: React.FC<CollectorPerformanceModalProps> = ({
         );
       }).length;
 
-      const paymentsInMonth = salePayments
+      const appNoMes = salePayments
         .filter((p) => {
           if (!p.paymentDate) return false;
           const paymentDate = new Date(p.paymentDate + "T00:00:00");
@@ -282,6 +355,10 @@ const CollectorPerformanceModal: React.FC<CollectorPerformanceModalProps> = ({
           );
         })
         .reduce((sum, p) => sum + valorRecebidoTotal(p), 0);
+      const ym = goal.month.slice(0, 7);
+      const acordoNoMes = outrasEntradas?.acordo.get(ym) ?? 0;
+      const lojaNoMes = outrasEntradas?.loja.get(ym) ?? 0;
+      const paymentsInMonth = appNoMes + acordoNoMes + lojaNoMes;
 
       const visitsPerformance =
         goal.visits_goal > 0 ? (visitsInMonth / goal.visits_goal) * 100 : 0;
@@ -308,11 +385,14 @@ const CollectorPerformanceModal: React.FC<CollectorPerformanceModalProps> = ({
         visitsPerformance,
         paymentsGoal: goal.payments_goal,
         paymentsActual: paymentsInMonth,
+        paymentsApp: appNoMes,
+        paymentsAcordo: acordoNoMes,
+        paymentsLoja: lojaNoMes,
         paymentsPerformance,
         overallPerformance: (visitsPerformance + paymentsPerformance) / 2,
       };
     });
-  }, [collector, isWalletGoal, monthlyGoals, salePayments, scheduledVisits, sortOrder]);
+  }, [collector, isWalletGoal, monthlyGoals, salePayments, scheduledVisits, sortOrder, outrasEntradas]);
 
   const availableYears = useMemo(() => {
     const years = new Set(performanceHistory.map((h) => h.year));
@@ -644,10 +724,18 @@ const CollectorPerformanceModal: React.FC<CollectorPerformanceModalProps> = ({
                                 <span className="text-gray-400">
                                   Pagamentos
                                 </span>
-                                <span className="text-gray-800 dark:text-dark-text">
-                                  {formatCurrency(
-                                    history.paymentsActual,
-                                    false,
+                                <span
+                                  className="text-gray-800 dark:text-dark-text"
+                                  title={
+                                    extrasProntos
+                                      ? `Lançado pelo cobrador: ${formatCurrency(history.paymentsApp)}\nParcelas de acordo: ${formatCurrency(history.paymentsAcordo)}\nPago na loja (atribuído): ${formatCurrency(history.paymentsLoja)}`
+                                      : undefined
+                                  }
+                                >
+                                  {extrasProntos ? (
+                                    formatCurrency(history.paymentsActual, false)
+                                  ) : (
+                                    <span className="animate-pulse">…</span>
                                   )}{" "}
                                   /{" "}
                                   {formatCurrency(history.paymentsGoal, false)}
