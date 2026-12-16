@@ -424,7 +424,8 @@ const CollectorsSummary: React.FC<{
     let cancelado = false;
     const guardado = lerCacheTela<LojaSemCobradorLinha[]>(chaveSemEle);
     setSemEleEstado({ chave: chaveSemEle, linhas: guardado?.valor ?? null, erro: null });
-    if (guardado?.fresco) return;
+    // So a aba Por cobrador usa (tabela e cards); nas outras nao busca.
+    if (aba !== "cobrador" || guardado?.fresco) return;
     buscarComCacheTela(chaveSemEle, async () => {
       const { data, error } = await supabase.rpc("recebido_loja_por_cobrador", {
         p_de: dateFrom,
@@ -463,7 +464,7 @@ const CollectorsSummary: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, [chaveSemEle, dateFrom, dateTo]);
+  }, [chaveSemEle, dateFrom, dateTo, aba]);
   const semEleAtual = semEleEstado.chave === chaveSemEle ? semEleEstado : null;
   const semEleMapa = useMemo(
     () => (semEleAtual?.linhas ? semElePorCobrador(semEleAtual.linhas) : null),
@@ -479,7 +480,9 @@ const CollectorsSummary: React.FC<{
   const [aguardandoAtrib, setAguardandoAtrib] = useState<
     { collectorId: string; valor: number; data: string }[]
   >([]);
+  const precisaAguardando = aba === "cobrador";
   useEffect(() => {
+    if (!precisaAguardando) return;
     let cancelado = false;
     supabase
       .from("atribuicoes_pagamento")
@@ -505,7 +508,7 @@ const CollectorsSummary: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, []);
+  }, [precisaAguardando]);
 
   /** Recebido em "…" ate o pago na loja chegar (1a entrada na aba). */
   // Recebido so aparece com as duas buscas prontas (pago na loja e acordo).
