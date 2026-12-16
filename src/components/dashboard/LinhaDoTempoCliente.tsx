@@ -104,6 +104,9 @@ const MOTIVO_CARTEIRA_AUTOMATICO: Record<string, string> = {
   "heranca: parcela sem cobrador": "parcela nova herdou o cobrador do cliente",
   // Item 104: cliente quitado sai da carteira N dias depois (padrao 7).
   quitado: "cliente quitado — sai da carteira dias depois de quitar",
+  // 16/12: venda cancelada (SSOtica, gestor ou Ciclone) deixou o cliente sem
+  // saldo -- sai da carteira na hora (migration 20261216000003).
+  venda_cancelada: "venda cancelada — sem nada a cobrar",
 };
 
 // Correcoes de carteira feitas direto no banco (SQL aprovado pela gestao),
@@ -725,7 +728,9 @@ const LinhaDoTempoCliente: React.FC<Props> = ({
         autor: automatico
           ? quem && motivo === "cobrador_inativado"
             ? `automático do sistema, quando ${quem} inativou o cobrador`
-            : "automático do sistema"
+            : quem && motivo === "venda_cancelada"
+              ? `automático do sistema, quando ${quem} cancelou a venda`
+              : "automático do sistema"
           : correcao
             ? (quem ?? "correção feita direto no banco, a pedido da gestão")
           : (quem ??
