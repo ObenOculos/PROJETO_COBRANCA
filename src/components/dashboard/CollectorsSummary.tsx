@@ -2046,7 +2046,17 @@ const CollectorsSummary: React.FC<{
                   {rows.map((row, index) => (
                     <tr
                       key={row.id}
-                      className="hover:bg-gray-50/50 dark:hover:bg-dark-bg/25 transition-colors"
+                      // Zebra sutil (16/12): linha sim, linha nao um cinza
+                      // bem claro para o olho seguir a linha ate o fim;
+                      // hover um pouco mais forte que a zebra.
+                      className={`transition-colors hover:bg-blue-50/50 dark:hover:bg-white/[0.06] ${
+                        index % 2 === 1
+                          ? // cor cheia: gray e var() no tema, e
+                            // bg-gray-50/80 (com opacidade) nao gera CSS;
+                            // gray-50 puro quase nao aparecia na tela.
+                            "bg-[#f4f6f9] dark:bg-white/[0.03]"
+                          : ""
+                      }`}
                     >
                       <td className="px-2 py-3 text-center text-[10px] text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
                         {index + 1}
