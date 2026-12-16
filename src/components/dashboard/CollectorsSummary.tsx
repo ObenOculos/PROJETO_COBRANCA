@@ -84,7 +84,7 @@ import { supabase } from "../../lib/supabase";
 import { fetchAllRows } from "../../utils/fetchAllRows";
 import { inadimplenciaFotoEm } from "../../filters/inadimplencia";
 import { Collection, CollectorOverdueRange, SaleGroup } from "../../types";
-import { formatCurrency } from "../../utils/formatters";
+import { formatCurrency, formatValorCurto } from "../../utils/formatters";
 import ContactScheduler from "./ContactScheduler";
 import CollectorPerformanceModal from "./CollectorPerformanceModal";
 import VisitScheduler from "./VisitScheduler";
@@ -1381,21 +1381,35 @@ const CollectorsSummary: React.FC<{
     1,
   ).toLocaleDateString("pt-BR", { month: "short" });
 
-  const linhaMeta = (id: string) => {
+  // Meta do mes na celula Recebido (16/12): barrinha + "45%" em vez do
+  // texto "Meta de dez.: 45% de R$ 90.000", que alargava a coluna. Valor
+  // da meta, recebido e o que falta ficam na dica.
+  const barraMeta = (id: string): React.ReactNode => {
     const m = metaPorCobrador.get(id);
-    if (!m) return [];
-    return [
-      {
-        label: `Meta de ${nomeMesAtual}`,
-        value: atribuicoesProntas
-          ? `${m.pct.toFixed(0)}% de ${formatCurrency(m.meta, false)}`
-          : "…",
-        loading: !atribuicoesProntas,
-        tone:
-          atribuicoesProntas && m.pct >= 100 ? ("green" as const) : undefined,
-        hint: `${formatCurrency(m.recebido, false)} recebidos no mês atual`,
-      },
-    ];
+    if (!m) return null;
+    if (!atribuicoesProntas) {
+      return <div className="text-[10px] text-gray-500">meta …</div>;
+    }
+    const batida = m.pct >= 100;
+    const falta = Math.max(0, m.meta - m.recebido);
+    return (
+      <div
+        className="mx-auto mt-1 flex w-24 items-center gap-1.5"
+        title={`Meta de ${nomeMesAtual}: ${formatCurrency(m.meta, false)}\n${formatCurrency(m.recebido, false)} recebidos no mês atual${batida ? " · meta batida" : ` · faltam ${formatCurrency(falta, false)}`}`}
+      >
+        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border">
+          <div
+            className={`h-full rounded-full ${batida ? "bg-green-500" : "bg-indigo-500"}`}
+            style={{ width: `${Math.min(100, Math.max(0, m.pct))}%` }}
+          />
+        </div>
+        <span
+          className={`text-[10px] font-semibold tabular-nums ${batida ? "text-green-700 dark:text-green-400" : "text-indigo-700 dark:text-indigo-400"}`}
+        >
+          {m.pct.toFixed(0)}%
+        </span>
+      </div>
+    );
   };
 
   const detalheCobrador = detalheCobradorId
@@ -2140,12 +2154,19 @@ const CollectorsSummary: React.FC<{
                             false,
                           )}
                         </div>
-                        <div className="text-[10px] text-red-600 dark:text-red-400">
-                          {formatCurrency(row.resumo.carteira.vencido, false)}{" "}
+                        {/* Linhas de apoio em "mil" (16/12); o exato no title. */}
+                        <div
+                          className="text-[10px] text-red-600 dark:text-red-400"
+                          title={formatCurrency(row.resumo.carteira.vencido)}
+                        >
+                          {formatValorCurto(row.resumo.carteira.vencido)}{" "}
                           vencido
                         </div>
-                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
-                          {formatCurrency(row.resumo.carteira.aVencer, false)} a
+                        <div
+                          className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                          title={formatCurrency(row.resumo.carteira.aVencer)}
+                        >
+                          {formatValorCurto(row.resumo.carteira.aVencer)} a
                           vencer
                         </div>
                       </td>
@@ -2155,18 +2176,13 @@ const CollectorsSummary: React.FC<{
                         >
                           {fmtRecebido(row.recebidoPeriodo)}
                         </div>
-                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
-                          {formatCurrency(row.previstaValor, false)} ainda vence
+                        <div
+                          className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                          title={formatCurrency(row.previstaValor)}
+                        >
+                          {formatValorCurto(row.previstaValor)} ainda vence
                         </div>
-                        {linhaMeta(row.id).map((m) => (
-                          <div
-                            key={m.label}
-                            title={m.hint}
-                            className={`text-[10px] font-semibold ${m.tone === "green" ? "text-green-600 dark:text-green-400" : "text-indigo-600 dark:text-indigo-400"}`}
-                          >
-                            {m.label}: {m.value}
-                          </div>
-                        ))}
+                        {barraMeta(row.id)}
                       </td>
                       <td className="px-2 py-3 text-center border-l border-gray-100 dark:border-dark-border/40">
                         <div
@@ -2327,17 +2343,25 @@ const CollectorsSummary: React.FC<{
                             false,
                           )}
                         </div>
-                        <div className="text-[10px] text-red-600 dark:text-red-400">
-                          {formatCurrency(
+                        <div
+                          className="text-[10px] text-red-600 dark:text-red-400"
+                          title={formatCurrency(
                             rodapeCobradores.total.carteira.vencido,
-                            false,
+                          )}
+                        >
+                          {formatValorCurto(
+                            rodapeCobradores.total.carteira.vencido,
                           )}{" "}
                           vencido
                         </div>
-                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
-                          {formatCurrency(
+                        <div
+                          className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                          title={formatCurrency(
                             rodapeCobradores.total.carteira.aVencer,
-                            false,
+                          )}
+                        >
+                          {formatValorCurto(
+                            rodapeCobradores.total.carteira.aVencer,
                           )}{" "}
                           a vencer
                         </div>
@@ -2348,8 +2372,11 @@ const CollectorsSummary: React.FC<{
                         >
                           {fmtRecebido(somaCobradores.recebido)}
                         </div>
-                        <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
-                          {formatCurrency(somaCobradores.previstaValor, false)}{" "}
+                        <div
+                          className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                          title={formatCurrency(somaCobradores.previstaValor)}
+                        >
+                          {formatValorCurto(somaCobradores.previstaValor)}{" "}
                           ainda vence
                         </div>
                       </td>
