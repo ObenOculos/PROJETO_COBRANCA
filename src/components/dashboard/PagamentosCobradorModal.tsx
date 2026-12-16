@@ -291,7 +291,9 @@ const PagamentosCobradorModal: React.FC<{
         data: "—",
         sub: p.origem === "app" ? "sem parcela em aberto" : "",
       };
-    const d = diasEntre(p.vencimento, p.dia);
+    // Com atraso calculado, usa o mesmo numero da coluna ao lado (no app
+    // achado pela baixa do ERP, conta ate a baixa, nao ate o lancamento).
+    const d = p.atraso ?? diasEntre(p.vencimento, p.dia);
     return {
       data: formatDate(p.vencimento),
       sub:
