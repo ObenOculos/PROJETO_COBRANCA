@@ -18,9 +18,30 @@
 --    config/encargos.ts encargosPorAtraso) -- 2/3 das parcelas nao trazem
 --    multa/juros do ERP e o app cobrou 2% + juros delas. Teto = atraso +
 --    encargo.
+-- 4) Pagamento do app passa a trazer o vencimento da parcela mais antiga em
+--    aberto do cliente no dia (a que o app abate primeiro): com cliente em
+--    dia, mostra quantos dias antes de vencer ele pagou (pedido do usuario:
+--    cobrador interno so deveria receber atrasado).
+-- 5) Atraso = dia do pagamento - vencimento, a partir de 1 dia (pagar no dia
+--    seguinte ao vencimento e atraso; no proprio dia, nao). Antes a foto do
+--    fim do dia anterior so contava atraso a partir do 2o dia -- caso real:
+--    parcela de 20/11 paga em 21/11 saia "nao estava atrasado". O saldo
+--    continua o do fim do dia anterior (o pagamento do dia nao baixou).
 -- Total recebido nao muda; recebido_faixas_por_cobrador e a lista seguem a
 -- mesma conta (trocadas atraso_clientes_no_dia e recebido_pagamentos_faixa).
 -- Corpos copiados da 0009.
+
+CREATE OR REPLACE FUNCTION public.faixa_parcela_no_dia(p_dia date, p_venc date)
+RETURNS smallint
+LANGUAGE sql
+IMMUTABLE
+SET search_path TO 'public'
+AS $function$
+  -- 0010: atraso = dia do pagamento - vencimento, a partir de 1 dia.
+  SELECT CASE WHEN p_venc IS NOT NULL AND p_dia - p_venc >= 1
+              THEN faixa_do_atraso(p_dia - p_venc)
+              ELSE 6::smallint END;
+$function$;
 
 DROP FUNCTION IF EXISTS public.atraso_clientes_no_dia(text[], date[]);
 
@@ -46,7 +67,7 @@ AS $function$
              END)
   FROM (
     SELECT p.documento, p.dia,
-           (p.dia - 1) - b.data_vencimento AS atr,
+           p.dia - b.data_vencimento AS atr,
            p.dia - b.data_vencimento AS dias,
            trim(COALESCE(b.nome_da_loja, '')) = 'Focco Brasil' AS ciclone,
            b.origem,
@@ -59,7 +80,7 @@ AS $function$
     JOIN "BANCO_DADOS" b ON b.documento = p.documento
     WHERE lower(trim(COALESCE(b.status, ''))) NOT IN ('cancelado', 'agrupado', 'renegociado')
       AND b.data_vencimento IS NOT NULL
-      AND b.data_vencimento <= (p.dia - 1) - 1
+      AND b.data_vencimento <= p.dia - 1
   ) e
   LEFT JOIN LATERAL (
     SELECT c.multa_percentual AS multa, c.juros_percentual_am AS juros_am
@@ -72,7 +93,7 @@ AS $function$
 $function$;
 
 COMMENT ON FUNCTION public.atraso_clientes_no_dia(text[], date[]) IS
-  'Item 145: por (documento, dia), atraso mais antigo (1+ dia), saldo em atraso e encargo (multa + juros, regra de filters/encargos.ts) do cliente no fim do dia anterior. Uso interno das RPCs do gestor (sem GRANT).';
+  'Item 145: por (documento, dia), atraso mais antigo no dia do pagamento (1+ dia), saldo em atraso no fim do dia anterior e encargo (multa + juros, regra de filters/encargos.ts). Uso interno das RPCs do gestor (sem GRANT).';
 
 REVOKE ALL ON FUNCTION public.atraso_clientes_no_dia(text[], date[]) FROM PUBLIC, anon, authenticated;
 
@@ -142,13 +163,27 @@ AS $function$
       ARRAY(SELECT pr.dia FROM pares pr ORDER BY pr.doc, pr.dia)
     ) n
   ),
+  venc_ap AS MATERIALIZED (
+    -- Parcela mais antiga em aberto no fim do dia anterior (vencida ou nao).
+    SELECT pr.doc, pr.dia,
+           (SELECT min(b.data_vencimento)
+            FROM "BANCO_DADOS" b
+            WHERE b.documento = pr.doc
+              AND lower(trim(COALESCE(b.status, ''))) NOT IN ('cancelado', 'agrupado', 'renegociado')
+              AND b.data_vencimento IS NOT NULL
+              AND aberto_parcela_em(b.valor_original, b.valor_recebido, b.desconto,
+                                    b.valor_perda, b.data_de_recebimento, pr.dia - 1) > 0.01
+           ) AS venc
+    FROM pares pr
+  ),
   x AS (
     -- 0010: credito de loja sabe a parcela paga -> faixa pela propria
     -- parcela no dia (como o "sem ele"); app pelo atraso do cliente no dia.
-    SELECT p.*,
+    SELECT p.ref_id, p.cob, p.origem, p.doc, p.cliente, p.loja, p.dia, p.v,
+           p.vp, p.acordo, COALESCE(p.venc, va.venc) AS venc, p.aprov, p.aprov_em,
            CASE WHEN p.origem = 'loja_credito'
-                THEN CASE WHEN p.venc IS NOT NULL AND (p.dia - 1) - p.venc >= 1
-                          THEN (p.dia - 1) - p.venc END
+                THEN CASE WHEN p.venc IS NOT NULL AND p.dia - p.venc >= 1
+                          THEN p.dia - p.venc END
                 WHEN p.origem = 'app' THEN nd.atraso END AS atr,
            COALESCE(nd.atrasado, 0) AS atrasado,
            (CASE WHEN p.acordo THEN 5
@@ -156,6 +191,7 @@ AS $function$
                  ELSE faixa_do_atraso(nd.atraso) END)::smallint AS fx
     FROM pagamentos p
     LEFT JOIN no_dia nd ON nd.documento = p.doc AND nd.dia = p.dia AND p.origem = 'app'
+    LEFT JOIN venc_ap va ON va.doc = p.doc AND va.dia = p.dia AND p.origem = 'app'
   ),
   y AS (
     -- Teto do app: o principal pago no dia (todos os cobradores) contra o

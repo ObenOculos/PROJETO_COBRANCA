@@ -208,15 +208,20 @@ const PagamentosCobradorModal: React.FC<{
     visiveis.map((p) => p.documento || p.cliente),
   ).size;
 
-  /** Destaque do topo: credito de loja de quem nao estava atrasado. */
+  /** Destaque do topo: o que conta para ele de cliente que nao estava
+   * atrasado -- credito de loja e recebido por ele mesmo no app (cobrador
+   * interno so deveria receber atrasado; pedido do usuario, 16/12). */
   const destaque = useMemo(() => {
-    const r = (lista ?? []).filter(
-      (p) => p.origem === "loja_credito" && p.faixa === FAIXA_OUTROS,
-    );
-    return {
-      valor: r.reduce((s, p) => s + p.valor, 0),
-      clientes: new Set(r.map((p) => p.documento || p.cliente)).size,
+    const de = (o: Origem) => {
+      const r = (lista ?? []).filter(
+        (p) => p.origem === o && p.faixa === FAIXA_OUTROS && p.valor > 0,
+      );
+      return {
+        valor: r.reduce((s, p) => s + p.valor, 0),
+        clientes: new Set(r.map((p) => p.documento || p.cliente)).size,
+      };
     };
+    return { loja: de("loja_credito"), app: de("app") };
   }, [lista]);
 
   const totalGeral = (lista ?? []).reduce((s, p) => s + p.valor, 0);
@@ -241,36 +246,45 @@ const PagamentosCobradorModal: React.FC<{
   };
 
   /** "Estava atrasado quando pagou?" em palavras. */
-  const estavaAtrasado = (p: Pagamento): { texto: string; sub?: string } => {
-    if (p.origem === "acordo")
+  const estavaAtrasado = (p: Pagamento): string =>
+    p.origem === "acordo"
+      ? "Parcela de acordo"
+      : p.atraso === null
+        ? "Não"
+        : `Sim, ${dias(p.atraso)}`;
+
+  /** Vencimento da parcela e quantos dias antes/depois ele pagou. No app
+   * nao se sabe a parcela: e a mais antiga em aberto do cliente no dia (a
+   * que o app abate primeiro). */
+  const vencInfo = (p: Pagamento): { data: string; sub: string } => {
+    if (!p.vencimento)
       return {
-        texto: "Parcela de acordo",
-        sub: p.vencimento ? `vencia ${formatDate(p.vencimento)}` : undefined,
+        data: "—",
+        sub: p.origem === "app" ? "sem parcela em aberto" : "",
       };
-    const texto = p.atraso === null ? "Não" : `Sim, ${dias(p.atraso)}`;
-    if (p.origem === "loja_credito" && p.vencimento) {
-      const d = diasEntre(p.vencimento, p.dia);
-      const sub =
+    const d = diasEntre(p.vencimento, p.dia);
+    return {
+      data: formatDate(p.vencimento),
+      sub:
         d < 0
           ? `pagou ${dias(-d)} antes de vencer`
           : d === 0
             ? "pagou no dia do vencimento"
-            : `pagou ${dias(d)} depois de vencer`;
-      return { texto, sub: `parcela de ${formatDate(p.vencimento)}: ${sub}` };
-    }
-    return { texto };
+            : `pagou ${dias(d)} depois de vencer`,
+    };
   };
 
   const exportar = () => {
     const linhas = visiveis.map((p) => {
-      const e = estavaAtrasado(p);
+      const vi = vencInfo(p);
       return [
         p.cliente,
         p.documento,
         p.loja,
+        vi.data,
         formatDate(p.dia),
-        e.texto,
-        e.sub ?? "",
+        vi.sub,
+        estavaAtrasado(p),
         p.valor,
         p.faixa === FAIXA_OUTROS ? 0 : p.valorFaixa,
         p.faixa === FAIXA_OUTROS ? "" : ROTULO_FAIXA_RECEBIMENTO[p.faixa],
@@ -285,9 +299,10 @@ const PagamentosCobradorModal: React.FC<{
         "Cliente",
         "Documento",
         "Loja",
+        "Vencimento",
         "Pagou em",
+        "Antes/depois do vencimento",
         "Estava atrasado?",
-        "Detalhe",
         "Valor pago",
         "Valor que é cobrança",
         "Faixa de atraso",
@@ -452,33 +467,49 @@ const PagamentosCobradorModal: React.FC<{
                     </p>
                   )}
                 </div>
-                {destaque.valor > 0.004 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setFiltroFaixa(FAIXA_OUTROS);
-                      setFiltroOrigem("loja_credito");
-                    }}
-                    className="rounded-xl border border-amber-300 dark:border-amber-700 border-l-4 bg-white dark:bg-dark-bg-secondary p-3 text-left hover:bg-amber-50 dark:hover:bg-amber-900/10 lg:w-72"
-                    title="Clique para ver só esses clientes"
-                  >
+                {destaque.loja.valor + destaque.app.valor > 0.004 && (
+                  <div className="rounded-xl border border-amber-300 dark:border-amber-700 border-l-4 bg-white dark:bg-dark-bg-secondary p-3 lg:w-80">
                     <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                      Ponto de atenção
+                      Ponto de atenção · cliente não estava atrasado
                     </div>
-                    <div className="text-xl font-extrabold tabular-nums text-gray-900 dark:text-dark-text">
-                      {fmt(destaque.valor)}
+                    {(
+                      [
+                        ["loja_credito", destaque.loja, "crédito de loja"],
+                        ["app", destaque.app, "recebeu ele mesmo"],
+                      ] as [
+                        Origem,
+                        { valor: number; clientes: number },
+                        string,
+                      ][]
+                    )
+                      .filter(([, d]) => d.valor > 0.004)
+                      .map(([o, d, rotulo]) => (
+                        <button
+                          key={o}
+                          type="button"
+                          onClick={() => {
+                            setFiltroFaixa(FAIXA_OUTROS);
+                            setFiltroOrigem(o);
+                          }}
+                          className="mt-1 flex w-full items-baseline justify-between gap-2 rounded px-1 -mx-1 text-left hover:bg-amber-50 dark:hover:bg-amber-900/10"
+                          title="Clique para ver só esses pagamentos"
+                        >
+                          <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                            <span className="font-semibold text-gray-800 dark:text-dark-text">
+                              {rotulo}
+                            </span>{" "}
+                            · {d.clientes}{" "}
+                            {d.clientes === 1 ? "cliente" : "clientes"}
+                          </span>
+                          <span className="text-base font-extrabold tabular-nums text-gray-900 dark:text-dark-text">
+                            {fmt(d.valor)}
+                          </span>
+                        </button>
+                      ))}
+                    <div className="mt-1 text-[11px] text-blue-600 dark:text-blue-400">
+                      Clique numa linha para ver quais →
                     </div>
-                    <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                      de crédito de loja para {destaque.clientes}{" "}
-                      {destaque.clientes === 1
-                        ? "cliente que não estava atrasado"
-                        : "clientes que não estavam atrasados"}
-                      .{" "}
-                      <span className="font-semibold text-blue-600 dark:text-blue-400">
-                        Ver quais →
-                      </span>
-                    </div>
-                  </button>
+                  </div>
                 )}
               </div>
 
@@ -595,6 +626,12 @@ const PagamentosCobradorModal: React.FC<{
                       </SortTh>
                       <th
                         className={th}
+                        title="Vencimento da parcela paga. No “Recebeu ele mesmo” o app não diz a parcela: é a mais antiga em aberto do cliente no dia, que o app abate primeiro."
+                      >
+                        Vencimento
+                      </th>
+                      <th
+                        className={th}
                         title="No dia em que pagou, o cliente tinha alguma parcela vencida e não paga?"
                       >
                         Estava atrasado?
@@ -618,7 +655,7 @@ const PagamentosCobradorModal: React.FC<{
                   </thead>
                   <tbody>
                     {visiveis.map((p) => {
-                      const e = estavaAtrasado(p);
+                      const vi = vencInfo(p);
                       return (
                         <tr
                           key={`${p.origem}-${p.id}`}
@@ -637,6 +674,22 @@ const PagamentosCobradorModal: React.FC<{
                           <td className="px-3 py-2 whitespace-nowrap tabular-nums text-gray-700 dark:text-dark-text">
                             {formatDate(p.dia)}
                           </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            <div className="tabular-nums text-gray-700 dark:text-dark-text">
+                              {vi.data}
+                            </div>
+                            {vi.sub && (
+                              <div
+                                className={`text-[11px] ${
+                                  vi.sub.includes("antes")
+                                    ? "font-semibold text-amber-700 dark:text-amber-400"
+                                    : "text-gray-400"
+                                }`}
+                              >
+                                {vi.sub}
+                              </div>
+                            )}
+                          </td>
                           <td className="px-3 py-2">
                             <div
                               className={`font-semibold ${
@@ -645,13 +698,8 @@ const PagamentosCobradorModal: React.FC<{
                                   : "text-gray-900 dark:text-dark-text"
                               }`}
                             >
-                              {e.texto}
+                              {estavaAtrasado(p)}
                             </div>
-                            {e.sub && (
-                              <div className="text-[11px] text-gray-400">
-                                {e.sub}
-                              </div>
-                            )}
                           </td>
                           <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-900 dark:text-dark-text">
                             {fmt(p.valor)}
@@ -688,7 +736,7 @@ const PagamentosCobradorModal: React.FC<{
                     {visiveis.length === 0 && (
                       <tr>
                         <td
-                          colSpan={6}
+                          colSpan={7}
                           className="px-6 py-10 text-center text-sm text-gray-400"
                         >
                           Nenhum pagamento com esse filtro.
@@ -701,7 +749,7 @@ const PagamentosCobradorModal: React.FC<{
                       <tr className="border-t-2 border-gray-300 dark:border-dark-border bg-gray-100 dark:bg-dark-bg font-bold">
                         <td
                           className="px-3 py-2 text-gray-900 dark:text-dark-text"
-                          colSpan={3}
+                          colSpan={4}
                         >
                           {visiveis.length}{" "}
                           {visiveis.length === 1 ? "pagamento" : "pagamentos"} ·{" "}
