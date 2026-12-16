@@ -4087,6 +4087,25 @@ export type Database = {
           valor: number;
         }[];
       };
+      recebido_pagamentos_do_cobrador: {
+        Args: { p_ate: string; p_cobrador: string; p_de: string };
+        Returns: {
+          aprovado_em: string | null;
+          aprovado_por: string | null;
+          atraso: number | null;
+          cliente: string | null;
+          dia: string;
+          documento: string | null;
+          faixa: number;
+          loja: string | null;
+          origem: string;
+          ref_id: string;
+          valor: number;
+          valor_alem: number;
+          valor_faixa: number;
+          vencimento: string | null;
+        }[];
+      };
       redefinir_senha_usuario: {
         Args: { p_senha: string; p_user_id: string };
         Returns: undefined;

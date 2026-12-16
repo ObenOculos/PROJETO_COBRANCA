@@ -45,7 +45,8 @@ export interface LojaSemCobradorLinha {
 // contra o atraso, mas o atraso e o do DIA DO PAGAMENTO (correcao 16/12: com
 // o inicio do periodo, cliente que atrasou durante o mes e pagou depois da
 // cobranca contava como "sem atraso" -- R$ 10,4 mil da Monalisa em nov/26).
-// Atraso a partir de 3 dias; acordo a parte; o que passa do saldo em atraso
+// Atraso a partir de 1 dia (pedido do usuario, 16/12; a inadimplencia
+// segue com 3); acordo a parte; o que passa do saldo em atraso
 // do cliente conta como "nao estava atrasado".
 
 /** Faixas na ordem da tela: atraso do mais novo ao mais antigo, acordo e,
@@ -58,7 +59,7 @@ export const FAIXAS_RECEBIMENTO: readonly number[] = [
 
 /** Nomes da tela (16/12: o usuario pediu nomes faceis para o gestor). */
 export const ROTULO_FAIXA_RECEBIMENTO: Record<number, string> = {
-  1: "Atrasado de 3 a 30 dias",
+  1: "Atrasado de 1 a 30 dias",
   2: "Atrasado de 31 a 90 dias",
   3: "Atrasado de 91 dias a 1 ano",
   4: "Atrasado há mais de 1 ano",
@@ -66,16 +67,37 @@ export const ROTULO_FAIXA_RECEBIMENTO: Record<number, string> = {
   [FAIXA_OUTROS]: "Não estava atrasado quando pagou",
 };
 
+/** Nome curto para os botoes de filtro. */
+export const ROTULO_CURTO_FAIXA: Record<number, string> = {
+  1: "1 a 30 dias",
+  2: "31 a 90 dias",
+  3: "91 dias a 1 ano",
+  4: "Mais de 1 ano",
+  [FAIXA_ACORDO]: "Acordo",
+  [FAIXA_OUTROS]: "Não estava atrasado",
+};
+
+/** Cor de cada faixa: "nao estava atrasado" neutro; atraso numa rampa de um
+ * tom so, do mais novo (claro) ao mais antigo (escuro); acordo a parte. */
+export const COR_FAIXA_RECEBIMENTO: Record<number, string> = {
+  1: "bg-sky-300 dark:bg-sky-700",
+  2: "bg-sky-500",
+  3: "bg-sky-700 dark:bg-sky-400",
+  4: "bg-sky-900 dark:bg-sky-200",
+  [FAIXA_ACORDO]: "bg-violet-400",
+  [FAIXA_OUTROS]: "bg-gray-300 dark:bg-gray-600",
+};
+
 /** Explicacao de cada faixa (passar o mouse). */
 export const DICA_FAIXA_RECEBIMENTO: Record<number, string> = {
-  1: "Quando pagou, o cliente tinha parcela vencida havia 3 a 30 dias. Atraso recente.",
+  1: "Quando pagou, o cliente tinha parcela vencida havia 1 a 30 dias. Atraso recente.",
   2: "Quando pagou, o cliente tinha parcela vencida havia 31 a 90 dias.",
   3: "Quando pagou, o cliente tinha parcela vencida havia 91 dias a 1 ano.",
   4: "Quando pagou, o cliente tinha parcela vencida havia mais de 1 ano. Dívida antiga, a mais difícil de recuperar.",
   [FAIXA_ACORDO]:
     "Parcela de um acordo de renegociação. Conta como cobrança de atraso.",
   [FAIXA_OUTROS]:
-    "Quando pagou, o cliente não tinha parcela com 3 dias ou mais de atraso (pagou em dia ou adiantado), ou pagou além do que devia em atraso. Ele pagaria de qualquer jeito, então não é cobrança: fica fora do %.",
+    "Quando pagou, o cliente não tinha nenhuma parcela atrasada (pagou em dia ou adiantado), ou pagou além do que devia em atraso. Ele pagaria de qualquer jeito, então não é cobrança: fica fora do %.",
 };
 
 /** Valor por faixa (chave = numero da faixa). */

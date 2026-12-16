@@ -4,7 +4,9 @@ import SortTh from "../common/SortTh";
 import { formatCurrency, formatValorCurto } from "../../utils/formatters";
 import { USER_TYPE_LABELS } from "../../config/profiles";
 import { UserType } from "../../types";
+import PagamentosCobradorModal from "./PagamentosCobradorModal";
 import {
+  COR_FAIXA_RECEBIMENTO as COR_FAIXA,
   FAIXAS_RECEBIMENTO,
   PorFaixa,
   DICA_FAIXA_RECEBIMENTO,
@@ -51,17 +53,6 @@ const fmtValor = (n: number) => formatCurrency(n, false);
 const plural = (n: number, um: string, varios: string) =>
   `${n.toLocaleString("pt-BR")} ${n === 1 ? um : varios}`;
 
-/** Cor de cada faixa: em dia neutro; atraso numa rampa de um tom so, do
- * mais novo (claro) ao mais antigo (escuro); acordo a parte. */
-const COR_FAIXA: Record<number, string> = {
-  1: "bg-sky-300 dark:bg-sky-700",
-  2: "bg-sky-500",
-  3: "bg-sky-700 dark:bg-sky-400",
-  4: "bg-sky-900 dark:bg-sky-200",
-  [FAIXA_ACORDO]: "bg-violet-400",
-  [FAIXA_OUTROS]: "bg-gray-300 dark:bg-gray-600",
-};
-
 /** Barra do "Passou por ele": verde = o que passou por ele, cinza = loja sem
  * ele, so de cliente atrasado. */
 const BarraPassou: React.FC<{ dele: number; semEle: number }> = ({
@@ -95,7 +86,9 @@ const LadoFaixas: React.FC<{
   /** "Sem ele" nao tem acordo (acordo e sempre registro do cobrador). */
   semAcordo?: boolean;
   carregando: boolean;
-}> = ({ titulo, total, faixas, semAcordo = false, carregando }) => {
+  /** Abre a lista de pagamentos (so no "Total dele"). */
+  onAbrir?: (faixa?: number) => void;
+}> = ({ titulo, total, faixas, semAcordo = false, carregando, onAbrir }) => {
   const lista = FAIXAS_RECEBIMENTO.filter(
     (f) => !(semAcordo && f === FAIXA_ACORDO),
   );
@@ -136,21 +129,31 @@ const LadoFaixas: React.FC<{
           <ul className="mt-2 max-w-sm space-y-0.5">
             {lista.map((f) => {
               const v = Math.max(faixas?.[f] ?? 0, 0);
+              const clicavel = !!onAbrir && v > 0;
               return (
                 <li
                   key={f}
+                  onClick={clicavel ? () => onAbrir(f) : undefined}
                   className={`flex items-center gap-2 text-[11px] ${
                     f === FAIXA_OUTROS
                       ? "mt-1 border-t border-dashed border-gray-200 dark:border-dark-border pt-1"
                       : ""
-                  } ${v > 0 ? "text-gray-700 dark:text-dark-text" : "text-gray-400"}`}
+                  } ${v > 0 ? "text-gray-700 dark:text-dark-text" : "text-gray-400"} ${
+                    clicavel
+                      ? "-mx-1 cursor-pointer rounded px-1 hover:bg-white dark:hover:bg-dark-bg"
+                      : ""
+                  }`}
                 >
                   <span
                     className={`h-2 w-2 shrink-0 rounded-full ${COR_FAIXA[f]}`}
                   />
                   <span
-                    className="flex-1 cursor-help"
-                    title={DICA_FAIXA_RECEBIMENTO[f]}
+                    className={`flex-1 ${clicavel ? "" : "cursor-help"}`}
+                    title={
+                      clicavel
+                        ? `${DICA_FAIXA_RECEBIMENTO[f]} Clique para ver os pagamentos.`
+                        : DICA_FAIXA_RECEBIMENTO[f]
+                    }
                   >
                     {ROTULO_FAIXA_RECEBIMENTO[f]}
                     {f === FAIXA_OUTROS && (
@@ -170,6 +173,15 @@ const LadoFaixas: React.FC<{
               );
             })}
           </ul>
+          {onAbrir && (
+            <button
+              type="button"
+              onClick={() => onAbrir()}
+              className="mt-2 text-[11px] font-semibold text-blue-600 hover:underline dark:text-blue-400"
+            >
+              Ver pagamentos um a um →
+            </button>
+          )}
         </>
       )}
     </div>
@@ -185,7 +197,15 @@ const OrigemRecebidoCobradores: React.FC<{
   erro?: string | null;
   /** App e atribuido ainda carregando. */
   carregando?: boolean;
-}> = ({ linhas, semEle, contaFaixas, erro, carregando = false }) => {
+  /** Periodo (YYYY-MM-DD), para a lista de pagamentos. */
+  de: string;
+  ate: string;
+}> = ({ linhas, semEle, contaFaixas, erro, carregando = false, de, ate }) => {
+  const [lista, setLista] = useState<{
+    id: string;
+    nome: string;
+    faixa?: number;
+  } | null>(null);
   const [chave, setChave] = useState<Chave>("conta");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
   const [aberto, setAberto] = useState<string | null>(null);
@@ -314,7 +334,7 @@ const OrigemRecebidoCobradores: React.FC<{
         </span>
         <span
           className="ml-auto inline-flex items-center gap-1"
-          title="Cada cliente conta para o cobrador que era dono da carteira no dia em que pagou. “Pagou na loja sem ele” só entra se o cobrador não lançou nada daquele cliente no app (pagamento num mês e baixa no mês vizinho, até 45 dias, não conta). A faixa é o atraso no dia do pagamento, a partir de 3 dias — nas Metas é o atraso no início do mês, por isso os valores por faixa não batem com elas."
+          title="Cada cliente conta para o cobrador que era dono da carteira no dia em que pagou. “Pagou na loja sem ele” só entra se o cobrador não lançou nada daquele cliente no app (pagamento num mês e baixa no mês vizinho, até 45 dias, não conta). A faixa é o atraso no dia do pagamento, a partir de 1 dia — nas Metas é o atraso no início do mês, por isso os valores por faixa não batem com elas."
         >
           <Info className="h-3.5 w-3.5" /> como é contado
         </span>
@@ -545,6 +565,9 @@ const OrigemRecebidoCobradores: React.FC<{
                             total={c.conta}
                             faixas={c.faixasConta}
                             carregando={carregando || faixasCarregando}
+                            onAbrir={(faixa) =>
+                              setLista({ id: c.id, nome: c.name, faixa })
+                            }
                           />
                           <LadoFaixas
                             titulo="Pagou na loja sem ele"
@@ -642,6 +665,16 @@ const OrigemRecebidoCobradores: React.FC<{
           )}
         </table>
       </div>
+      {lista && (
+        <PagamentosCobradorModal
+          cobradorId={lista.id}
+          cobradorNome={lista.nome}
+          de={de}
+          ate={ate}
+          faixaInicial={lista.faixa}
+          onClose={() => setLista(null)}
+        />
+      )}
     </div>
   );
 };

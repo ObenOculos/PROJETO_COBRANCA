@@ -1869,6 +1869,8 @@ const CollectorsSummary: React.FC<{
               contaFaixas={contaFaixasMapa}
               erro={semEleAtual?.erro ?? null}
               carregando={!atribuicoesProntas || !acordoPagosProntos}
+              de={dateFrom}
+              ate={dateTo}
             />
           ) : (
           <>
