@@ -1857,7 +1857,7 @@ const CollectorsSummary: React.FC<{
                   ativo: verOrigem,
                   onClick: () => setVerOrigem(true),
                   title:
-                    "Por cobrador: o que ele recebeu, o pago na loja atribuído e o que a loja recebeu sem ele",
+                    "Por cobrador: o que ele recebeu, o que pagou na loja com crédito dele e o que pagou na loja sem ele",
                 }}
               />
             </div>
