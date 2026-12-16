@@ -136,6 +136,55 @@ export interface ResumoEmpresa {
 const saldoParcela = (c: Collection) =>
   (c.valor_original || 0) - (c.valor_recebido || 0) - (c.desconto || 0);
 
+/** Titulos do recorte de lojas e os mesmos titulos agrupados por cliente. */
+const recorteDaBase = (
+  collections: Collection[],
+  lojasExcluidas: Set<string>,
+) => {
+  const titulos =
+    lojasExcluidas.size > 0
+      ? collections.filter((c) => !lojasExcluidas.has(c.nome_da_loja ?? ""))
+      : collections;
+  const porCliente = new Map<string, Collection[]>();
+  titulos.forEach((c) => {
+    if (!c.documento) return;
+    const lista = porCliente.get(c.documento);
+    if (lista) lista.push(c);
+    else porCliente.set(c.documento, [c]);
+  });
+  return { titulos, porCliente };
+};
+
+/**
+ * "Vencido em aberto" de hoje: o mesmo r.carteira.vencido do painel Empresa
+ * (clientBalanceSplit por cliente, ja seguindo o acordo ativo). A aba
+ * Inadimplencia usa este numero no card (16/12) -- antes somava as faixas de
+ * atraso dos titulos originais a partir de 3 dias e dava outro valor com o
+ * mesmo nome.
+ */
+export const vencidoEmAbertoHoje = ({
+  collections,
+  acordoAtivoParcelas,
+  lojasExcluidas = new Set<string>(),
+}: {
+  collections: Collection[];
+  acordoAtivoParcelas: AcordoAtivoOverdueMap;
+  lojasExcluidas?: Set<string>;
+}): number => {
+  const atrasoDias = criarCalculoAtraso();
+  const { porCliente } = recorteDaBase(collections, lojasExcluidas);
+  let vencido = 0;
+  porCliente.forEach((lista, documento) => {
+    const split = clientBalanceSplit(
+      { document: documento, sales: [{ installments: lista } as SaleGroup] },
+      acordoAtivoParcelas,
+      atrasoDias,
+    );
+    if (split.vencido > 0.01) vencido += split.vencido;
+  });
+  return vencido;
+};
+
 export const resumoEmpresa = ({
   collections,
   scheduledVisits,
@@ -165,18 +214,7 @@ export const resumoEmpresa = ({
   registradoPorCliente?: Map<string, number>;
 }): ResumoEmpresa => {
   const atrasoDias = criarCalculoAtraso();
-  const titulos =
-    lojasExcluidas.size > 0
-      ? collections.filter((c) => !lojasExcluidas.has(c.nome_da_loja ?? ""))
-      : collections;
-
-  const porCliente = new Map<string, Collection[]>();
-  titulos.forEach((c) => {
-    if (!c.documento) return;
-    const lista = porCliente.get(c.documento);
-    if (lista) lista.push(c);
-    else porCliente.set(c.documento, [c]);
-  });
+  const { titulos, porCliente } = recorteDaBase(collections, lojasExcluidas);
 
   // Agendamento aberto (inclui o que ja passou da data sem registro: o
   // cliente esta agendado, so que atrasado -- isso aparece por cobrador).

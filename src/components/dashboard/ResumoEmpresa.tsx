@@ -41,10 +41,13 @@ import { AgendaCobrador, agendadosDaqui } from "../../hooks/useAgendaPeriodo";
 import { RitmoMeta, StatusRitmo } from "../../filters/ritmoMeta";
 import {
   formatarPct,
+  pctInadimplencia,
   rotuloDia,
   rotuloFoto,
   rotuloPeriodo,
+  somarMeses,
 } from "../../filters/inadimplenciaHistorico";
+import { useHistorico } from "../../hooks/useInadimplenciaHistorico";
 import {
   formatCurrency,
   formatValorCurto as fmtValorCurto,
@@ -1651,6 +1654,28 @@ const ResumoEmpresa: React.FC<{
     ],
   );
 
+  // "Mes anterior" do card Inadimplencia (16/12): o retrato GUARDADO no fim
+  // do mes anterior (inadimplencia_retrato, a mesma fonte do grafico e da
+  // aba Inadimplencia), e nao a foto refeita hoje com os dados atuais -- que
+  // mudava depois de venda cancelada/titulo corrigido e dava 19,4% aqui x
+  // 19,7% na aba. Enquanto carrega, sem tracinho; se a consulta falhar ou o
+  // mes nao tiver retrato, fica a foto refeita.
+  const mesAnterior = somarMeses(r.inadimplenciaDia.slice(0, 7), -1);
+  const lojasFiltro =
+    lojasExcluidas.size === 0
+      ? null
+      : lojas.filter((l) => !lojasExcluidas.has(l));
+  const retrato = useHistorico(mesAnterior, mesAnterior, lojasFiltro, null);
+  const rCard = useMemo(() => {
+    if (retrato.erro) return r;
+    if (retrato.dados === null) return { ...r, inadimplenciaAnteriorPct: null };
+    const ponto = retrato.dados.find(
+      (p) => p.dia.slice(0, 7) === mesAnterior,
+    );
+    if (!ponto || ponto.venceu <= 0) return r;
+    return { ...r, inadimplenciaAnteriorPct: pctInadimplencia(ponto) };
+  }, [r, retrato.dados, retrato.erro, mesAnterior]);
+
   return (
     <div className="space-y-3">
       <div className="flex flex-col sm:flex-row sm:items-center gap-2">
@@ -1691,7 +1716,7 @@ const ResumoEmpresa: React.FC<{
             <CardCarteira r={r} empresa />
           </div>
           <div className="grid min-w-0 xl:col-span-2">
-            <CardInadimplencia r={r} onVerMesAMes={onVerInadimplencia} />
+            <CardInadimplencia r={rCard} onVerMesAMes={onVerInadimplencia} />
           </div>
           <div className="grid min-w-0 xl:col-span-2">
             <CardPrevisao r={r} />

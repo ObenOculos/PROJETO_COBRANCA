@@ -20,7 +20,8 @@ import {
   useHistorico,
   useInadimplenciaPeriodo,
 } from "../../hooks/useInadimplenciaHistorico";
-import { formatCurrency } from "../../utils/formatters";
+import { formatCurrency, formatValorCurto } from "../../utils/formatters";
+import { vencidoEmAbertoHoje } from "../../filters/resumoEmpresa";
 import { todayLocalStr } from "../../config/visitStatus";
 import { InfoDica, Pilula } from "./ResumoEmpresa";
 import { PERIODO_TUDO_DE } from "../../filters/periodo";
@@ -734,7 +735,7 @@ const AcompanhamentoInadimplencia: React.FC<{
   dateTo: string;
   today: string;
 }> = ({ dateFrom, dateTo, today }) => {
-  const { users } = useCollection();
+  const { users, collections, acordoAtivoOverdueMap } = useCollection();
   // 26/11 (usuario: "mesmo filtro do Geral"): o periodo vem do Resumo. O
   // grafico vai do mes do "De" ao mes do "Ate" (no maximo o mes atual; nunca
   // antes do inicio da base) e os cards mostram o mes do "Ate". Atalhos
@@ -792,6 +793,19 @@ const AcompanhamentoInadimplencia: React.FC<{
     lojasExcluidas.size === 0
       ? null
       : lojas.filter((l) => !lojasExcluidas.has(l));
+
+  // "Vencido em aberto" do card (16/12): o mesmo numero do card do Geral
+  // (carteira de hoje, seguindo o acordo ativo), com o mesmo recorte de
+  // lojas. Antes era a soma das faixas dos titulos originais (3+ dias).
+  const vencidoHoje = useMemo(
+    () =>
+      vencidoEmAbertoHoje({
+        collections,
+        acordoAtivoParcelas: acordoAtivoOverdueMap,
+        lojasExcluidas,
+      }),
+    [collections, acordoAtivoOverdueMap, lojasExcluidas],
+  );
 
   // Um mes antes do inicio, para o "vs. mes passado" e o veredito existirem
   // mesmo com um mes so no grafico (Mes atual, Hoje, 7 dias...).
@@ -1170,19 +1184,21 @@ const AcompanhamentoInadimplencia: React.FC<{
               pilulas={
                 atual
                   ? [
+                      // 16/12: mesmo formato e mesma fonte do card do Geral.
                       {
-                        valor: fmtCurto(atual.naoPago),
+                        valor: formatValorCurto(atual.naoPago),
                         rotulo: "sem pagar",
                         tom: "red",
                         hint: fmtValor(atual.naoPago),
                       },
-                      // 01/12: todo o vencido em aberto da foto (soma das
-                      // faixas, inclusive 1 ano+), no lugar do "venceu".
                       {
-                        valor: fmtCurto(atrasoTotal(atual)),
-                        rotulo: "vencido em aberto",
+                        valor: formatValorCurto(vencidoHoje),
+                        rotulo:
+                          atual.dia === hoje
+                            ? "vencido em aberto"
+                            : "vencido hoje",
                         tom: "gray",
-                        hint: `${fmtValor(atrasoTotal(atual))} vencidos e não pagos, de qualquer idade (o "sem pagar" é só a parte dos 12 meses). Base do %: ${fmtValor(atual.venceu)} venceram em 12 meses.`,
+                        hint: `${fmtValor(vencidoHoje)} vencidos e não pagos hoje, de qualquer idade (o "sem pagar" é só a parte dos 12 meses). Base do %: ${fmtValor(atual.venceu)} venceram em 12 meses.`,
                       },
                       ...(pi && pi.safraVenceu > 0
                         ? [
