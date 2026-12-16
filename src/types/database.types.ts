@@ -4070,9 +4070,11 @@ export type Database = {
           base_valor: number;
           cliente: string;
           cobrador_id: string;
+          base_f1: number;
+          base_f2: number;
+          base_f3: number;
+          base_f4: number;
           documento: string;
-          faixa_inicio: number;
-          atrasado_inicio: number;
           lojas: string;
           ultima_baixa: string;
         }[];

@@ -11,12 +11,7 @@
 // no outro) e nao conta.
 
 import { classificarConferencia } from "./conferenciaRecebimentos";
-import {
-  FAIXA_ACORDO,
-  FAIXA_OUTROS,
-  FAIXAS_ATRASO,
-  ROTULO_FAIXA_ATRASO,
-} from "./metasCobranca";
+import { FAIXA_ACORDO, FAIXA_OUTROS, FAIXAS_ATRASO } from "./metasCobranca";
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
 
@@ -39,30 +34,48 @@ export interface LojaSemCobradorLinha {
   /** Totais da janela de 45 dias (para o "so data"). */
   baseJanela: number;
   appJanela: number;
-  /** Faixa de atraso do cliente no inicio do periodo (1-4; 6 = sem
-   * atraso) e o saldo em atraso que ele tinha -- regra das metas
-   * (atraso_clientes_em, migration 20261216000007). */
-  faixaInicio: number;
-  atrasadoInicio: number;
+  /** Do baixado, quanto por faixa de atraso da PARCELA no dia do pagamento
+   * (1-4; o resto do baseValor nao estava atrasado) -- faixa_parcela_no_dia,
+   * migration 20261216000008. */
+  baseFaixas: PorFaixa;
 }
 
 // ---------------------------------------------------------------------------
-// Faixas de recebimento (expansao da tabela, 16/12). Mesmas faixas e regra
-// das Metas contra o atraso: atraso do cliente no INICIO do periodo; acordo
-// a parte; o que passa do saldo em atraso conta como "sem atraso no inicio".
+// Faixas de recebimento (expansao da tabela, 16/12). Mesmas faixas das Metas
+// contra o atraso, mas o atraso e o do DIA DO PAGAMENTO (correcao 16/12: com
+// o inicio do periodo, cliente que atrasou durante o mes e pagou depois da
+// cobranca contava como "sem atraso" -- R$ 10,4 mil da Monalisa em nov/26).
+// Atraso a partir de 3 dias; acordo a parte; o que passa do saldo em atraso
+// do cliente conta como "nao estava atrasado".
 
 /** Faixas na ordem da tela: atraso do mais novo ao mais antigo, acordo e,
- * por ultimo, em dia (fica fora do "Passou por ele"). */
+ * por ultimo, "nao estava atrasado" (fica fora do "Passou por ele"). */
 export const FAIXAS_RECEBIMENTO: readonly number[] = [
   ...FAIXAS_ATRASO,
   FAIXA_ACORDO,
   FAIXA_OUTROS,
 ];
 
+/** Nomes da tela (16/12: o usuario pediu nomes faceis para o gestor). */
 export const ROTULO_FAIXA_RECEBIMENTO: Record<number, string> = {
-  ...ROTULO_FAIXA_ATRASO,
-  [FAIXA_ACORDO]: "Acordo",
-  [FAIXA_OUTROS]: "Sem atraso no início do período",
+  1: "Atrasado de 3 a 30 dias",
+  2: "Atrasado de 31 a 90 dias",
+  3: "Atrasado de 91 dias a 1 ano",
+  4: "Atrasado há mais de 1 ano",
+  [FAIXA_ACORDO]: "Parcela de acordo",
+  [FAIXA_OUTROS]: "Não estava atrasado quando pagou",
+};
+
+/** Explicacao de cada faixa (passar o mouse). */
+export const DICA_FAIXA_RECEBIMENTO: Record<number, string> = {
+  1: "Quando pagou, o cliente tinha parcela vencida havia 3 a 30 dias. Atraso recente.",
+  2: "Quando pagou, o cliente tinha parcela vencida havia 31 a 90 dias.",
+  3: "Quando pagou, o cliente tinha parcela vencida havia 91 dias a 1 ano.",
+  4: "Quando pagou, o cliente tinha parcela vencida havia mais de 1 ano. Dívida antiga, a mais difícil de recuperar.",
+  [FAIXA_ACORDO]:
+    "Parcela de um acordo de renegociação. Conta como cobrança de atraso.",
+  [FAIXA_OUTROS]:
+    "Quando pagou, o cliente não tinha parcela com 3 dias ou mais de atraso (pagou em dia ou adiantado), ou pagou além do que devia em atraso. Ele pagaria de qualquer jeito, então não é cobrança: fica fora do %.",
 };
 
 /** Valor por faixa (chave = numero da faixa). */
@@ -90,22 +103,37 @@ export const semEleDoCliente = (l: LojaSemCobradorLinha): number => {
   return round2(Math.max(l.baseValor - registrado, 0));
 };
 
-/** Divide o "sem ele" do cliente pela faixa: o saldo em atraso que ele
- * tinha no inicio do periodo, descontado o que foi registrado no app ou
- * atribuido (que abate o atraso primeiro), fica na faixa dele; o resto e em
- * dia/adiantado. Mesma ideia do teto das metas. */
+/** Divide o "sem ele" do cliente pela faixa. O baixado ja vem por faixa da
+ * parcela no dia do pagamento; o que foi registrado no app ou atribuido abate
+ * primeiro o atraso mais antigo (a ordem em que o app aplica o pagamento), e
+ * o que sobra em cada faixa e o "sem ele". */
 export const semEleFaixas = (
   l: LojaSemCobradorLinha,
   semEle: number,
 ): PorFaixa => {
   const f: PorFaixa = {};
-  const ehAtraso = (FAIXAS_ATRASO as readonly number[]).includes(l.faixaInicio);
-  const restoAtraso = ehAtraso
-    ? Math.max(l.atrasadoInicio - l.appValor - l.atribuidoValor, 0)
-    : 0;
-  const atrasado = Math.min(semEle, restoAtraso);
-  somarFaixa(f, l.faixaInicio, atrasado);
-  somarFaixa(f, FAIXA_OUTROS, semEle - atrasado);
+  if (semEle <= 0) return f;
+  const atrasadoBase = FAIXAS_ATRASO.reduce(
+    (s, k) => s + (l.baseFaixas[k] ?? 0),
+    0,
+  );
+  const partes: [number, number][] = [
+    ...[...FAIXAS_ATRASO]
+      .reverse()
+      .map((k): [number, number] => [k, l.baseFaixas[k] ?? 0]),
+    [FAIXA_OUTROS, Math.max(l.baseValor - atrasadoBase, 0)],
+  ];
+  let abater = Math.max(l.appValor + l.atribuidoValor, 0);
+  let falta = semEle;
+  partes.forEach(([faixa, valor]) => {
+    const abatido = Math.min(valor, abater);
+    abater -= abatido;
+    const resto = Math.min(valor - abatido, falta);
+    falta -= resto;
+    somarFaixa(f, faixa, resto);
+  });
+  // Arredondamento: o que faltar fica em "nao estava atrasado".
+  somarFaixa(f, FAIXA_OUTROS, falta);
   return f;
 };
 

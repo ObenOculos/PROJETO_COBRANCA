@@ -7,6 +7,7 @@ import { UserType } from "../../types";
 import {
   FAIXAS_RECEBIMENTO,
   PorFaixa,
+  DICA_FAIXA_RECEBIMENTO,
   ROTULO_FAIXA_RECEBIMENTO,
   SemEleCobrador,
   somaAtrasado,
@@ -19,8 +20,8 @@ import { FAIXA_ACORDO, FAIXA_OUTROS } from "../../filters/metasCobranca";
 // "sem ele" e das faixas e de filters/origemRecebido; app e atribuido vem das
 // mesmas somas do card Desempenho (CollectorsSummary).
 // 16/12: clicar em "Conta para ele" ou "A loja recebeu sem ele" abre, embaixo
-// do cobrador, os dois lados por faixa de atraso do cliente no inicio do
-// periodo (regra das metas). "Passou por ele" conta so dinheiro de cliente
+// do cobrador, os dois lados por faixa de atraso no dia do pagamento (nao no
+// inicio do periodo, como nas metas). "Passou por ele" conta so dinheiro de cliente
 // atrasado (decisao do usuario: em dia nao e trabalho de cobranca).
 
 export interface OrigemCobradorLinha {
@@ -148,12 +149,8 @@ const LadoFaixas: React.FC<{
                     className={`h-2 w-2 shrink-0 rounded-full ${COR_FAIXA[f]}`}
                   />
                   <span
-                    className="flex-1"
-                    title={
-                      f === FAIXA_OUTROS
-                        ? "Cliente que não tinha atraso no início do período (inclui a parcela que venceu dentro dele), ou o que o cliente pagou além do atraso que tinha. Não é recuperação de atraso, por isso fica fora do “Passou por ele”."
-                        : undefined
-                    }
+                    className="flex-1 cursor-help"
+                    title={DICA_FAIXA_RECEBIMENTO[f]}
                   >
                     {ROTULO_FAIXA_RECEBIMENTO[f]}
                     {f === FAIXA_OUTROS && (
@@ -311,12 +308,13 @@ const OrigemRecebidoCobradores: React.FC<{
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500 dark:text-dark-text-secondary">
         <span>
-          Clique em <strong>Conta para ele</strong> ou{" "}
-          <strong>A loja recebeu sem ele</strong> para ver por faixa de atraso.
+          Clique em <strong>Total dele</strong> ou{" "}
+          <strong>Pagou na loja sem ele</strong> para ver por faixa de atraso.
+          Passe o mouse nos títulos para entender cada coluna.
         </span>
         <span
           className="ml-auto inline-flex items-center gap-1"
-          title="“Sem ele”: o que o ERP baixou de clientes que eram da carteira do cobrador no dia do pagamento, sem pagamento no app nem atribuição do mesmo cliente (registro num mês e baixa no vizinho, até 45 dias, não conta). Faixa = atraso mais antigo do cliente no início do período, como nas Metas. “Passou por ele” conta só cliente atrasado."
+          title="Cada cliente conta para o cobrador que era dono da carteira no dia em que pagou. “Pagou na loja sem ele” só entra se o cobrador não lançou nada daquele cliente no app (pagamento num mês e baixa no mês vizinho, até 45 dias, não conta). A faixa é o atraso no dia do pagamento, a partir de 3 dias — nas Metas é o atraso no início do mês, por isso os valores por faixa não batem com elas."
         >
           <Info className="h-3.5 w-3.5" /> como é contado
         </span>
@@ -346,54 +344,54 @@ const OrigemRecebidoCobradores: React.FC<{
                 dir={dir}
                 onClick={() => ordenar("app")}
                 className={`${th} border-l border-gray-200 dark:border-dark-border`}
-                title="Lançado por ele no app no período, com as parcelas de acordo (estornos descontados)"
+                title="O cobrador recebeu do cliente e lançou no app: Pix, dinheiro, boleto, cartão e parcelas de acordo. Estornos já descontados."
               >
-                Recebeu pelo app
+                Recebeu ele mesmo
               </SortTh>
               <SortTh
                 active={chave === "atribuido"}
                 dir={dir}
                 onClick={() => ordenar("atribuido")}
                 className={th}
-                title="O cliente pagou na loja e o gestor aprovou o pedido do cobrador (Correções > Pagos na loja)"
+                title="O cliente pagou na loja depois que o cobrador falou com ele. O cobrador pediu e o gestor aprovou (Correções > Pagos na loja), então o valor conta para ele."
               >
-                Pago na loja atribuído
+                Pagou na loja, crédito dele
               </SortTh>
               <SortTh
                 active={chave === "conta"}
                 dir={dir}
                 onClick={() => ordenar("conta")}
                 className={th}
-                title="App + pago na loja atribuído: o que conta no desempenho e na meta"
+                title="Recebeu ele mesmo + pagou na loja com crédito dele. É o que conta no desempenho e na meta do cobrador. Clique no valor para ver por faixa de atraso."
               >
-                Conta para ele
+                Total dele
               </SortTh>
               <SortTh
                 active={chave === "semEle"}
                 dir={dir}
                 onClick={() => ordenar("semEle")}
                 className={`${th} border-l border-gray-200 dark:border-dark-border`}
-                title="Clientes da carteira dele no dia do pagamento que pagaram na loja sem registro dele. Não conta para ele."
+                title="Clientes da carteira dele que pagaram na loja ou no boleto sem nenhum registro do cobrador. Não conta para ele. Clique no valor para ver por faixa de atraso."
               >
-                A loja recebeu sem ele
+                Pagou na loja sem ele
               </SortTh>
               <SortTh
                 active={chave === "total"}
                 dir={dir}
                 onClick={() => ordenar("total")}
                 className={th}
-                title="Total recebido: o que conta para ele + o que a loja recebeu sem ele"
+                title="Tudo o que entrou dos clientes dele no período: total dele + pagou na loja sem ele."
               >
-                Total recebido
+                Total que entrou
               </SortTh>
               <SortTh
                 active={chave === "pct"}
                 dir={dir}
                 onClick={() => ordenar("pct")}
                 className={th}
-                title="Só cliente atrasado: do dinheiro que entrou de cliente atrasado, quanto passou por ele. Cliente em dia pagando na loja não entra."
+                title="Só clientes atrasados: dos atrasados que pagaram, quanto passou pelo cobrador. Quem pagou em dia não entra, porque pagaria de qualquer jeito. Verde = passou por ele; cinza = pagou na loja sem ele."
               >
-                Passou por ele
+                % cobrado por ele
               </SortTh>
             </tr>
           </thead>
@@ -539,18 +537,17 @@ const OrigemRecebidoCobradores: React.FC<{
                       <td />
                       <td colSpan={7} className="px-3 pb-4 pt-2">
                         <div className="mb-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                          Por faixa de atraso do cliente no início do período (a
-                          mesma das Metas contra o atraso).
+                          Por faixa de atraso no dia em que o cliente pagou.
                         </div>
                         <div className="grid gap-6 md:grid-cols-2">
                           <LadoFaixas
-                            titulo="Conta para ele"
+                            titulo="Total dele"
                             total={c.conta}
                             faixas={c.faixasConta}
                             carregando={carregando || faixasCarregando}
                           />
                           <LadoFaixas
-                            titulo="A loja recebeu sem ele"
+                            titulo="Pagou na loja sem ele"
                             total={c.semEleValor}
                             faixas={c.faixasSemEle}
                             semAcordo

@@ -447,8 +447,12 @@ const CollectorsSummary: React.FC<{
           atribuidoValor: Number(r.atribuido_valor) || 0,
           baseJanela: Number(r.base_janela) || 0,
           appJanela: Number(r.app_janela) || 0,
-          faixaInicio: Number(r.faixa_inicio) || 6,
-          atrasadoInicio: Number(r.atrasado_inicio) || 0,
+          baseFaixas: {
+            1: Number(r.base_f1) || 0,
+            2: Number(r.base_f2) || 0,
+            3: Number(r.base_f3) || 0,
+            4: Number(r.base_f4) || 0,
+          },
         }),
       );
     })
@@ -474,8 +478,8 @@ const CollectorsSummary: React.FC<{
     [semEleAtual?.linhas],
   );
   // Item 145 (16/12): o que conta para cada cobrador por faixa de atraso do
-  // cliente no inicio do periodo (RPC recebido_faixas_por_cobrador, regra
-  // das metas). Base do "Passou por ele" (so atrasados) e da expansao.
+  // cliente no dia do pagamento (RPC recebido_faixas_por_cobrador). Base do
+  // "Passou por ele" (so atrasados) e da expansao.
   type LinhaFaixa = { cobradorId: string; faixa: number; valor: number };
   const chaveFaixas = `recebidoFaixasPorCobrador|${dateFrom}|${dateTo}`;
   const [faixasEstado, setFaixasEstado] = useState<{
