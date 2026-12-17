@@ -209,7 +209,9 @@ type SituacaoCarteira =
   | "atendidosSemana"
   | "semAtendimento"
   | "quitados"
-  | "pagouNaLoja";
+  | "pagouNaLoja"
+  | "agendados";
+type QuandoAgendado = "todos" | "hoje" | "amanha" | "semana" | "depois";
 type FaixaCarteira = "todas" | "critical" | "high" | "medium" | "low" | "emDia";
 
 // Colunas ordenaveis, compartilhadas pela tabela da Carteira completa e
@@ -447,6 +449,8 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
   const [situacaoCarteira, setSituacaoCarteira] =
     useState<SituacaoCarteira>("todos");
   const [faixaCarteira, setFaixaCarteira] = useState<FaixaCarteira>("todas");
+  // Recorte por data dentro do filtro Agendados (Hoje, Amanha...).
+  const [quandoAgendado, setQuandoAgendado] = useState<QuandoAgendado>("todos");
   // Filtro "Pagou na loja" (2026-11-23): o que o cobrador ainda pode pedir
   // ao gestor. Lido so com a Carteira completa aberta (e de novo ao fechar o
   // pedido); vem dos contatos dele, inclui cliente que saiu da carteira.
@@ -1164,13 +1168,19 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
       if (s === "quitados") return false;
       // Lista propria (pagosLoja), fora da carteira.
       if (s === "pagouNaLoja") return false;
+      // Agendados (17/12): ligacao/WhatsApp marcado para hoje ou depois. Os
+      // atrasados ficam em "Para hoje".
+      if (s === "agendados") {
+        const ag = scheduledContactByDocument.get(g.document);
+        return !!ag && ag.scheduledDate >= today;
+      }
       const dias = diasDesdeAtendimento(g.document);
       if (s === "atendidosHoje") return dias !== null && dias <= 0;
       if (s === "atendidosSemana")
         return dias !== null && dias > 0 && dias <= SEM_CONTATO_DIAS;
       return dias === null || dias > SEM_CONTATO_DIAS;
     },
-    [motivoParaHojeDe, diasDesdeAtendimento],
+    [motivoParaHojeDe, diasDesdeAtendimento, scheduledContactByDocument, today],
   );
 
   const contagemCarteira = useMemo(() => {
@@ -1178,7 +1188,13 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     const faixa = new Map<string, number>();
     walletFilteredGroups.forEach((g) => {
       (
-        ["paraHoje", "atendidosHoje", "atendidosSemana", "semAtendimento"] as const
+        [
+          "paraHoje",
+          "atendidosHoje",
+          "atendidosSemana",
+          "semAtendimento",
+          "agendados",
+        ] as const
       ).forEach((s) => {
         if (estaNaSituacao(g, s)) situacao.set(s, (situacao.get(s) ?? 0) + 1);
       });
@@ -1192,13 +1208,36 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     return { situacao, faixa };
   }, [walletFilteredGroups, quitadosNaCarteira, estaNaSituacao, faixaDoCliente]);
 
+  const quandoDoAgendamento = React.useCallback(
+    (doc: string): Exclude<QuandoAgendado, "todos"> | null => {
+      const d = scheduledContactByDocument.get(doc)?.scheduledDate;
+      if (!d || d < today) return null;
+      if (d === today) return "hoje";
+      if (d === addDaysLocalStr(today, 1)) return "amanha";
+      if (d <= addDaysLocalStr(today, 7)) return "semana";
+      return "depois";
+    },
+    [scheduledContactByDocument, today],
+  );
+
   const carteiraFiltrada = useMemo(() => {
     const devendo = sortedWalletFilteredGroups.filter(
       (g) =>
         (situacaoCarteira === "todos" ||
           estaNaSituacao(g, situacaoCarteira)) &&
-        (faixaCarteira === "todas" || faixaDoCliente(g) === faixaCarteira),
+        (faixaCarteira === "todas" || faixaDoCliente(g) === faixaCarteira) &&
+        (situacaoCarteira !== "agendados" ||
+          quandoAgendado === "todos" ||
+          quandoDoAgendamento(g.document) === quandoAgendado),
     );
+    // Agendados sem ordem clicada: o mais proximo primeiro.
+    if (situacaoCarteira === "agendados" && !sortKey) {
+      const quando = (g: ClientGroup) => {
+        const ag = scheduledContactByDocument.get(g.document);
+        return `${ag?.scheduledDate ?? ""} ${ag?.scheduledTime ?? "99:99"}`;
+      };
+      devendo.sort((a, b) => quando(a).localeCompare(quando(b)));
+    }
     // "Quitados" ignora a faixa (quitado nao tem faixa): senao o chip
     // mostraria (n) e a lista viria vazia.
     const quitados =
@@ -1215,7 +1254,38 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     faixaCarteira,
     estaNaSituacao,
     faixaDoCliente,
+    sortKey,
+    scheduledContactByDocument,
+    quandoAgendado,
+    quandoDoAgendamento,
   ]);
+
+  // Resumo do filtro Agendados: quantos em cada data (respeita busca/faixa).
+  const resumoAgendados = useMemo(() => {
+    const r = { hoje: 0, amanha: 0, semana: 0, depois: 0 };
+    walletFilteredGroups.forEach((g) => {
+      const q = quandoDoAgendamento(g.document);
+      if (!q) return;
+      if (faixaCarteira !== "todas" && faixaDoCliente(g) !== faixaCarteira)
+        return;
+      r[q]++;
+    });
+    return r;
+  }, [walletFilteredGroups, quandoDoAgendamento, faixaCarteira, faixaDoCliente]);
+
+  // Agendados da carteira INTEIRA (card Previsao do Meu desempenho): quantos
+  // e quanto devem de vencido hoje. Nao soma na previsao (o dinheiro ja esta
+  // nas parcelas); e so o atalho para a lista.
+  const agendadosPainel = useMemo(() => {
+    let clientes = 0,
+      vencido = 0;
+    openClientGroups.forEach((g) => {
+      if (!quandoDoAgendamento(g.document)) return;
+      clientes++;
+      vencido += vencidoPorDocumento.get(g.document) ?? 0;
+    });
+    return { clientes, vencido };
+  }, [openClientGroups, quandoDoAgendamento, vencidoPorDocumento]);
 
   // Busca digitada com a Fila aberta: vai para a Carteira completa (a fila
   // e um lote fixo, a busca e na carteira toda).
@@ -1349,7 +1419,10 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
   const listaRef = useRef<HTMLDivElement>(null);
   const filtrarPeloPainel = React.useCallback((filtro: FiltroDesempenho) => {
     setWalletFilters({});
-    setSituacaoCarteira(filtro === "semAtendimento" ? "semAtendimento" : "todos");
+    setSituacaoCarteira(
+      filtro === "semAtendimento" || filtro === "agendados" ? filtro : "todos",
+    );
+    setQuandoAgendado("todos");
     setFaixaCarteira("todas");
     setWalletTab("carteira");
     requestAnimationFrame(() =>
@@ -1450,6 +1523,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
           versaoRegistros={versaoRegistros}
           carteira={painel.carteira}
           onFiltrar={filtrarPeloPainel}
+          agendados={agendadosPainel}
         />
       )}
 
@@ -1599,11 +1673,14 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
             </h3>
             <CarteiraChips
               valor={situacaoCarteira}
-              onChange={(v) => setSituacaoCarteira(v as SituacaoCarteira)}
+              onChange={(v) => {
+                setSituacaoCarteira(v as SituacaoCarteira);
+                setQuandoAgendado("todos");
+              }}
               total={walletFilteredGroups.length + quitadosNaCarteira.length}
               mostraSoma
               todosHint={`Cada cliente aparece em um grupo só: Atendidos hoje + Atendidos há 1 a ${SEM_CONTATO_DIAS} dias + Sem atendimento + Quitados = Todos. O "Todos" inclui os quitados recentes; o card "Número de clientes" acima conta só quem ainda deve.`}
-              aParteDica={'"Para hoje" são os compromissos de hoje (agendados, promessas, acordos quebrados, urgentes): clientes que já estão nos grupos de cima — não some com eles. "Pagou na loja" é uma lista à parte, para pedir ao gestor.'}
+              aParteDica={'"Para hoje" são os compromissos de hoje (agendados, promessas, acordos quebrados, urgentes) e "Agendados" são as ligações e WhatsApps marcados de hoje em diante: clientes que já estão nos grupos de cima — não some com eles. "Pagou na loja" é uma lista à parte, para pedir ao gestor.'}
               opcoes={[
                 // Estes quatro somam o "Todos" (cada cliente em um so).
                 {
@@ -1631,6 +1708,13 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
                   label: "Para hoje",
                   aParte: true,
                   cor: "bg-indigo-500",
+                },
+                // Ligacao/WhatsApp marcado de hoje em diante, por data.
+                {
+                  key: "agendados",
+                  label: "Agendados",
+                  aParte: true,
+                  cor: "bg-teal-500",
                 },
                 // Pagou na loja/banco depois de conversa dele: pedir ao
                 // gestor. Conta clientes (some quando nao ha nenhum).
@@ -1666,6 +1750,46 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
                   count: contagemCarteira.faixa.get(o.key) ?? 0,
                 }))}
               />
+            )}
+            {situacaoCarteira === "agendados" && (
+              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-teal-50 px-3 py-2 text-xs dark:bg-teal-900/20">
+                <span className="inline-flex items-center gap-1 font-semibold text-teal-800 dark:text-teal-300">
+                  <CalendarClock className="h-3.5 w-3.5" />
+                  Agendados
+                </span>
+                {(
+                  [
+                    ["hoje", "Hoje", resumoAgendados.hoje],
+                    ["amanha", "Amanhã", resumoAgendados.amanha],
+                    ["semana", "Próximos 7 dias", resumoAgendados.semana],
+                    ["depois", "Depois", resumoAgendados.depois],
+                  ] as const
+                ).map(([chave, rotulo, n]) => {
+                  const ativo = quandoAgendado === chave;
+                  return (
+                    <button
+                      type="button"
+                      key={chave}
+                      disabled={n === 0 && !ativo}
+                      aria-pressed={ativo}
+                      title={ativo ? "Clique para ver todos os agendados" : `Ver só ${rotulo.toLowerCase()}`}
+                      onClick={() => {
+                        setQuandoAgendado(ativo ? "todos" : chave);
+                        setCurrentPage(1);
+                      }}
+                      className={`rounded-full px-2 py-0.5 ${
+                        ativo
+                          ? "bg-teal-600 text-white"
+                          : n > 0
+                            ? "text-gray-700 hover:bg-teal-100 dark:text-dark-text dark:hover:bg-teal-900/40"
+                            : "cursor-default text-gray-400 dark:text-dark-text-secondary"
+                      }`}
+                    >
+                      {rotulo} <strong className="tabular-nums">{n}</strong>
+                    </button>
+                  );
+                })}
+              </div>
             )}
           </div>
 

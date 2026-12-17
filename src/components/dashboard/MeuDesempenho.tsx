@@ -86,7 +86,7 @@ const useTitulosNoDia = (
 };
 
 /** Atalhos dos cards para a Carteira completa ja filtrada. */
-export type FiltroDesempenho = "todos" | "semAtendimento";
+export type FiltroDesempenho = "todos" | "semAtendimento" | "agendados";
 
 type JanelaDesempenho = "dia" | "ontem" | "semana" | "mes";
 
@@ -162,6 +162,9 @@ interface Props {
     semAtendimento: number;
   };
   onFiltrar: (filtro: FiltroDesempenho) => void;
+  /** Ligacao/WhatsApp marcado de hoje em diante (carteira interna): linha
+   * da Previsao que abre a Carteira completa no filtro Agendados. */
+  agendados?: { clientes: number; vencido: number };
   /**
    * Cobrador externo (04/12, pedido do gestor): o mesmo painel, falando em
    * visita. Traz as visitas feitas no mes e a meta de visitas do mes
@@ -179,6 +182,7 @@ const MeuDesempenho: React.FC<Props> = ({
   versaoRegistros,
   carteira,
   onFiltrar,
+  agendados,
   externo,
 }) => {
   const hoje = todayLocalStr();
@@ -793,6 +797,16 @@ const MeuDesempenho: React.FC<Props> = ({
                 label: "Clientes com parcela",
                 value: fmtNum(previsao.clientes),
               },
+              ...(agendados && agendados.clientes > 0
+                ? [
+                    {
+                      label: `Agendados (${fmtNum(agendados.clientes)})`,
+                      value: formatCurrency(agendados.vencido, false),
+                      onClick: () => onFiltrar("agendados"),
+                      hint: `Vencido dos ${fmtNum(agendados.clientes)} clientes com ligação ou WhatsApp marcado de hoje em diante. Não soma na previsão. Clique para ver a lista.`,
+                    },
+                  ]
+                : []),
             ]}
           >
             {previsao.total > 0.01 && (
