@@ -23,6 +23,7 @@ import {
   Copy,
   Phone,
   Check,
+  CheckCircle2,
   Minus,
 } from "lucide-react";
 import { useCollection } from "../contexts/CollectionContext";
@@ -810,6 +811,30 @@ export const ClientAssignment = React.memo(
           clientMatchesFilters(client, currentClientFilters, filterLookups),
       );
     }, [clientesComSaldo, currentClientFilters, filterLookups, passaCobertura]);
+
+    // 17/12: com busca, quitado escondido (regra acima) vira aviso com atalho
+    // -- antes a busca por CPF de quem acabou de quitar dava "nenhum cliente"
+    // sem dizer por que.
+    const quitadosNaBusca = useMemo(() => {
+      if (incluiQuitados || !searchTerm.trim()) return 0;
+      const comSaldo = new Set(clientesComSaldo);
+      return clientsData.filter(
+        (c) =>
+          !comSaldo.has(c) &&
+          clientMatchesFilters(c, currentClientFilters, filterLookups),
+      ).length;
+    }, [
+      incluiQuitados,
+      searchTerm,
+      clientsData,
+      clientesComSaldo,
+      currentClientFilters,
+      filterLookups,
+    ]);
+    const mostrarQuitados = () => {
+      setFilterPaymentStatuses((prev) => [...prev, "pago"]);
+      setCurrentPage(1);
+    };
 
     // Opcoes dos dropdowns dependentes (faceting): cada lista mostra apenas os
     // valores compativeis com os demais filtros ativos. Ver src/filters/facets.
@@ -2396,6 +2421,24 @@ export const ClientAssignment = React.memo(
             })}
           </div>
         </div>
+
+        {quitadosNaBusca > 0 && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900 dark:border-emerald-800 dark:bg-emerald-900/20 dark:text-emerald-200">
+            <span className="flex items-center gap-2">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              {quitadosNaBusca === 1
+                ? "1 cliente desta busca já quitou tudo e não aparece aqui."
+                : `${quitadosNaBusca} clientes desta busca já quitaram tudo e não aparecem aqui.`}
+            </span>
+            <button
+              type="button"
+              onClick={mostrarQuitados}
+              className="rounded-lg bg-white px-3 py-1 text-xs font-semibold text-emerald-700 shadow-sm hover:bg-emerald-100 dark:bg-dark-bg dark:text-emerald-300"
+            >
+              Mostrar quitados
+            </button>
+          </div>
+        )}
 
         {/* Empty State */}
         {filteredClients.length === 0 && (
