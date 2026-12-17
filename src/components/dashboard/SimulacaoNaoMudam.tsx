@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   AlertTriangle,
+  ArrowRight,
   CalendarClock,
   ChevronDown,
   Handshake,
@@ -313,179 +314,192 @@ const SimulacaoNaoMudam: React.FC<{
         </div>
       )}
 
-      {total > 0 && (
-        <div className="rounded-xl border border-gray-200 dark:border-dark-border">
-          <div className="border-b border-gray-200 px-4 py-2.5 dark:border-dark-border">
-            <p className="text-sm font-semibold text-gray-900 dark:text-dark-text">
-              {total} {total === 1 ? "cliente continua" : "clientes continuam"}{" "}
-              com o cobrador atual
-            </p>
-            <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-              Uma faixa cobre esses clientes, mas uma regra os segura com quem
-              já cobra. Veja o motivo de cada grupo; você pode autorizar o grupo
-              todo ou abrir &quot;Ver clientes&quot; e escolher um a um.
-            </p>
-          </div>
-          <ul className="divide-y divide-gray-100 dark:divide-dark-border">
-            {grupos.map((g) => {
-              const info = MOTIVO_FICA[g.motivo];
-              const Icone = info.icone;
-              const marcadoRetirar =
-                g.motivo === "retido" && !!g.de && retirarDe.has(g.de);
-              return (
-                <li key={g.chave} className="px-4 py-2.5">
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-                    <Icone className="h-4 w-4 shrink-0 text-gray-400" />
-                    <span className="text-lg font-bold tabular-nums text-gray-900 dark:text-dark-text">
-                      {g.itens.length}
+      {total > 0 &&
+        ORDEM.filter((m) => grupos.some((g) => g.motivo === m)).map((m) => {
+          const info = MOTIVO_FICA[m];
+          const Icone = info.icone;
+          const doMotivo = grupos.filter((g) => g.motivo === m);
+          const qtd = doMotivo.reduce((t, g) => t + g.itens.length, 0);
+          return (
+            <section
+              key={m}
+              className="overflow-hidden rounded-xl border border-gray-200 dark:border-dark-border"
+            >
+              <header className="flex items-start gap-3 bg-gray-50 px-4 py-3 dark:bg-dark-bg">
+                <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-gray-500 ring-1 ring-gray-200 dark:bg-dark-bg-secondary dark:ring-dark-border">
+                  <Icone className="h-4 w-4" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold text-gray-900 dark:text-dark-text">
+                    {info.titulo}
+                    <span className="ml-2 rounded-full bg-white px-2 py-0.5 text-xs tabular-nums text-gray-600 ring-1 ring-gray-200 dark:bg-dark-bg-secondary dark:text-dark-text-secondary dark:ring-dark-border">
+                      {qtd.toLocaleString("pt-BR")}
                     </span>
-                    <span className="min-w-0 text-sm text-gray-900 dark:text-dark-text">
-                      com <strong>{nome(g.de)}</strong>
-                      {g.para && (
-                        <>
-                          {" "}
-                          · iriam para <strong>{nome(g.para)}</strong>
-                        </>
-                      )}
-                    </span>
-                    <span
-                      className="text-xs text-gray-500 dark:text-dark-text-secondary"
-                      title={info.explica}
-                    >
-                      {info.titulo}
-                    </span>
-                    <div className="ml-auto flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAberto(aberto === g.chave ? null : g.chave)
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
-                      >
-                        Ver clientes
-                        <ChevronDown
-                          className={`h-3.5 w-3.5 transition-transform ${aberto === g.chave ? "rotate-180" : ""}`}
-                        />
-                      </button>
-                      {podeAutorizar(g) ? (
-                        <button
-                          type="button"
-                          disabled={
-                            desabilitado ||
-                            (g.motivo !== "retido" &&
-                              marcadosDo(g).length === 0)
-                          }
-                          onClick={() =>
-                            marcadoRetirar && g.de
-                              ? onAlternarRetirarDe(g.de)
-                              : setPedido({ ...g, itens: marcadosDo(g) })
-                          }
-                          className={`rounded-lg px-2.5 py-1 text-xs font-semibold disabled:opacity-50 ${
-                            marcadoRetirar
-                              ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200"
-                              : "border border-amber-300 text-amber-800 hover:bg-amber-50 dark:border-amber-700 dark:text-amber-300 dark:hover:bg-amber-900/20"
-                          }`}
-                        >
-                          {g.motivo === "retido"
-                            ? marcadoRetirar
-                              ? "Retirada marcada · desfazer"
-                              : "Retirar deste cobrador"
-                            : marcadosDo(g).length === g.itens.length
-                              ? "Autorizar mudança"
-                              : `Autorizar ${marcadosDo(g).length} de ${g.itens.length}`}
-                        </button>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1 px-2 text-xs text-gray-400"
-                          title={info.explica}
-                        >
-                          <Lock className="h-3 w-3" />
-                          não muda
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <p className="mt-0.5 pl-7 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                  </p>
+                  <p className="mt-0.5 text-xs text-gray-500 dark:text-dark-text-secondary">
                     {info.explica}
                   </p>
-                  {aberto === g.chave && (
-                    <div className="mt-2 max-h-60 overflow-y-auto rounded-lg border border-gray-100 dark:border-dark-border">
-                      <table className="w-full text-xs">
-                        <thead className="sticky top-0 bg-gray-50 text-gray-500 dark:bg-dark-bg">
-                          <tr>
-                            {podeAutorizar(g) && g.motivo !== "retido" && (
-                              <th className="w-8 px-3 py-1.5">
-                                <MarcaSelecao
-                                  marcado={
-                                    marcadosDo(g).length === g.itens.length
-                                  }
-                                  parcial={
-                                    marcadosDo(g).length > 0 &&
-                                    marcadosDo(g).length < g.itens.length
-                                  }
-                                  onChange={() => alternarTodos(g)}
-                                  titulo="Marcar ou desmarcar todos"
-                                />
-                              </th>
-                            )}
-                            <th className="px-3 py-1.5 text-left">Cliente</th>
-                            <th className="px-3 py-1.5 text-left">Loja</th>
-                            <th className="px-3 py-1.5 text-right">Atraso</th>
-                            {g.motivo === "retido" && (
-                              <th className="px-3 py-1.5 text-left">
-                                Iria para
-                              </th>
-                            )}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
-                          {g.itens.slice(0, 300).map((i) => (
-                            <tr key={i.documento}>
-                              {podeAutorizar(g) && g.motivo !== "retido" && (
-                                <td className="px-3 py-1">
-                                  <MarcaSelecao
-                                    marcado={!fora[g.chave]?.has(i.documento)}
-                                    onChange={() => alternar(g, i.documento)}
-                                  />
-                                </td>
-                              )}
-                              <td className="px-3 py-1 text-gray-900 dark:text-dark-text">
-                                {i.cliente ?? i.documento}
-                                {i.bloqueado_por === "agendamento_ativo" &&
-                                  g.motivo === "retido" && (
-                                    <span className="ml-1 text-gray-400">
-                                      · agendamento ativo
-                                    </span>
+                </div>
+              </header>
+              <ul className="divide-y divide-gray-100 dark:divide-dark-border">
+                {doMotivo.map((g) => {
+                  const marcadoRetirar =
+                    g.motivo === "retido" && !!g.de && retirarDe.has(g.de);
+                  return (
+                    <li key={g.chave} className="px-4 py-2">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                        <span className="w-12 text-right text-base font-bold tabular-nums text-gray-900 dark:text-dark-text">
+                          {g.itens.length}
+                        </span>
+                        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm">
+                          <span className="truncate text-gray-700 dark:text-dark-text-secondary">
+                            {nome(g.de)}
+                          </span>
+                          {g.para && (
+                            <>
+                              <ArrowRight className="h-3.5 w-3.5 shrink-0 text-gray-400" />
+                              <span className="truncate font-semibold text-gray-900 dark:text-dark-text">
+                                {nome(g.para)}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setAberto(aberto === g.chave ? null : g.chave)
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-gray-500 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+                          >
+                            Ver clientes
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 transition-transform ${aberto === g.chave ? "rotate-180" : ""}`}
+                            />
+                          </button>
+                          {podeAutorizar(g) ? (
+                            <button
+                              type="button"
+                              disabled={
+                                desabilitado ||
+                                (g.motivo !== "retido" &&
+                                  marcadosDo(g).length === 0)
+                              }
+                              onClick={() =>
+                                marcadoRetirar && g.de
+                                  ? onAlternarRetirarDe(g.de)
+                                  : setPedido({ ...g, itens: marcadosDo(g) })
+                              }
+                              className={`min-w-[8.5rem] rounded-lg px-2.5 py-1 text-xs font-semibold disabled:opacity-50 ${
+                                marcadoRetirar
+                                  ? "bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-900/40 dark:text-amber-200"
+                                  : "border border-gray-300 text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text dark:hover:bg-dark-bg"
+                              }`}
+                            >
+                              {g.motivo === "retido"
+                                ? marcadoRetirar
+                                  ? "Retirada · desfazer"
+                                  : "Retirar dele"
+                                : marcadosDo(g).length === g.itens.length
+                                  ? "Mudar mesmo assim"
+                                  : `Mudar ${marcadosDo(g).length} de ${g.itens.length}`}
+                            </button>
+                          ) : (
+                            <span className="inline-flex min-w-[8.5rem] items-center justify-center gap-1 px-2 text-xs text-gray-400">
+                              <Lock className="h-3 w-3" />
+                              não muda
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {aberto === g.chave && (
+                        <div className="mt-2 max-h-60 overflow-y-auto rounded-lg border border-gray-100 dark:border-dark-border">
+                          <table className="w-full text-xs">
+                            <thead className="sticky top-0 bg-gray-50 text-gray-500 dark:bg-dark-bg">
+                              <tr>
+                                {podeAutorizar(g) && g.motivo !== "retido" && (
+                                  <th className="w-8 px-3 py-1.5">
+                                    <MarcaSelecao
+                                      marcado={
+                                        marcadosDo(g).length === g.itens.length
+                                      }
+                                      parcial={
+                                        marcadosDo(g).length > 0 &&
+                                        marcadosDo(g).length < g.itens.length
+                                      }
+                                      onChange={() => alternarTodos(g)}
+                                      titulo="Marcar ou desmarcar todos"
+                                    />
+                                  </th>
+                                )}
+                                <th className="px-3 py-1.5 text-left">
+                                  Cliente
+                                </th>
+                                <th className="px-3 py-1.5 text-left">Loja</th>
+                                <th className="px-3 py-1.5 text-right">
+                                  Atraso
+                                </th>
+                                {g.motivo === "retido" && (
+                                  <th className="px-3 py-1.5 text-left">
+                                    Iria para
+                                  </th>
+                                )}
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                              {g.itens.slice(0, 300).map((i) => (
+                                <tr key={i.documento}>
+                                  {podeAutorizar(g) &&
+                                    g.motivo !== "retido" && (
+                                      <td className="px-3 py-1">
+                                        <MarcaSelecao
+                                          marcado={
+                                            !fora[g.chave]?.has(i.documento)
+                                          }
+                                          onChange={() =>
+                                            alternar(g, i.documento)
+                                          }
+                                        />
+                                      </td>
+                                    )}
+                                  <td className="px-3 py-1 text-gray-900 dark:text-dark-text">
+                                    {i.cliente ?? i.documento}
+                                    {i.bloqueado_por === "agendamento_ativo" &&
+                                      g.motivo === "retido" && (
+                                        <span className="ml-1 text-gray-400">
+                                          · agendamento ativo
+                                        </span>
+                                      )}
+                                  </td>
+                                  <td className="px-3 py-1 text-gray-600 dark:text-dark-text-secondary">
+                                    {i.loja ?? "—"}
+                                  </td>
+                                  <td className="px-3 py-1 text-right tabular-nums">
+                                    {i.atraso}d
+                                  </td>
+                                  {g.motivo === "retido" && (
+                                    <td className="px-3 py-1 text-gray-600 dark:text-dark-text-secondary">
+                                      {nome(i.cobrador_destino)}
+                                    </td>
                                   )}
-                              </td>
-                              <td className="px-3 py-1 text-gray-600 dark:text-dark-text-secondary">
-                                {i.loja ?? "—"}
-                              </td>
-                              <td className="px-3 py-1 text-right tabular-nums">
-                                {i.atraso}d
-                              </td>
-                              {g.motivo === "retido" && (
-                                <td className="px-3 py-1 text-gray-600 dark:text-dark-text-secondary">
-                                  {nome(i.cobrador_destino)}
-                                </td>
-                              )}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                      {g.itens.length > 300 && (
-                        <p className="px-3 py-1.5 text-[11px] text-gray-500">
-                          Mostrando 300 de {g.itens.length}.
-                        </p>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          {g.itens.length > 300 && (
+                            <p className="px-3 py-1.5 text-[11px] text-gray-500">
+                              Mostrando 300 de {g.itens.length}.
+                            </p>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          );
+        })}
 
       {pedido && (
         <ModalAlerta

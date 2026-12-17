@@ -6,7 +6,6 @@ import {
   Play,
   CheckCircle,
   AlertTriangle,
-  Lock,
   ChevronDown,
   Trash2,
   Save,
@@ -100,13 +99,6 @@ const TYPE_ORDER: UserType[] = [
   "legal_collector",
 ];
 
-const ACAO_LABEL: Record<AcaoDistribuicao, string> = {
-  entra: "Entra (estava sem cobrador)",
-  troca: "Troca de cobrador",
-  sai: "Fica sem cobrador",
-  retido: "Com outro cobrador (só sai se você marcar)",
-  mantido: "Continua com o cobrador atual (regra)",
-};
 // Acima disto (dias sem nenhuma baixa externa nova), a loja aparece como
 // desatualizada no passo "Simular e aplicar".
 const DIAS_DADOS_ANTIGOS = 2;
@@ -822,7 +814,11 @@ const CarteiraDistribuicao: React.FC = () => {
     if (resultado)
       resultadoRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [resultado]);
-  const [filtroAcao, setFiltroAcao] = useState<AcaoDistribuicao | "travados" | "">("");
+  const [filtroAcao, setFiltroAcao] = useState<"entra" | "troca" | "sai" | "">("");
+  // Aba da simulacao; null = automatica (Mudam se algo muda, senao Ficam).
+  const [abaSimulacao, setAbaSimulacao] = useState<"mudam" | "ficam" | "semregra" | null>(
+    null,
+  );
   // Cobradores sem regra dos quais o GESTOR decidiu retirar os clientes que
   // as regras cobrem (p_retirar_de). Comeca vazio: a distribuicao nunca tira
   // de outra carteira sem essa escolha explicita.
@@ -1560,14 +1556,16 @@ const CarteiraDistribuicao: React.FC = () => {
     if (!previa) return [];
     // "Ver clientes": o que muda (ou o grupo do cartao clicado); quem nao
     // muda tem o quadro proprio, agrupado por motivo.
-    return previa.itens.filter((i) =>
-      filtroAcao === ""
-        ? motivoFica(i) === null
-        : filtroAcao === "travados"
-          ? motivoFica(i) !== null
-          : i.acao === filtroAcao && !i.bloqueado_por,
+    return previa.itens.filter(
+      (i) =>
+        motivoFica(i) === null &&
+        i.acao !== "mantido" &&
+        (filtroAcao === "" || i.acao === filtroAcao),
     );
   }, [previa, filtroAcao]);
+
+  const abaAtual =
+    abaSimulacao ?? (resumo && resumo.totalMudancas === 0 && resumo.continuam > 0 ? "ficam" : "mudam");
 
   const aplicar = async () => {
     if (!confirmAplicar) {
@@ -2481,321 +2479,421 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
         )}
       </div>
 
-      {/* 3. Simular e aplicar */}
+      {/* 3. Simular e aplicar (redesenho 17/12): resumo numa faixa, abas
+          Mudam / Ficam com o atual / Sem regra, e o aplicar fixo embaixo. */}
       <div ref={secaoSimularRef} className={`${cardClass} scroll-mt-4`}>
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
           <div>
             <h3 className="font-bold text-gray-900 dark:text-dark-text flex items-center gap-2">
               <Play className="h-4 w-4 text-gray-500" />
               3. Simular e aplicar
             </h3>
             <p className="text-xs text-gray-500 dark:text-dark-text-secondary mt-1">
-              A simulação não grava nada. Clientes com acordo ou agendamento
-              ativo ficam travados com o cobrador atual.
+              Veja quem muda de cobrador antes de gravar. Nada é gravado até
+              você aplicar.
             </p>
           </div>
           <button
             type="button"
             onClick={() => void simular()}
             disabled={simulando || aplicando || selecionados?.size === 0}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-semibold hover:bg-gray-800 disabled:opacity-50 dark:bg-dark-bg dark:border dark:border-dark-border"
+            className="inline-flex shrink-0 items-center justify-center gap-2 px-4 py-2 rounded-lg bg-gray-900 text-white text-sm font-semibold hover:bg-gray-800 disabled:opacity-50 dark:bg-dark-bg dark:border dark:border-dark-border"
           >
             <Play className="h-4 w-4" />
             {simulando ? "Simulando…" : previa ? "Simular de novo" : "Simular distribuição"}
           </button>
         </div>
 
-        <div className="mb-3">
-          <p className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary mb-1.5">
-            Distribuir para:
-          </p>
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => escolherCobradores(null)}
-              className={`px-3 py-1 rounded-full text-xs font-medium border ${
-                selecionados === null
-                  ? "bg-blue-600 border-blue-600 text-white"
-                  : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100 dark:bg-dark-bg dark:border-dark-border dark:text-dark-text-secondary"
-              }`}
-            >
-              Todos
-            </button>
-            {cobradores.map((c) => {
-              const marcado = selecionados?.has(c.id) ?? false;
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  onClick={() => {
-                    const next = new Set(selecionados ?? []);
-                    if (next.has(c.id)) next.delete(c.id);
-                    else next.add(c.id);
-                    escolherCobradores(next.size === 0 ? null : next);
-                  }}
-                  title={USER_TYPE_LABELS[c.type]}
-                  className={`px-3 py-1 rounded-full text-xs font-medium border ${
-                    marcado
-                      ? "bg-blue-600 border-blue-600 text-white"
-                      : "bg-gray-50 border-gray-200 text-gray-600 hover:bg-gray-100 dark:bg-dark-bg dark:border-dark-border dark:text-dark-text-secondary"
-                  }`}
-                >
-                  {c.name}
-                </button>
-              );
-            })}
-          </div>
-          {selecionados && (
-            <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-              Só entram os clientes que vão para, saem de ou trocam com os
-              escolhidos. A distribuição automática da manhã continua valendo
-              para todos.
-            </p>
-          )}
+        {/* Para quem: uma linha so, discreta */}
+        <div className="mt-3 flex flex-wrap items-center gap-1.5">
+          <span className="mr-1 text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+            Simular para:
+          </span>
+          <button
+            type="button"
+            onClick={() => escolherCobradores(null)}
+            className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+              selecionados === null
+                ? "bg-blue-600 border-blue-600 text-white"
+                : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary"
+            }`}
+          >
+            Todos
+          </button>
+          {cobradores.map((c) => {
+            const marcado = selecionados?.has(c.id) ?? false;
+            return (
+              <button
+                key={c.id}
+                type="button"
+                onClick={() => {
+                  const next = new Set(selecionados ?? []);
+                  if (next.has(c.id)) next.delete(c.id);
+                  else next.add(c.id);
+                  escolherCobradores(next.size === 0 ? null : next);
+                }}
+                title={USER_TYPE_LABELS[c.type]}
+                className={`px-2.5 py-0.5 rounded-full text-xs font-medium border ${
+                  marcado
+                    ? "bg-blue-600 border-blue-600 text-white"
+                    : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary"
+                }`}
+              >
+                {c.name}
+              </button>
+            );
+          })}
         </div>
+        {selecionados && (
+          <p className="mt-1 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+            Só entram mudanças que envolvem os escolhidos. A distribuição
+            automática da manhã continua valendo para todos.
+          </p>
+        )}
 
         {lojasDesatualizadas.length > 0 && (
-          <div className="mb-3 p-3 rounded-lg bg-amber-50 text-amber-900 text-sm dark:bg-amber-900/20 dark:text-amber-200">
-            <p className="font-semibold">
-              Pagamentos possivelmente desatualizados
-            </p>
-            <p className="text-xs mt-0.5">
-              Estas lojas não recebem baixa nova (importação ou sync) há mais
-              de {DIAS_DADOS_ANTIGOS} dias. Se houver pagamento ainda não
-              importado, a distribuição pode entregar cliente que já pagou.
-              Importe antes de aplicar.
-            </p>
-            <div className="flex flex-wrap gap-1.5 mt-2">
-              {lojasDesatualizadas.map((l) => (
-                <span
-                  key={l.loja}
-                  className="px-2 py-0.5 rounded-full text-xs bg-white/70 border border-amber-200 dark:bg-dark-bg dark:border-amber-800"
-                >
-                  {l.loja}:{" "}
-                  {l.dias == null
-                    ? "nenhuma baixa importada"
-                    : `última baixa há ${l.dias} dias`}
-                </span>
-              ))}
-            </div>
-          </div>
+          <p className="mt-3 flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:bg-amber-900/20 dark:text-amber-200">
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>
+              <strong>Pagamentos podem estar atrasados</strong> em{" "}
+              {lojasDesatualizadas
+                .map(
+                  (l) =>
+                    `${l.loja} (${l.dias == null ? "nenhuma baixa" : `${l.dias} dias`})`,
+                )
+                .join(", ")}
+              . Importe antes de aplicar, para não entregar cliente que já
+              pagou.
+            </span>
+          </p>
         )}
         {erroDistribuicao && (
-          <p className="mb-3 p-3 rounded-lg bg-red-50 text-red-700 text-sm">{erroDistribuicao}</p>
+          <p className="mt-3 p-3 rounded-lg bg-red-50 text-red-700 text-sm">{erroDistribuicao}</p>
         )}
         {resultado && (
           <p
             ref={resultadoRef}
             role="status"
-            className="mb-3 p-3 rounded-lg bg-green-50 text-green-700 text-sm flex items-center gap-2 dark:bg-green-900/20 dark:text-green-300"
+            className="mt-3 p-3 rounded-lg bg-green-50 text-green-700 text-sm flex items-center gap-2 dark:bg-green-900/20 dark:text-green-300"
           >
             <CheckCircle className="h-4 w-4 shrink-0" />
             {resultado}
           </p>
         )}
         {previaDesatualizada && (
-          <p className="mb-3 p-3 rounded-lg bg-amber-50 text-amber-800 text-sm dark:bg-amber-900/20 dark:text-amber-300">
+          <p className="mt-3 p-3 rounded-lg bg-amber-50 text-amber-800 text-sm dark:bg-amber-900/20 dark:text-amber-300">
             As regras mudaram depois desta simulação. Simule de novo antes de aplicar.
           </p>
         )}
 
         {previa && resumo && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="mt-4 space-y-4">
+            {/* Resumo: um numero principal + barra das tres partes */}
+            {(() => {
+              const total = resumo.totalMudancas + resumo.continuam + resumo.semRegra;
+              const pct = (n: number) => (total > 0 ? `${(n / total) * 100}%` : "0%");
+              return (
+                <div className="rounded-xl border border-gray-200 bg-gray-50 p-4 dark:border-dark-border dark:bg-dark-bg">
+                  <div className="flex flex-col gap-4 lg:flex-row lg:items-center">
+                    <div className="lg:w-56">
+                      <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
+                        {resumo.totalMudancas.toLocaleString("pt-BR")}
+                      </div>
+                      <div className="text-sm text-gray-500 dark:text-dark-text-secondary">
+                        {resumo.totalMudancas === 1
+                          ? "cliente muda de cobrador"
+                          : "clientes mudam de cobrador"}
+                      </div>
+                    </div>
+                    <div className="lg:flex-1">
+                      <div className="flex h-3 overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border">
+                        <div className="bg-blue-500" style={{ width: pct(resumo.totalMudancas) }} />
+                        <div className="bg-gray-400" style={{ width: pct(resumo.continuam) }} />
+                        <div className="bg-gray-200 dark:bg-dark-border" style={{ width: pct(resumo.semRegra) }} />
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-xs text-gray-600 dark:text-dark-text-secondary">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-blue-500" />
+                          <strong className="tabular-nums text-gray-900 dark:text-dark-text">
+                            {resumo.totalMudancas.toLocaleString("pt-BR")}
+                          </strong>
+                          mudam
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-gray-400" />
+                          <strong className="tabular-nums text-gray-900 dark:text-dark-text">
+                            {resumo.continuam.toLocaleString("pt-BR")}
+                          </strong>
+                          ficam com o cobrador atual (por uma regra)
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2 w-2 rounded-full bg-gray-300" />
+                          <strong className="tabular-nums text-gray-900 dark:text-dark-text">
+                            {resumo.semRegra.toLocaleString("pt-BR")}
+                          </strong>
+                          sem cobrador e sem faixa que cubra
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Abas */}
+            <div className="flex gap-1 border-b border-gray-200 dark:border-dark-border">
               {(
                 [
-                  ["entra", "Entram na carteira", resumo.entra, "text-blue-700"],
-                  ["troca", "Trocam de cobrador", resumo.troca, "text-violet-700"],
-                  ["sai", "Ficam sem cobrador", resumo.sai, "text-amber-700"],
-                  [
-                    "travados",
-                    "Continuam com o cobrador atual",
-                    resumo.continuam,
-                    "text-gray-700",
-                  ],
+                  ["mudam", "Mudam", resumo.totalMudancas],
+                  ["ficam", "Ficam com o atual", resumo.continuam],
+                  ["semregra", "Sem faixa", resumo.semRegra],
                 ] as const
-              ).map(([key, label, n, cor]) => (
+              ).map(([k, label, n]) => (
                 <button
-                  key={key}
+                  key={k}
                   type="button"
-                  onClick={() => setFiltroAcao(filtroAcao === key ? "" : key)}
-                  className={`text-left rounded-xl border p-3 transition-colors ${
-                    filtroAcao === key
-                      ? "border-blue-500 ring-1 ring-blue-500"
-                      : "border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-bg"
+                  onClick={() => setAbaSimulacao(k)}
+                  className={`-mb-px border-b-2 px-3 py-2 text-sm font-semibold transition-colors ${
+                    abaAtual === k
+                      ? "border-blue-600 text-blue-700 dark:text-blue-300"
+                      : "border-transparent text-gray-500 hover:text-gray-800 dark:text-dark-text-secondary"
                   }`}
                 >
-                  <div className={`text-2xl font-bold ${cor} dark:text-dark-text`}>{n}</div>
-                  <div className="text-xs text-gray-500 dark:text-dark-text-secondary">{label}</div>
+                  {label}{" "}
+                  <span className="ml-0.5 rounded-full bg-gray-100 px-1.5 py-0.5 text-[11px] tabular-nums text-gray-600 dark:bg-dark-bg dark:text-dark-text-secondary">
+                    {n.toLocaleString("pt-BR")}
+                  </span>
                 </button>
               ))}
-              <div className="rounded-xl border border-dashed border-gray-300 dark:border-dark-border p-3">
-                <div className="text-2xl font-bold text-gray-400">{resumo.semRegra}</div>
-                <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                  Sem cobrador e sem regra que cubra
-                </div>
-              </div>
             </div>
 
-            <SimulacaoNaoMudam
-              itens={previa.itens}
-              nomePorId={nomePorId}
-              autorizados={autorizados}
-              retirarDe={retirarDe}
-              desabilitado={simulando || aplicando}
-              onAutorizar={autorizar}
-              onDesfazer={desfazerAutorizacao}
-              onAlternarRetirarDe={alternarRetirarDe}
-            />
-
-            {resumo.porCobrador.length > 0 && (
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="text-xs text-gray-500 dark:text-dark-text-secondary uppercase">
-                    <tr className="border-b border-gray-200 dark:border-dark-border">
-                      <th className="text-left py-2 pr-3">Cobrador</th>
-                      <th className="text-right py-2 px-3">Recebe</th>
-                      <th className="text-right py-2 px-3">Perde</th>
-                      <th className="text-right py-2 pl-3">Travados</th>
-                      <th className="py-2 pl-3" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {resumo.porCobrador.map(([id, v]) => (
-                      <tr key={id} className="border-b border-gray-100 dark:border-dark-border">
-                        <td className="py-2 pr-3 text-gray-900 dark:text-dark-text">
-                          {nomePorId.get(id) ?? id}
-                        </td>
-                        <td className="py-2 px-3 text-right font-semibold text-blue-700 dark:text-blue-300">
-                          {v.recebe > 0 ? `+${v.recebe}` : "—"}
-                        </td>
-                        <td className="py-2 px-3 text-right font-semibold text-amber-700 dark:text-amber-300">
-                          {v.perde > 0 ? `−${v.perde}` : "—"}
-                        </td>
-                        <td className="py-2 pl-3 text-right text-gray-500">
-                          {v.travados || "—"}
-                        </td>
-                        <td className="py-2 pl-3 text-right">
-                          {selecionados?.size === 1 && selecionados.has(id) ? (
-                            <button
-                              type="button"
-                              disabled={simulando}
-                              onClick={() => escolherCobradores(null)}
-                              className="rounded-lg px-2 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300"
-                            >
-                              Voltar a todos
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={simulando}
-                              onClick={() => escolherCobradores(new Set([id]))}
-                              title="Simular e aplicar só as mudanças deste cobrador"
-                              className="rounded-lg border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary"
-                            >
-                              Só este
-                            </button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-
-            {previa.sem_regra_por_loja.length > 0 && (
-              <div>
-                <h4 className="text-xs font-semibold text-gray-500 uppercase mb-1.5">
-                  Sem regra que cubra, por loja
-                </h4>
-                <div className="flex flex-wrap gap-1.5">
-                  {previa.sem_regra_por_loja.map((s) => (
-                    <span
-                      key={s.loja ?? "sem-loja"}
-                      className="px-2 py-0.5 rounded-full text-xs bg-gray-100 text-gray-700 dark:bg-dark-bg dark:text-dark-text-secondary"
-                    >
-                      {s.loja ?? "Sem loja"}: {s.clientes}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {itensFiltrados.length > 0 && (
-              <details className="rounded-xl border border-gray-200 dark:border-dark-border">
-                <summary className="cursor-pointer px-4 py-2.5 text-sm font-semibold text-gray-700 dark:text-dark-text">
-                  Ver clientes ({itensFiltrados.length}
-                  {filtroAcao ? ", filtrado" : ""})
-                </summary>
-                <div className="max-h-96 overflow-y-auto">
-                  <table className="w-full text-xs">
-                    <thead className="sticky top-0 bg-gray-50 dark:bg-dark-bg text-gray-500 uppercase">
-                      <tr>
-                        <th className="text-left px-3 py-2">Cliente</th>
-                        <th className="text-left px-3 py-2">Loja</th>
-                        <th className="text-right px-3 py-2">Atraso</th>
-                        <th className="text-left px-3 py-2">De</th>
-                        <th className="text-left px-3 py-2">Para</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
-                      {itensFiltrados.slice(0, 300).map((i) => (
-                        <tr key={i.documento}>
-                          <td className="px-3 py-1.5 text-gray-900 dark:text-dark-text">
-                            {i.cliente ?? i.documento}
-                            {i.bloqueado_por && (
-                              <span className="ml-1 inline-flex items-center gap-0.5 text-gray-500">
-                                <Lock className="h-3 w-3" />
-                                {BLOQUEIO_LABEL[i.bloqueado_por]}
-                              </span>
-                            )}
-                          </td>
-                          <td className="px-3 py-1.5 text-gray-600 dark:text-dark-text-secondary">
-                            {i.loja ?? "—"}
-                          </td>
-                          <td className="px-3 py-1.5 text-right">{i.atraso}d</td>
-                          <td className="px-3 py-1.5 text-gray-600 dark:text-dark-text-secondary">
-                            {i.cobrador_atual ? nomePorId.get(i.cobrador_atual) : "Sem cobrador"}
-                          </td>
-                          <td className="px-3 py-1.5 font-medium text-gray-900 dark:text-dark-text">
-                            {i.cobrador_destino
-                              ? nomePorId.get(i.cobrador_destino)
-                              : "Sem cobrador"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  {itensFiltrados.length > 300 && (
-                    <p className="px-3 py-2 text-xs text-gray-500">
-                      Mostrando 300 de {itensFiltrados.length}.
+            {abaAtual === "mudam" &&
+              (resumo.totalMudancas === 0 ? (
+                <div className="rounded-xl border border-dashed border-gray-300 p-6 text-center dark:border-dark-border">
+                  <p className="text-sm font-semibold text-gray-700 dark:text-dark-text">
+                    Nenhum cliente muda com as faixas de hoje.
+                  </p>
+                  {resumo.continuam > 0 && (
+                    <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                      {resumo.continuam.toLocaleString("pt-BR")} ficam com o cobrador
+                      atual por uma regra.{" "}
+                      <button
+                        type="button"
+                        onClick={() => setAbaSimulacao("ficam")}
+                        className="font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                      >
+                        Ver por quê e autorizar →
+                      </button>
                     </p>
                   )}
                 </div>
-              </details>
+              ) : (
+                <div className="space-y-4">
+                  {/* Por cobrador */}
+                  <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-border">
+                    <table className="w-full text-sm">
+                      <thead className="bg-gray-50 text-xs text-gray-500 dark:bg-dark-bg dark:text-dark-text-secondary">
+                        <tr>
+                          <th className="px-3 py-2 text-left font-semibold">Cobrador</th>
+                          <th className="px-3 py-2 text-right font-semibold">Recebe</th>
+                          <th className="px-3 py-2 text-right font-semibold">Perde</th>
+                          <th className="px-3 py-2" />
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                        {resumo.porCobrador
+                          .filter(([, v]) => v.recebe + v.perde > 0)
+                          .map(([id, v]) => (
+                            <tr key={id}>
+                              <td className="px-3 py-2 text-gray-900 dark:text-dark-text">
+                                {nomePorId.get(id) ?? id}
+                              </td>
+                              <td className="px-3 py-2 text-right font-semibold tabular-nums text-blue-700 dark:text-blue-300">
+                                {v.recebe > 0 ? `+${v.recebe}` : "—"}
+                              </td>
+                              <td className="px-3 py-2 text-right font-semibold tabular-nums text-gray-700 dark:text-dark-text">
+                                {v.perde > 0 ? `−${v.perde}` : "—"}
+                              </td>
+                              <td className="px-3 py-2 text-right">
+                                {selecionados?.size === 1 && selecionados.has(id) ? (
+                                  <button
+                                    type="button"
+                                    disabled={simulando}
+                                    onClick={() => escolherCobradores(null)}
+                                    className="rounded-lg px-2 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300"
+                                  >
+                                    Voltar a todos
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={simulando}
+                                    onClick={() => escolherCobradores(new Set([id]))}
+                                    title="Simular e aplicar só as mudanças deste cobrador"
+                                    className="rounded-lg border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary"
+                                  >
+                                    Só este
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Clientes que mudam */}
+                  <div className="rounded-xl border border-gray-200 dark:border-dark-border">
+                    <div className="flex flex-wrap items-center gap-1.5 border-b border-gray-200 px-3 py-2 dark:border-dark-border">
+                      <span className="mr-1 text-xs font-semibold text-gray-500">Clientes:</span>
+                      {(
+                        [
+                          ["", "Todos", resumo.totalMudancas],
+                          ["entra", "Entram (sem cobrador)", resumo.entra],
+                          ["troca", "Trocam", resumo.troca],
+                          ["sai", "Ficam sem cobrador", resumo.sai],
+                        ] as const
+                      )
+                        .filter(([k, , n]) => k === "" || n > 0)
+                        .map(([k, label, n]) => (
+                          <button
+                            key={k || "todos"}
+                            type="button"
+                            onClick={() => setFiltroAcao(k)}
+                            className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${
+                              filtroAcao === k
+                                ? "border-gray-900 bg-gray-900 text-white dark:border-dark-text dark:bg-dark-text dark:text-dark-bg"
+                                : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary"
+                            }`}
+                          >
+                            {label} <span className="tabular-nums">{n}</span>
+                          </button>
+                        ))}
+                    </div>
+                    <div className="max-h-96 overflow-y-auto">
+                      <table className="w-full text-xs">
+                        <thead className="sticky top-0 bg-gray-50 text-gray-500 dark:bg-dark-bg">
+                          <tr>
+                            <th className="px-3 py-2 text-left">Cliente</th>
+                            <th className="px-3 py-2 text-left">Loja</th>
+                            <th className="px-3 py-2 text-right">Atraso</th>
+                            <th className="px-3 py-2 text-left">De → Para</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                          {itensFiltrados.slice(0, 300).map((i) => (
+                            <tr key={i.documento}>
+                              <td className="px-3 py-1.5 text-gray-900 dark:text-dark-text">
+                                {i.cliente ?? i.documento}
+                              </td>
+                              <td className="px-3 py-1.5 text-gray-600 dark:text-dark-text-secondary">
+                                {i.loja ? nomeCurtoLoja(i.loja) : "—"}
+                              </td>
+                              <td className="px-3 py-1.5 text-right tabular-nums">{i.atraso}d</td>
+                              <td className="px-3 py-1.5">
+                                <span className="text-gray-500 dark:text-dark-text-secondary">
+                                  {i.cobrador_atual ? nomePorId.get(i.cobrador_atual) : "Sem cobrador"}
+                                </span>
+                                <span className="mx-1 text-gray-400">→</span>
+                                <span className="font-medium text-gray-900 dark:text-dark-text">
+                                  {i.cobrador_destino ? nomePorId.get(i.cobrador_destino) : "Sem cobrador"}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                      {itensFiltrados.length > 300 && (
+                        <p className="px-3 py-2 text-xs text-gray-500">
+                          Mostrando 300 de {itensFiltrados.length}.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ))}
+
+            {abaAtual === "ficam" && (
+              <SimulacaoNaoMudam
+                itens={previa.itens}
+                nomePorId={nomePorId}
+                autorizados={autorizados}
+                retirarDe={retirarDe}
+                desabilitado={simulando || aplicando}
+                onAutorizar={autorizar}
+                onDesfazer={desfazerAutorizacao}
+                onAlternarRetirarDe={alternarRetirarDe}
+              />
             )}
 
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 pt-2 border-t border-gray-100 dark:border-dark-border">
-              <button
-                type="button"
-                onClick={() => void aplicar()}
-                disabled={
-                  aplicando || simulando || previaDesatualizada || resumo.totalMudancas === 0
-                }
-                className="px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-50 bg-blue-600 hover:bg-blue-700"
-              >
-                {aplicando
-                  ? "Aplicando…"
-                  : `Aplicar distribuição (${resumo.totalMudancas} cliente${resumo.totalMudancas !== 1 ? "s" : ""})`}
-              </button>
+            {abaAtual === "semregra" &&
+              (previa.sem_regra_por_loja.length === 0 ? (
+                <p className="rounded-xl border border-dashed border-gray-300 p-6 text-center text-sm text-gray-500 dark:border-dark-border">
+                  Todo cliente em atraso tem uma faixa que o cobre.
+                </p>
+              ) : (
+                <div className="rounded-xl border border-gray-200 dark:border-dark-border">
+                  <p className="border-b border-gray-200 px-4 py-2.5 text-xs text-gray-500 dark:border-dark-border dark:text-dark-text-secondary">
+                    Clientes sem cobrador cujo atraso nenhuma faixa cobre. Para
+                    entrarem na distribuição, crie ou estique uma faixa na
+                    Cobertura por loja.
+                  </p>
+                  <ul className="divide-y divide-gray-100 dark:divide-dark-border">
+                    {previa.sem_regra_por_loja.map((s) => (
+                      <li
+                        key={s.loja ?? "sem-loja"}
+                        className="flex items-center gap-3 px-4 py-2 text-sm"
+                      >
+                        <span className="flex-1 text-gray-900 dark:text-dark-text">
+                          {s.loja ?? "Sem loja"}
+                        </span>
+                        <div className="hidden h-1.5 w-40 overflow-hidden rounded-full bg-gray-100 dark:bg-dark-border sm:block">
+                          <div
+                            className="h-full bg-gray-400"
+                            style={{
+                              width: `${(s.clientes / Math.max(...previa.sem_regra_por_loja.map((x) => x.clientes))) * 100}%`,
+                            }}
+                          />
+                        </div>
+                        <span className="w-12 text-right font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                          {s.clientes}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+
+            {/* Aplicar: fixo embaixo enquanto a simulacao esta na tela */}
+            <div className="sticky bottom-0 z-10 -mx-4 sm:-mx-6 border-t border-gray-200 bg-white/95 px-4 sm:px-6 py-3 backdrop-blur dark:border-dark-border dark:bg-dark-bg-secondary/95">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                  <strong className="text-gray-900 dark:text-dark-text">
+                    {resumo.totalMudancas.toLocaleString("pt-BR")}
+                  </strong>{" "}
+                  {resumo.totalMudancas === 1 ? "cliente muda" : "clientes mudam"}
+                  {forcadosNaSimulacao > 0 &&
+                    ` · ${forcadosNaSimulacao} autorizado${forcadosNaSimulacao !== 1 ? "s" : ""} por você`}
+                  {selecionados &&
+                    ` · só ${Array.from(selecionados)
+                      .map((id) => nomePorId.get(id) ?? id)
+                      .join(", ")}`}
+                  . Fica tudo no histórico de atribuições.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void aplicar()}
+                  disabled={
+                    aplicando || simulando || previaDesatualizada || resumo.totalMudancas === 0
+                  }
+                  className="shrink-0 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                >
+                  {aplicando
+                    ? "Aplicando…"
+                    : `Aplicar distribuição (${resumo.totalMudancas.toLocaleString("pt-BR")})`}
+                </button>
+              </div>
             </div>
-            <p className="text-[11px] text-gray-400 text-right">
-              {ACAO_LABEL.entra} · {ACAO_LABEL.troca} · {ACAO_LABEL.sai}. Cada
-              mudança fica no histórico de atribuições com o motivo
-              "distribuição por regra" (as que você autorizou: "distribuição
-              autorizada pelo gestor").
-            </p>
             {confirmAplicar && (
               <ModalAlerta
                 titulo={`Aplicar a distribuição em ${resumo.totalMudancas} cliente${resumo.totalMudancas !== 1 ? "s" : ""}?`}
