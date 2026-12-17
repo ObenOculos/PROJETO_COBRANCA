@@ -121,7 +121,7 @@ import ClientDetailModal from "./ClientDetailModal";
 import AcordoModal, { type SimulacaoAcordo } from "./AcordoModal";
 import SimularAcordoModal from "./SimularAcordoModal";
 import AcordoDetailModal from "./AcordoDetailModal";
-import InfoDica from "../common/InfoDica";
+import FiltrosCarteira from "./FiltrosCarteira";
 
 // Lucide so tem icones genericos (sem logos de marca); o WhatsApp precisa
 // do glifo reconhecivel pro botao de contato, entao fica inline em vez de
@@ -207,11 +207,18 @@ type SituacaoCarteira =
   | "paraHoje"
   | "atendidosHoje"
   | "atendidosSemana"
+  | "atendidos"
   | "semAtendimento"
   | "quitados"
   | "pagouNaLoja"
   | "agendados";
-type QuandoAgendado = "todos" | "hoje" | "amanha" | "semana" | "depois";
+type QuandoAgendado =
+  | "todos"
+  | "hoje"
+  | "amanha"
+  | "semana"
+  | "depois"
+  | "intervalo";
 type FaixaCarteira = "todas" | "critical" | "high" | "medium" | "low" | "emDia";
 
 // Colunas ordenaveis, compartilhadas pela tabela da Carteira completa e
@@ -451,6 +458,10 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
   const [faixaCarteira, setFaixaCarteira] = useState<FaixaCarteira>("todas");
   // Recorte por data dentro do filtro Agendados (Hoje, Amanha...).
   const [quandoAgendado, setQuandoAgendado] = useState<QuandoAgendado>("todos");
+  const [intervaloAgendado, setIntervaloAgendado] = useState(() => ({
+    de: todayLocalStr(),
+    ate: addDaysLocalStr(todayLocalStr(), 7),
+  }));
   // Filtro "Pagou na loja" (2026-11-23): o que o cobrador ainda pode pedir
   // ao gestor. Lido so com a Carteira completa aberta (e de novo ao fechar o
   // pedido); vem dos contatos dele, inclui cliente que saiu da carteira.
@@ -1176,6 +1187,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
       }
       const dias = diasDesdeAtendimento(g.document);
       if (s === "atendidosHoje") return dias !== null && dias <= 0;
+      if (s === "atendidos") return dias !== null && dias <= SEM_CONTATO_DIAS;
       if (s === "atendidosSemana")
         return dias !== null && dias > 0 && dias <= SEM_CONTATO_DIAS;
       return dias === null || dias > SEM_CONTATO_DIAS;
@@ -1192,6 +1204,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
           "paraHoje",
           "atendidosHoje",
           "atendidosSemana",
+          "atendidos",
           "semAtendimento",
           "agendados",
         ] as const
@@ -1209,7 +1222,7 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
   }, [walletFilteredGroups, quitadosNaCarteira, estaNaSituacao, faixaDoCliente]);
 
   const quandoDoAgendamento = React.useCallback(
-    (doc: string): Exclude<QuandoAgendado, "todos"> | null => {
+    (doc: string): Exclude<QuandoAgendado, "todos" | "intervalo"> | null => {
       const d = scheduledContactByDocument.get(doc)?.scheduledDate;
       if (!d || d < today) return null;
       if (d === today) return "hoje";
@@ -1220,6 +1233,20 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     [scheduledContactByDocument, today],
   );
 
+  // Agendado (de hoje em diante) dentro do "Intervalo especifico".
+  const noIntervaloAgendado = React.useCallback(
+    (doc: string): boolean => {
+      const d = scheduledContactByDocument.get(doc)?.scheduledDate;
+      return (
+        !!d &&
+        d >= today &&
+        d >= intervaloAgendado.de &&
+        d <= intervaloAgendado.ate
+      );
+    },
+    [scheduledContactByDocument, today, intervaloAgendado],
+  );
+
   const carteiraFiltrada = useMemo(() => {
     const devendo = sortedWalletFilteredGroups.filter(
       (g) =>
@@ -1228,7 +1255,9 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
         (faixaCarteira === "todas" || faixaDoCliente(g) === faixaCarteira) &&
         (situacaoCarteira !== "agendados" ||
           quandoAgendado === "todos" ||
-          quandoDoAgendamento(g.document) === quandoAgendado),
+          (quandoAgendado === "intervalo"
+            ? noIntervaloAgendado(g.document)
+            : quandoDoAgendamento(g.document) === quandoAgendado)),
     );
     // Agendados sem ordem clicada: o mais proximo primeiro.
     if (situacaoCarteira === "agendados" && !sortKey) {
@@ -1258,34 +1287,48 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
     scheduledContactByDocument,
     quandoAgendado,
     quandoDoAgendamento,
+    noIntervaloAgendado,
   ]);
 
   // Resumo do filtro Agendados: quantos em cada data (respeita busca/faixa).
   const resumoAgendados = useMemo(() => {
-    const r = { hoje: 0, amanha: 0, semana: 0, depois: 0 };
+    const r = { hoje: 0, amanha: 0, semana: 0, depois: 0, intervalo: 0 };
     walletFilteredGroups.forEach((g) => {
       const q = quandoDoAgendamento(g.document);
       if (!q) return;
       if (faixaCarteira !== "todas" && faixaDoCliente(g) !== faixaCarteira)
         return;
       r[q]++;
+      if (noIntervaloAgendado(g.document)) r.intervalo++;
     });
     return r;
-  }, [walletFilteredGroups, quandoDoAgendamento, faixaCarteira, faixaDoCliente]);
+  }, [
+    walletFilteredGroups,
+    quandoDoAgendamento,
+    noIntervaloAgendado,
+    faixaCarteira,
+    faixaDoCliente,
+  ]);
 
-  // Agendados da carteira INTEIRA (card Previsao do Meu desempenho): quantos
-  // e quanto devem de vencido hoje. Nao soma na previsao (o dinheiro ja esta
-  // nas parcelas); e so o atalho para a lista.
-  const agendadosPainel = useMemo(() => {
-    let clientes = 0,
-      vencido = 0;
-    openClientGroups.forEach((g) => {
-      if (!quandoDoAgendamento(g.document)) return;
-      clientes++;
-      vencido += vencidoPorDocumento.get(g.document) ?? 0;
-    });
-    return { clientes, vencido };
-  }, [openClientGroups, quandoDoAgendamento, vencidoPorDocumento]);
+  // Agendados da carteira INTEIRA no periodo do Meu desempenho (card
+  // Previsao): quantos e quanto devem de vencido hoje. So de hoje em diante
+  // (os atrasados ficam em "Para hoje"). Nao soma na previsao (o dinheiro
+  // ja esta nas parcelas); e so o atalho para a lista.
+  const agendadosPainel = React.useCallback(
+    (de: string, ate: string) => {
+      const desde = de > today ? de : today;
+      let clientes = 0,
+        vencido = 0;
+      openClientGroups.forEach((g) => {
+        const d = scheduledContactByDocument.get(g.document)?.scheduledDate;
+        if (!d || d < desde || d > ate) return;
+        clientes++;
+        vencido += vencidoPorDocumento.get(g.document) ?? 0;
+      });
+      return { clientes, vencido, de: desde, ate };
+    },
+    [openClientGroups, scheduledContactByDocument, vencidoPorDocumento, today],
+  );
 
   // Busca digitada com a Fila aberta: vai para a Carteira completa (a fila
   // e um lote fixo, a busca e na carteira toda).
@@ -1417,18 +1460,27 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
   // filtrada (busca/filtros anteriores limpos, para a lista bater com o
   // numero do card) e rola ate ela.
   const listaRef = useRef<HTMLDivElement>(null);
-  const filtrarPeloPainel = React.useCallback((filtro: FiltroDesempenho) => {
+  const filtrarPeloPainel = React.useCallback(
+    (filtro: FiltroDesempenho, periodo?: { de: string; ate: string }) => {
     setWalletFilters({});
     setSituacaoCarteira(
       filtro === "semAtendimento" || filtro === "agendados" ? filtro : "todos",
     );
-    setQuandoAgendado("todos");
+    // Agendados vindos da Previsao: ja no intervalo do calendario do painel.
+    if (filtro === "agendados" && periodo) {
+      setIntervaloAgendado(periodo);
+      setQuandoAgendado("intervalo");
+    } else {
+      setQuandoAgendado("todos");
+    }
     setFaixaCarteira("todas");
     setWalletTab("carteira");
     requestAnimationFrame(() =>
       listaRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
     );
-  }, []);
+    },
+    [],
+  );
 
   // Numeros do "Meu desempenho": carteira INTEIRA (nao o recorte da busca/
   // filtro), com as mesmas regras da lista -- compromisso (motivoParaHojeDe),
@@ -1668,129 +1720,61 @@ const InternalCollectorWallet: React.FC<InternalCollectorWalletProps> = ({
       ) : (
         <div className="bg-white dark:bg-dark-bg rounded-2xl border border-gray-200 dark:border-dark-border shadow-sm overflow-hidden">
           <div className="px-4 py-3 md:p-4 border-b border-gray-100 dark:border-dark-border">
-            <h3 className="hidden md:block font-bold text-gray-900 dark:text-dark-text">
-              Carteira completa
-            </h3>
-            <CarteiraChips
-              valor={situacaoCarteira}
-              onChange={(v) => {
+            <FiltrosCarteira
+              situacao={situacaoCarteira}
+              onSituacao={(v) => {
                 setSituacaoCarteira(v as SituacaoCarteira);
                 setQuandoAgendado("todos");
+                setCurrentPage(1);
               }}
-              total={walletFilteredGroups.length + quitadosNaCarteira.length}
-              mostraSoma
-              todosHint={`Cada cliente aparece em um grupo só: Atendidos hoje + Atendidos há 1 a ${SEM_CONTATO_DIAS} dias + Sem atendimento + Quitados = Todos. O "Todos" inclui os quitados recentes; o card "Número de clientes" acima conta só quem ainda deve.`}
-              aParteDica={'"Para hoje" são os compromissos de hoje (agendados, promessas, acordos quebrados, urgentes) e "Agendados" são as ligações e WhatsApps marcados de hoje em diante: clientes que já estão nos grupos de cima — não some com eles. "Pagou na loja" é uma lista à parte, para pedir ao gestor.'}
-              opcoes={[
-                // Estes quatro somam o "Todos" (cada cliente em um so).
-                {
-                  key: "atendidosHoje",
-                  label: "Atendidos hoje",
-                  cor: "bg-green-500",
-                },
-                {
-                  key: "atendidosSemana",
-                  label: `Atendidos há 1 a ${SEM_CONTATO_DIAS} dias`,
-                  cor: "bg-sky-500",
-                },
-                {
-                  key: "semAtendimento",
-                  label: `Sem atendimento há mais de ${SEM_CONTATO_DIAS} dias`,
-                  cor: "bg-amber-500",
-                },
-                // Sem busca: quem quitou nos ultimos QUITADO_VISIVEL_DIAS
-                // dias. Com busca: qualquer quitado que a busca achou.
-                { key: "quitados", label: "Quitados", cor: "bg-gray-400" },
-                // A parte (depois do divisor): recortes que nao entram na
-                // soma -- "Para hoje" pega clientes dos grupos acima.
-                {
-                  key: "paraHoje",
-                  label: "Para hoje",
-                  aParte: true,
-                  cor: "bg-indigo-500",
-                },
-                // Ligacao/WhatsApp marcado de hoje em diante, por data.
-                {
-                  key: "agendados",
-                  label: "Agendados",
-                  aParte: true,
-                  cor: "bg-teal-500",
-                },
-                // Pagou na loja/banco depois de conversa dele: pedir ao
-                // gestor. Conta clientes (some quando nao ha nenhum).
-                {
-                  key: "pagouNaLoja",
-                  label: "Pagou na loja",
-                  aParte: true,
-                  cor: "bg-purple-500",
-                },
-              ].map((o) => ({
-                ...o,
-                count:
-                  o.key === "pagouNaLoja"
-                    ? clientesPagosLoja
-                    : (contagemCarteira.situacao.get(o.key) ?? 0),
-              }))}
+              contagem={{
+                todos: walletFilteredGroups.length + quitadosNaCarteira.length,
+                paraHoje: contagemCarteira.situacao.get("paraHoje") ?? 0,
+                agendados: contagemCarteira.situacao.get("agendados") ?? 0,
+                semAtendimento:
+                  contagemCarteira.situacao.get("semAtendimento") ?? 0,
+                atendidos: contagemCarteira.situacao.get("atendidos") ?? 0,
+                atendidosHoje:
+                  contagemCarteira.situacao.get("atendidosHoje") ?? 0,
+                atendidosSemana:
+                  contagemCarteira.situacao.get("atendidosSemana") ?? 0,
+                quitados: contagemCarteira.situacao.get("quitados") ?? 0,
+                pagouNaLoja: clientesPagosLoja,
+              }}
+              semContatoDias={SEM_CONTATO_DIAS}
+              faixa={faixaCarteira}
+              onFaixa={(v) => {
+                setFaixaCarteira(v as FaixaCarteira);
+                setCurrentPage(1);
+              }}
+              contagemFaixa={contagemCarteira.faixa}
+              quandoAgendado={quandoAgendado}
+              onQuandoAgendado={(q) => {
+                setQuandoAgendado(q);
+                setCurrentPage(1);
+              }}
+              resumoAgendados={resumoAgendados}
+              intervaloAgendado={{
+                ...intervaloAgendado,
+                count: resumoAgendados.intervalo,
+              }}
+              onIntervaloAgendado={(i) => {
+                setIntervaloAgendado(i);
+                setCurrentPage(1);
+              }}
+              hoje={today}
+              dica={
+                <>
+                  "Todos" inclui os quitados recentes; o card "Número de
+                  clientes" conta só quem ainda deve. Um cliente pode estar em
+                  mais de uma aba: "Para hoje" são os compromissos de hoje
+                  (agendados, promessas, acordos quebrados, urgentes) e
+                  "Agendados" as ligações e WhatsApps marcados de hoje em
+                  diante. "Pagou na loja", em "Mais", é a lista para pedir ao
+                  gestor.
+                </>
+              }
             />
-            {situacaoCarteira !== "pagouNaLoja" && (
-              <CarteiraChips
-                valor={faixaCarteira}
-                onChange={(v) => setFaixaCarteira(v as FaixaCarteira)}
-                total={walletFilteredGroups.length + quitadosNaCarteira.length}
-                todosKey="todas"
-                todosLabel="Todas as faixas"
-                opcoes={[
-                  { key: "critical", label: "Crítico +90d", cor: "bg-red-500" },
-                  { key: "high", label: "60-90d", cor: "bg-orange-500" },
-                  { key: "medium", label: "30-60d", cor: "bg-amber-500" },
-                  { key: "low", label: "Até 30d", cor: "bg-yellow-400" },
-                  { key: "emDia", label: "Em dia", cor: "bg-green-500" },
-                ].map((o) => ({
-                  ...o,
-                  count: contagemCarteira.faixa.get(o.key) ?? 0,
-                }))}
-              />
-            )}
-            {situacaoCarteira === "agendados" && (
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg bg-teal-50 px-3 py-2 text-xs dark:bg-teal-900/20">
-                <span className="inline-flex items-center gap-1 font-semibold text-teal-800 dark:text-teal-300">
-                  <CalendarClock className="h-3.5 w-3.5" />
-                  Agendados
-                </span>
-                {(
-                  [
-                    ["hoje", "Hoje", resumoAgendados.hoje],
-                    ["amanha", "Amanhã", resumoAgendados.amanha],
-                    ["semana", "Próximos 7 dias", resumoAgendados.semana],
-                    ["depois", "Depois", resumoAgendados.depois],
-                  ] as const
-                ).map(([chave, rotulo, n]) => {
-                  const ativo = quandoAgendado === chave;
-                  return (
-                    <button
-                      type="button"
-                      key={chave}
-                      disabled={n === 0 && !ativo}
-                      aria-pressed={ativo}
-                      title={ativo ? "Clique para ver todos os agendados" : `Ver só ${rotulo.toLowerCase()}`}
-                      onClick={() => {
-                        setQuandoAgendado(ativo ? "todos" : chave);
-                        setCurrentPage(1);
-                      }}
-                      className={`rounded-full px-2 py-0.5 ${
-                        ativo
-                          ? "bg-teal-600 text-white"
-                          : n > 0
-                            ? "text-gray-700 hover:bg-teal-100 dark:text-dark-text dark:hover:bg-teal-900/40"
-                            : "cursor-default text-gray-400 dark:text-dark-text-secondary"
-                      }`}
-                    >
-                      {rotulo} <strong className="tabular-nums">{n}</strong>
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           {situacaoCarteira === "pagouNaLoja" ? (
@@ -2972,135 +2956,6 @@ const DeixarParaDepoisModal: React.FC<{
 };
 
 const AGENDA_PREVIEW_COUNT = 5;
-
-// Filtro de uma linha da Carteira completa, segmentado por "|". So aparece
-// opcao com cliente; a escolhida que esvazia volta para "Todos".
-interface CarteiraChipsProps {
-  valor: string;
-  onChange: (valor: string) => void;
-  total: number;
-  /** `aParte`: recorte que nao entra na soma do "Todos" -- vai para a
-   * linha "Fora da soma", para ninguem somar com os outros. `cor`: classe
-   * bg-* da bolinha do grupo. */
-  opcoes: {
-    key: string;
-    label: string;
-    count: number;
-    aParte?: boolean;
-    cor?: string;
-  }[];
-  todosKey?: string;
-  todosLabel?: string;
-  /** (i) ao fim da linha da soma: explica a conta (ex.: inclui quitados,
-   * que o card "Numero de clientes" nao conta). */
-  todosHint?: React.ReactNode;
-  /** (i) da linha "Fora da soma". */
-  aParteDica?: React.ReactNode;
-  /** Mostra "=" depois do "Todos": so quando as opcoes da linha somam
-   * exatamente o total (cada cliente em uma so). */
-  mostraSoma?: boolean;
-}
-const CarteiraChips: React.FC<CarteiraChipsProps> = ({
-  valor,
-  onChange,
-  total,
-  opcoes,
-  todosKey = "todos",
-  todosLabel = "Todos",
-  todosHint,
-  aParteDica,
-  mostraSoma,
-}) => {
-  // Linha de cima: os que somam o "Todos". Linha de baixo (divisor
-  // tracejado + rotulo): recortes fora da soma -- o gestor somava tudo e
-  // achava que o total estava errado (2026-12-11).
-  const visiveis = useMemo(
-    () => opcoes.filter((o) => o.count > 0),
-    [opcoes],
-  );
-  const daSoma = visiveis.filter((o) => !o.aParte);
-  const aParte = visiveis.filter((o) => o.aParte);
-  useEffect(() => {
-    if (valor !== todosKey && !visiveis.some((o) => o.key === valor)) {
-      onChange(todosKey);
-    }
-  }, [valor, todosKey, visiveis, onChange]);
-  if (visiveis.length === 0) return null;
-  // Pilulas no padrao das abas da tela (indigo quando escolhida); a
-  // bolinha de cor identifica o grupo antes do texto. Dicas no (i), que
-  // funciona no celular (title so aparece com mouse).
-  const linha =
-    "-mx-4 px-4 md:mx-0 md:px-0 flex flex-nowrap md:flex-wrap items-center gap-1.5 text-xs overflow-x-auto md:overflow-visible whitespace-nowrap [scrollbar-width:none] [&::-webkit-scrollbar]:hidden";
-  const chip = (o: { key: string; label: string; count: number; cor?: string }) => {
-    const ativo = valor === o.key;
-    return (
-      <button
-        key={o.key}
-        type="button"
-        onClick={() => onChange(o.key)}
-        className={`shrink-0 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-semibold transition-colors ${
-          ativo
-            ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
-            : "border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:border-indigo-300 hover:text-indigo-700 dark:hover:text-indigo-300"
-        }`}
-      >
-        {o.cor && (
-          <span
-            aria-hidden
-            className={`h-2 w-2 rounded-full ${ativo ? "bg-white" : o.cor}`}
-          />
-        )}
-        {o.label}
-        <span
-          className={`tabular-nums rounded-full px-1.5 text-[11px] font-bold ${
-            ativo
-              ? "bg-white/20 text-white"
-              : "bg-gray-100 dark:bg-dark-bg-tertiary text-gray-700 dark:text-dark-text"
-          }`}
-        >
-          {o.count}
-        </span>
-      </button>
-    );
-  };
-  return (
-    <div className="mt-3 space-y-2">
-      {/* O (i) fica fora da linha que rola (overflow-x) -- senao o balao
-          e cortado no celular. */}
-      <div className="flex items-center gap-1.5">
-        <div className={`${linha} min-w-0 flex-1`}>
-          {chip({ key: todosKey, label: todosLabel, count: total })}
-          {mostraSoma && daSoma.length > 0 && (
-            <span aria-hidden className="shrink-0 px-0.5 text-gray-400 font-bold">
-              =
-            </span>
-          )}
-          {daSoma.map(chip)}
-        </div>
-        {todosHint && (
-          <span className="shrink-0">
-            <InfoDica>{todosHint}</InfoDica>
-          </span>
-        )}
-      </div>
-      {aParte.length > 0 && (
-        <div className="flex items-center gap-1.5 pt-2 border-t border-dashed border-gray-200 dark:border-dark-border">
-          <div className={`${linha} min-w-0 flex-1`}>
-            <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
-              Fora da soma
-            </span>
-            {aParte.map(chip)}
-          </div>
-          {aParteDica && (
-            <span className="shrink-0">
-              <InfoDica>{aParteDica}</InfoDica>
-            </span>
-          )}
-        </div>
-      )}
-    </div>
-  );
-};
 
 /** Paginacao das listas da carteira: no celular so as setas, no
  * computador com "Anterior"/"Proxima". */

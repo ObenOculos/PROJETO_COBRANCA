@@ -88,6 +88,10 @@ const useTitulosNoDia = (
 /** Atalhos dos cards para a Carteira completa ja filtrada. */
 export type FiltroDesempenho = "todos" | "semAtendimento" | "agendados";
 
+// Calendario anda ate 12 meses para frente: dia/mes futuro mostra a
+// Previsao (o que vence nele); recebido e acionados ficam zerados.
+const MESES_FUTUROS = 12;
+
 type JanelaDesempenho = "dia" | "ontem" | "semana" | "mes";
 
 const MESES = [
@@ -161,10 +165,16 @@ interface Props {
     comAtraso: number;
     semAtendimento: number;
   };
-  onFiltrar: (filtro: FiltroDesempenho) => void;
+  onFiltrar: (
+    filtro: FiltroDesempenho,
+    periodo?: { de: string; ate: string },
+  ) => void;
   /** Ligacao/WhatsApp marcado de hoje em diante (carteira interna): linha
    * da Previsao que abre a Carteira completa no filtro Agendados. */
-  agendados?: { clientes: number; vencido: number };
+  agendados?: (
+    de: string,
+    ate: string,
+  ) => { clientes: number; vencido: number; de: string; ate: string };
   /**
    * Cobrador externo (04/12, pedido do gestor): o mesmo painel, falando em
    * visita. Traz as visitas feitas no mes e a meta de visitas do mes
@@ -249,7 +259,20 @@ const MeuDesempenho: React.FC<Props> = ({
     inicio: string;
     fim: string;
     rotulo: string;
+    /** Escolhido no modo "Intervalo": a Previsao vai ate o fim dele, nao
+     * ate o fim do mes. */
+    intervalo?: boolean;
+    /** Atalho de fora (Amanha, Prox. semana, Prox. mes) que gerou o filtro. */
+    atalho?: string;
   } | null>(null);
+  // Modo do calendario (17/12): um dia so, ou intervalo (1o clique = inicio,
+  // 2o = fim). mesVisivel = mes mostrado no calendario aberto, que anda sem
+  // aplicar filtro (para o intervalo atravessar meses).
+  const [modoCalendario, setModoCalendario] = useState<"dia" | "intervalo">(
+    "dia",
+  );
+  const [inicioIntervalo, setInicioIntervalo] = useState<string | null>(null);
+  const [mesVisivel, setMesVisivel] = useState(() => hoje.slice(0, 7));
   const calendarRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!calendarioAberto) return;
@@ -271,17 +294,91 @@ const MeuDesempenho: React.FC<Props> = ({
     const novoMes = somarMes(mesCalendario, delta);
     setMesCalendario(novoMes);
     const { inicio, fim } = limitesDoMes(novoMes);
+    // Mes atual vai ate hoje (como antes); mes futuro (17/12, pedido do
+    // usuario: ver a previsao adiante) vai ate o fim dele.
     setCalendarData({
       inicio,
-      fim: fim > hoje ? hoje : fim,
+      fim: novoMes === hoje.slice(0, 7) && fim > hoje ? hoje : fim,
       rotulo: `em ${nomeMes(novoMes).toLowerCase()}`,
     });
     setJanela(null);
   };
   const selecionarDia = (dia: string) => {
+    if (modoCalendario === "intervalo") {
+      if (!inicioIntervalo) {
+        setInicioIntervalo(dia);
+        return;
+      }
+      const [de, ate] =
+        dia < inicioIntervalo ? [dia, inicioIntervalo] : [inicioIntervalo, dia];
+      setCalendarData({
+        inicio: de,
+        fim: ate,
+        rotulo: de === ate ? `em ${fmtDiaBr(de)}` : `de ${fmtDiaBr(de)} a ${fmtDiaBr(ate)}`,
+        intervalo: true,
+      });
+      setInicioIntervalo(null);
+      setJanela(null);
+      setCalendarioAberto(false);
+      return;
+    }
     setCalendarData({ inicio: dia, fim: dia, rotulo: `em ${fmtDiaBr(dia)}` });
     setJanela(null);
     setCalendarioAberto(false);
+  };
+  // Atalhos do calendario (17/12): olhar a previsao adiante sem clicar dia
+  // a dia. Proxima semana = segunda a domingo seguintes.
+  const aplicarIntervalo = (
+    de: string,
+    ate: string,
+    rotulo: string,
+    atalho?: string,
+  ) => {
+    setCalendarData({ inicio: de, fim: ate, rotulo, intervalo: true, atalho });
+    setMesCalendario(de.slice(0, 7));
+    setInicioIntervalo(null);
+    setJanela(null);
+    setCalendarioAberto(false);
+  };
+  const amanha = addDaysLocalStr(hoje, 1);
+  const [hy, hm, hd] = hoje.split("-").map(Number);
+  const diaSemanaHoje = new Date(hy, hm - 1, hd).getDay(); // 0 = domingo
+  const segundaQueVem = addDaysLocalStr(hoje, ((8 - diaSemanaHoje) % 7) || 7);
+  const proximoMes = limitesDoMes(somarMes(hoje.slice(0, 7), 1));
+  const atalhosCalendario = [
+    {
+      rotulo: "Amanhã",
+      aplicar: () => aplicarIntervalo(amanha, amanha, "amanhã", "Amanhã"),
+    },
+    {
+      rotulo: "Próx. semana",
+      aplicar: () =>
+        aplicarIntervalo(
+          segundaQueVem,
+          addDaysLocalStr(segundaQueVem, 6),
+          `na próxima semana (${fmtDiaBr(segundaQueVem)} a ${fmtDiaBr(addDaysLocalStr(segundaQueVem, 6))})`,
+          "Próx. semana",
+        ),
+    },
+    {
+      rotulo: "Próx. mês",
+      aplicar: () =>
+        aplicarIntervalo(
+          proximoMes.inicio,
+          proximoMes.fim,
+          `em ${MESES[Number(proximoMes.inicio.slice(5, 7)) - 1]}`,
+          "Próx. mês",
+        ),
+    },
+  ];
+  const abrirCalendario = () => {
+    setCalendarioAberto((v) => {
+      if (!v) {
+        setMesVisivel(mesCalendario);
+        setInicioIntervalo(null);
+      }
+      return !v;
+    });
   };
 
   const inicioFiltro = useMemo(() => {
@@ -459,8 +556,11 @@ const MeuDesempenho: React.FC<Props> = ({
   // "Mes" (e mes do calendario) vai ate o fim do mes, como no gestor.
   const { scheduledVisits, acordoAtivoOverdueMap } = useCollection();
   const previsaoAte =
-    janela === "mes" || (calendarData && calendarData.inicio !== calendarData.fim)
-      ? fimDoMes(inicioFiltro)
+    calendarData?.intervalo
+      ? calendarData.fim
+      : janela === "mes" ||
+          (calendarData && calendarData.inicio !== calendarData.fim)
+        ? fimDoMes(inicioFiltro)
       : fimFiltro;
   // Periodo ja encerrado (ex.: novembro no calendario): a carteira e a do
   // ultimo dia dele, nao a de hoje (08/12 -- o mes fechado "so diminuia").
@@ -481,6 +581,8 @@ const MeuDesempenho: React.FC<Props> = ({
       }).previsao,
     [titulosPrevisao, scheduledVisits, acordoAtivoOverdueMap, inicioFiltro, previsaoAte, hoje],
   );
+  // Agendados do mesmo periodo da Previsao (17/12).
+  const agNoPeriodo = agendados ? agendados(inicioFiltro, previsaoAte) : null;
   const previsaoFrase =
     previsao.de === previsao.ate
       ? `deveria receber, vence em ${fmtDiaBr(previsao.de)}`
@@ -517,7 +619,7 @@ const MeuDesempenho: React.FC<Props> = ({
   // Grade de dias do mes navegado no calendario (null = espaco vazio antes
   // do dia 1, pra alinhar com o dia da semana certo).
   const diasCalendario = useMemo(() => {
-    const [y, m] = mesCalendario.split("-").map(Number);
+    const [y, m] = mesVisivel.split("-").map(Number);
     const primeiroDiaSemana = new Date(Date.UTC(y, m - 1, 1)).getUTCDay();
     const totalDias = new Date(Date.UTC(y, m, 0)).getUTCDate();
     const dias: (string | null)[] = new Array(primeiroDiaSemana).fill(null);
@@ -525,7 +627,7 @@ const MeuDesempenho: React.FC<Props> = ({
       dias.push(`${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
     }
     return dias;
-  }, [mesCalendario]);
+  }, [mesVisivel]);
 
   const legendaJanela = calendarData
     ? calendarData.rotulo
@@ -656,6 +758,25 @@ const MeuDesempenho: React.FC<Props> = ({
                 {opt.label}
               </button>
             ))}
+            <span
+              aria-hidden
+              className="mx-0.5 h-3.5 w-px shrink-0 bg-gray-300 dark:bg-dark-border"
+            />
+            {atalhosCalendario.map((a) => (
+              <button
+                key={a.rotulo}
+                type="button"
+                onClick={a.aplicar}
+                title="Ver o que vence adiante (previsão)"
+                className={`px-2 py-0.5 rounded-full text-[10px] font-medium transition-colors touch-manipulation whitespace-nowrap ${
+                  calendarData?.atalho === a.rotulo
+                    ? "bg-green-600 text-white"
+                    : "bg-gray-100 dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-200 dark:hover:bg-dark-border"
+                }`}
+              >
+                {a.rotulo}
+              </button>
+            ))}
           </div>
           <div className="relative" ref={calendarRef}>
             <div className="flex items-center gap-0.5">
@@ -669,7 +790,7 @@ const MeuDesempenho: React.FC<Props> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setCalendarioAberto((v) => !v)}
+                onClick={abrirCalendario}
                 title="Ver calendário do mês"
                 className="text-[10px] font-semibold text-gray-500 dark:text-dark-text-secondary hover:text-blue-600 dark:hover:text-blue-400 px-0.5 whitespace-nowrap"
               >
@@ -678,7 +799,7 @@ const MeuDesempenho: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => irParaMes(1)}
-                disabled={mesCalendario >= hoje.slice(0, 7)}
+                disabled={mesCalendario >= somarMes(hoje.slice(0, 7), MESES_FUTUROS)}
                 aria-label="Próximo mês"
                 className="p-0.5 rounded text-gray-400 hover:text-gray-700 hover:bg-gray-200 dark:hover:bg-dark-bg dark:hover:text-dark-text disabled:opacity-30 disabled:hover:bg-transparent disabled:cursor-not-allowed"
               >
@@ -686,26 +807,78 @@ const MeuDesempenho: React.FC<Props> = ({
               </button>
             </div>
             {calendarioAberto && (
-              <div className="absolute right-0 top-full mt-1 z-30 w-52 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
-                <div className="grid grid-cols-7 gap-0.5 text-center text-[9px] text-gray-400 dark:text-dark-text-secondary mb-1">
+              <div className="absolute right-0 top-full mt-1 z-30 w-72 rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2">
+                <div className="mb-2 grid grid-cols-2 gap-0.5 rounded-lg bg-gray-100 p-0.5 text-xs font-semibold dark:bg-dark-bg">
+                  {(["dia", "intervalo"] as const).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => {
+                        setModoCalendario(m);
+                        setInicioIntervalo(null);
+                      }}
+                      className={`rounded-md py-1 ${
+                        modoCalendario === m
+                          ? "bg-white text-gray-900 shadow-sm dark:bg-dark-bg-secondary dark:text-dark-text"
+                          : "text-gray-500 dark:text-dark-text-secondary"
+                      }`}
+                    >
+                      {m === "dia" ? "Um dia" : "Intervalo"}
+                    </button>
+                  ))}
+                </div>
+                <div className="mb-1 flex items-center justify-between">
+                  <button
+                    type="button"
+                    onClick={() => setMesVisivel((v) => somarMes(v, -1))}
+                    aria-label="Mês anterior no calendário"
+                    className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-dark-bg"
+                  >
+                    <ChevronLeft className="h-3.5 w-3.5" />
+                  </button>
+                  <span className="text-sm font-semibold text-gray-700 dark:text-dark-text">
+                    {nomeMes(mesVisivel)} {mesVisivel.slice(0, 4)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setMesVisivel((v) => somarMes(v, 1))}
+                    disabled={
+                      mesVisivel >= somarMes(hoje.slice(0, 7), MESES_FUTUROS)
+                    }
+                    aria-label="Próximo mês no calendário"
+                    className="rounded p-0.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700 disabled:opacity-30 dark:hover:bg-dark-bg"
+                  >
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-semibold text-gray-400 dark:text-dark-text-secondary mb-1">
                   {DIAS_SEMANA.map((d, i) => (
                     <span key={i}>{d}</span>
                   ))}
                 </div>
-                <div className="grid grid-cols-7 gap-0.5">
+                <div className="grid grid-cols-7 gap-1">
                   {diasCalendario.map((dia, i) =>
                     dia ? (
                       <button
                         key={dia}
                         type="button"
-                        disabled={dia > hoje}
                         onClick={() => selecionarDia(dia)}
-                        className={`h-6 w-6 rounded-md text-[10px] ${
-                          calendarData?.inicio === dia &&
-                          calendarData.fim === dia
+                        className={`h-8 w-full rounded-md text-xs ${
+                          (calendarData?.inicio === dia &&
+                            calendarData.fim === dia) ||
+                          inicioIntervalo === dia ||
+                          (modoCalendario === "intervalo" &&
+                            calendarData?.intervalo &&
+                            (dia === calendarData.inicio ||
+                              dia === calendarData.fim))
                             ? "bg-green-600 text-white font-bold"
+                            : modoCalendario === "intervalo" &&
+                                calendarData?.intervalo &&
+                                dia > calendarData.inicio &&
+                                dia < calendarData.fim
+                              ? "bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300"
                             : dia > hoje
-                              ? "text-gray-300 dark:text-dark-border cursor-not-allowed"
+                              ? "text-gray-400 dark:text-dark-text-secondary hover:bg-gray-100 dark:hover:bg-dark-bg"
                               : `text-gray-700 dark:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-bg ${dia === hoje ? "border border-blue-400" : ""}`
                         }`}
                       >
@@ -715,6 +888,28 @@ const MeuDesempenho: React.FC<Props> = ({
                       <span key={`b${i}`} />
                     ),
                   )}
+                </div>
+                {modoCalendario === "intervalo" && (
+                  <p className="mt-1.5 text-center text-xs text-gray-500 dark:text-dark-text-secondary">
+                    {inicioIntervalo
+                      ? `De ${fmtDiaBr(inicioIntervalo)} até… clique no último dia`
+                      : "Clique no primeiro dia"}
+                  </p>
+                )}
+                <div className="mt-2 flex justify-end border-t border-gray-100 pt-2 dark:border-dark-border">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      selecionarJanela("mes");
+                      setMesVisivel(hoje.slice(0, 7));
+                      setInicioIntervalo(null);
+                      setCalendarioAberto(false);
+                    }}
+                    title="Voltar ao padrão: este mês"
+                    className="rounded-md px-2 py-1 text-xs font-semibold text-gray-500 hover:bg-gray-100 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:bg-dark-bg dark:hover:text-dark-text"
+                  >
+                    Limpar
+                  </button>
                 </div>
               </div>
             )}
@@ -797,13 +992,17 @@ const MeuDesempenho: React.FC<Props> = ({
                 label: "Clientes com parcela",
                 value: fmtNum(previsao.clientes),
               },
-              ...(agendados && agendados.clientes > 0
+              ...(agNoPeriodo && agNoPeriodo.clientes > 0
                 ? [
                     {
-                      label: `Agendados (${fmtNum(agendados.clientes)})`,
-                      value: formatCurrency(agendados.vencido, false),
-                      onClick: () => onFiltrar("agendados"),
-                      hint: `Vencido dos ${fmtNum(agendados.clientes)} clientes com ligação ou WhatsApp marcado de hoje em diante. Não soma na previsão. Clique para ver a lista.`,
+                      label: `Agendados (${fmtNum(agNoPeriodo.clientes)})`,
+                      value: formatCurrency(agNoPeriodo.vencido, false),
+                      onClick: () =>
+                        onFiltrar("agendados", {
+                          de: agNoPeriodo.de,
+                          ate: agNoPeriodo.ate,
+                        }),
+                      hint: `Vencido dos ${fmtNum(agNoPeriodo.clientes)} clientes com ligação ou WhatsApp marcado de ${fmtDiaBr(agNoPeriodo.de)} a ${fmtDiaBr(agNoPeriodo.ate)}. Não soma na previsão. Clique para ver a lista.`,
                     },
                   ]
                 : []),
