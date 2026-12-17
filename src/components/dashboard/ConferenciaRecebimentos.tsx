@@ -28,6 +28,7 @@ import { ClientGroup } from "../../types";
 import ClientDetailModal from "./ClientDetailModal";
 import ConferenciaDetalhe from "./ConferenciaDetalhe";
 import AtribuirExcecaoModal from "./AtribuirExcecaoModal";
+import PagamentosEmDobro from "./PagamentosEmDobro";
 import { supabase } from "../../lib/supabase";
 import { fetchAllRows } from "../../utils/fetchAllRows";
 import {
@@ -1035,6 +1036,11 @@ const ConferenciaRecebimentos: React.FC = () => {
           Não foi possível carregar a conferência: {erro}
         </div>
       )}
+
+      <PagamentosEmDobro
+        inicio={limitesDoMes(mes).inicio}
+        fim={limitesDoMes(mes).fim}
+      />
 
       {!erro && linhas === null && (
         <div className="py-10 text-center text-sm text-gray-500 dark:text-dark-text-secondary">

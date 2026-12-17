@@ -44,7 +44,49 @@ interface Pagamento {
   vencimento: string | null;
   aprovadoPor: string | null;
   aprovadoEm: string | null;
+  /** Estorno do app: o lancamento que ele desfaz, o motivo e a data dele. */
+  estornoDe?: string | null;
+  motivo?: string | null;
+  diaDoEstornado?: string | null;
 }
+
+/** Estorno do app (valor negativo): busca o vinculo com o lancamento
+ * desfeito e o motivo em sale_payments (a RPC nao traz). */
+const comVinculoDosEstornos = async (
+  pagamentos: Pagamento[],
+): Promise<Pagamento[]> => {
+  const ids = pagamentos
+    .filter((p) => p.origem === "app" && p.valor < 0)
+    .map((p) => p.id);
+  if (ids.length === 0) return pagamentos;
+  const { data: estornos, error } = await supabase
+    .from("sale_payments")
+    .select("id, estorno_de, motivo")
+    .in("id", ids);
+  if (error || !estornos) return pagamentos;
+  const originais = estornos
+    .map((e) => e.estorno_de)
+    .filter((x): x is string => !!x);
+  const diaDe = new Map<string, string>();
+  if (originais.length > 0) {
+    const { data } = await supabase
+      .from("sale_payments")
+      .select("id, payment_date")
+      .in("id", originais);
+    (data || []).forEach((o) => diaDe.set(o.id, o.payment_date));
+  }
+  const porId = new Map(estornos.map((e) => [e.id, e]));
+  return pagamentos.map((p) => {
+    const e = porId.get(p.id);
+    if (!e) return p;
+    return {
+      ...p,
+      estornoDe: e.estorno_de,
+      motivo: e.motivo,
+      diaDoEstornado: e.estorno_de ? (diaDe.get(e.estorno_de) ?? null) : null,
+    };
+  });
+};
 
 const ROTULO_ORIGEM: Record<Origem, string> = {
   app: "Ele mesmo",
@@ -120,14 +162,14 @@ const PagamentosCobradorModal: React.FC<{
         p_de: de,
         p_ate: ate,
       })
-      .then(({ data, error }) => {
+      .then(async ({ data, error }) => {
         if (cancelado) return;
         if (error) {
           console.error("Erro ao buscar os pagamentos do cobrador:", error);
           setErro(error.message);
           return;
         }
-        setLista(
+        const pagamentos = await comVinculoDosEstornos(
           (data || []).map(
             (r): Pagamento => ({
               id: r.ref_id,
@@ -147,15 +189,18 @@ const PagamentosCobradorModal: React.FC<{
             }),
           ),
         );
+        if (!cancelado) setLista(pagamentos);
       });
     return () => {
       cancelado = true;
     };
   }, [cobradorId, de, ate]);
 
-  /** Lancamento desfeito: o lancamento e o estorno dele (mesmo cliente, dia
-   * e valor) se anulam -- caso real: lancado com a data errada, estornado e
-   * lancado de novo com a data certa. Saem da lista; o total nao muda. */
+  /** Lancamento desfeito: o lancamento e o estorno dele se anulam -- caso
+   * real: lancado com a data errada, estornado e lancado de novo com a data
+   * certa. Par pelo vinculo do estorno (estorno_de), mesmo em dias
+   * diferentes; sem vinculo, mesmo cliente, dia e valor. Saem da lista; o
+   * total nao muda. */
   const { ativos, desfeitos } = useMemo(() => {
     const todos = lista ?? [];
     const fora = new Set<string>();
@@ -167,8 +212,8 @@ const PagamentosCobradorModal: React.FC<{
             !fora.has(p.id) &&
             p.valor > 0 &&
             p.origem === e.origem &&
+            (e.estornoDe ? p.id === e.estornoDe : p.dia === e.dia) &&
             p.documento === e.documento &&
-            p.dia === e.dia &&
             Math.abs(p.valor + e.valor) < 0.005,
         );
         if (par) {
@@ -753,6 +798,15 @@ const PagamentosCobradorModal: React.FC<{
                                 ? "Estorno (desconta)"
                                 : ROTULO_ORIGEM[p.origem]}
                             </div>
+                            {p.valor < 0 && p.diaDoEstornado && (
+                              <div
+                                className="max-w-[16rem] truncate text-[11px] text-gray-400"
+                                title={p.motivo ?? undefined}
+                              >
+                                do lançamento de {formatDate(p.diaDoEstornado)}
+                                {p.motivo && ` · ${p.motivo}`}
+                              </div>
+                            )}
                             {p.aprovadoPor && (
                               <div className="text-[11px] text-gray-400">
                                 aprovado por {p.aprovadoPor.split(" ")[0]}

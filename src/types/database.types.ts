@@ -3826,6 +3826,34 @@ export type Database = {
           valor: number;
         }[];
       };
+      pagamentos_em_dobro_suspeitos: {
+        Args: { p_ate: string; p_de: string };
+        Returns: {
+          a_cedrus: boolean;
+          a_dia: string;
+          a_id: string;
+          a_quem: string;
+          a_valor: number;
+          app_janela: number;
+          b_cedrus: boolean;
+          b_dia: string;
+          b_id: string;
+          b_quem: string;
+          b_valor: number;
+          cliente: string | null;
+          documento: string;
+          loja_janela: number;
+        }[];
+      };
+      pagamentos_parecidos: {
+        Args: { p_dia: string; p_documento: string; p_valor: number };
+        Returns: {
+          dia: string;
+          quem: string;
+          tipo: string;
+          valor: number;
+        }[];
+      };
       pagos_na_loja_pediveis: {
         Args: never;
         Returns: {

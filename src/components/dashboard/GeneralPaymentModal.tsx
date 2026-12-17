@@ -603,6 +603,54 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
 
     const amountToDistribute = parseValor(distributionAmount);
 
+    // Pagamento em dobro (17/12/2026): antes de confirmar, o que ja existe
+    // para o cliente perto da data com valor parecido -- lancamento no app
+    // (de qualquer cobrador, inclusive o importado do Cedrus) ou baixa da
+    // loja. Casos reais: o mesmo pagamento lancado de novo depois da
+    // importacao; cobrador lancando o que o cliente pagou na loja. So aviso
+    // (entra no "Conferi os valores"); sem internet nao confere.
+    const dataDoPagamento = podeEscolherData ? dataPagamento : hoje;
+    const [parecidos, setParecidos] = useState<
+      { tipo: string; dia: string; valor: number; quem: string }[]
+    >([]);
+    useEffect(() => {
+      setParecidos([]);
+      if (etapa !== 3 || !isOnline || !clientGroup.document) return;
+      if (amountToDistribute < 0.01) return;
+      let cancelado = false;
+      supabase
+        .rpc("pagamentos_parecidos", {
+          p_documento: clientGroup.document,
+          p_valor: Math.round(amountToDistribute * 100) / 100,
+          p_dia: dataDoPagamento,
+        })
+        .then(({ data, error }) => {
+          if (cancelado) return;
+          if (error) {
+            // Sem a migration aplicada o modal segue como antes.
+            console.error("Erro ao conferir pagamentos parecidos:", error);
+            return;
+          }
+          setParecidos(
+            (data || []).map((r) => ({
+              tipo: r.tipo,
+              dia: r.dia,
+              valor: Number(r.valor) || 0,
+              quem: r.quem,
+            })),
+          );
+        });
+      return () => {
+        cancelado = true;
+      };
+    }, [
+      etapa,
+      isOnline,
+      clientGroup.document,
+      amountToDistribute,
+      dataDoPagamento,
+    ]);
+
     // Modo "parcelas": o cobrador marca o que o cliente esta pagando e o
     // valor digitado confere. Com desconto (quitacao) ou acordo ativo segue
     // o modo antigo, so por valor (ver parcelasAbertas).
@@ -1503,6 +1551,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       ...(quitaTudo || withDiscount ? ["quita toda a dívida do cliente"] : []),
       ...(amountToDistribute >= VALOR_ALTO_CONFERENCIA
         ? [`valor acima de ${formatCurrency(VALOR_ALTO_CONFERENCIA)}`]
+        : []),
+      ...(parecidos.length > 0
+        ? ["pode ser um pagamento que já está registrado"]
         : []),
     ];
     const precisaConferir = true;
@@ -2937,6 +2988,29 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                   </div>
                 </div>
               </>
+            )}
+
+            {etapa === 3 && parecidos.length > 0 && (
+              <Aviso
+                tom="atencao"
+                titulo="Este pagamento já pode estar registrado"
+              >
+                <ul className="space-y-0.5">
+                  {parecidos.map((p, i) => (
+                    <li key={i}>
+                      <strong>{formatCurrency(p.valor)}</strong> em{" "}
+                      {dataTexto(p.dia)} ·{" "}
+                      {p.tipo === "loja"
+                        ? `a loja já deu baixa${p.quem ? ` (${p.quem})` : ""}`
+                        : `já lançado no app${p.quem ? ` por ${p.quem}` : ""}`}
+                    </li>
+                  ))}
+                </ul>
+                <p className="mt-1 text-xs">
+                  Se for o mesmo pagamento, não lance de novo. Se o cliente
+                  pagou na loja, peça o crédito pelo &quot;Pagou na loja&quot;.
+                </p>
+              </Aviso>
             )}
 
             {etapa === 3 && precisaConferir && (
