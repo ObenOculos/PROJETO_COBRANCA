@@ -33,6 +33,7 @@ import {
   AcordoAtivoOverdueMap,
   hasInstallmentBalance,
   round2,
+  tituloForaDeAcordo,
 } from "./clientStatus";
 
 /** nome_da_loja gravado pelo sync do Ciclone (NOME_DA_LOJA no script). */
@@ -155,13 +156,16 @@ export const encargoCliente = (
   group: Pick<ClientGroup, "sales" | "document">,
   acordoAtivoParcelas?: AcordoAtivoOverdueMap,
 ): EncargoCliente | null => {
-  if (acordoAtivoParcelas?.get(group.document)) return null;
+  // Com acordo ativo, so os titulos fora dele tem encargo (17/12, acordo
+  // por venda); parcela de acordo nao tem encargo.
+  const temAcordo = !!acordoAtivoParcelas?.get(group.document);
   let multa = 0;
   let juros = 0;
   let parcelas = 0;
   let conferirNoErp = false;
   group.sales?.forEach((sale) =>
     sale.installments?.forEach((inst) => {
+      if (temAcordo && !tituloForaDeAcordo(acordoAtivoParcelas, inst)) return;
       const e = encargoParcela(inst);
       if (!e) return;
       if (e.conferirNoErp) conferirNoErp = true;

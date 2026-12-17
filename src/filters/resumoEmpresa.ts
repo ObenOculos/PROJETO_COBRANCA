@@ -33,6 +33,7 @@ import {
   hasInstallmentBalance,
   parcelaNoPeriodo,
   recebidoNoPeriodo,
+  tituloForaDeAcordo,
   valorEmCheque,
   valorPerda,
 } from "./clientStatus";
@@ -364,6 +365,7 @@ export const resumoEmpresa = ({
 
     const p = r.previsao;
     const acordo = acordoAtivoParcelas.get(documento);
+    let contouAcordo = false;
     if (acordo) {
       let soma = 0;
       acordo.forEach((pa) => {
@@ -379,11 +381,14 @@ export const resumoEmpresa = ({
         p.acordo += soma;
         p.acordoClientes++;
         p.clientes++;
+        contouAcordo = true;
       }
-      return;
     }
+    // Com acordo ativo seguem so os titulos fora dele (17/12, acordo por
+    // venda); os do acordo ja entraram pelas parcelas acima.
     let tem = false;
     lista.forEach((c) => {
+      if (acordo && !tituloForaDeAcordo(acordoAtivoParcelas, c)) return;
       const venc = toYYYYMMDD(c.data_vencimento);
       if (!naJanela(venc)) return;
       const perda = valorPerda(c);
@@ -404,7 +409,7 @@ export const resumoEmpresa = ({
         else p.faltaAVencer += saldo;
       }
     });
-    if (tem) p.clientes++;
+    if (tem && !contouAcordo) p.clientes++;
   });
 
   return r;

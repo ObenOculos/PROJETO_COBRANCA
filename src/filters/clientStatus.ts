@@ -313,7 +313,39 @@ export interface AcordoParcelaAberta {
  * acordos ativos (fetchAcordos), nao por cliente, pra nao autorizar N+1
  * fetch por linha da tabela.
  */
-export type AcordoAtivoOverdueMap = Map<string, AcordoParcelaAberta[]>;
+export type AcordoAtivoOverdueMap = Map<string, AcordoParcelaAberta[]> & {
+  /**
+   * Acordo por venda (17/12, migration 20261217000007): id_parcela -> id do
+   * acordo ATIVO a que o titulo pertence (origem, gerado no Ciclone ou
+   * parcela SSOtica; RPC titulos_cobertos_por_acordo). Cliente com acordo
+   * ativo: o titulo FORA deste mapa segue cobrado como titulo normal, junto
+   * com as parcelas do(s) acordo(s). Ausente (carga falhou): conta antiga,
+   * so as parcelas do acordo.
+   */
+  titulosEmAcordo?: ReadonlyMap<number, string>;
+};
+
+/**
+ * Titulo de cliente com acordo ativo que NAO pertence a nenhum acordo (ex.:
+ * acordo feito so de outra venda): entra no saldo/atraso como titulo normal.
+ * Sem o mapa de titulos (carga falhou), false: fica a conta antiga.
+ */
+export const tituloForaDeAcordo = (
+  acordoAtivoParcelas: AcordoAtivoOverdueMap | undefined,
+  inst: Pick<Collection, "id_parcela">,
+): boolean => {
+  const cobertos = acordoAtivoParcelas?.titulosEmAcordo;
+  return !!cobertos && !cobertos.has(inst.id_parcela);
+};
+
+/** Parcela que entra na conta do cliente como TITULO: sem acordo ativo,
+ * todas; com acordo ativo, so as de fora dele (as do acordo contam pelas
+ * parcelas do acordo). */
+const contaComoTitulo = (
+  temAcordo: boolean,
+  acordoAtivoParcelas: AcordoAtivoOverdueMap | undefined,
+  inst: Pick<Collection, "id_parcela">,
+): boolean => !temAcordo || tituloForaDeAcordo(acordoAtivoParcelas, inst);
 
 /**
  * Maior atraso (em dias) entre as parcelas do cliente que ainda tem saldo.
@@ -322,7 +354,8 @@ export type AcordoAtivoOverdueMap = Map<string, AcordoParcelaAberta[]>;
  * cronograma NOVO (parcelas do acordo) em vez do titulo original -- o
  * titulo e fato historico imutavel e fica com a data de vencimento
  * pre-acordo para sempre, mesmo com o acordo em dia (achado 2026-11-04,
- * ver migration 20261104000001_atraso_considera_acordo_ativo). Sem acordo
+ * ver migration 20261104000001_atraso_considera_acordo_ativo) -- e os
+ * titulos que ficaram fora do acordo (17/12, acordo por venda). Sem acordo
  * ativo, mesma regra de sempre: maior atraso entre as parcelas do titulo
  * que ainda tem saldo, ignorando quitada/cancelada (hasInstallmentBalance)
  * e vencimento futuro (calculateOverdueDays <= 0).
@@ -334,19 +367,17 @@ export const clientMaxOverdueDays = (
   acordoAtivoParcelas?: AcordoAtivoOverdueMap,
 ): number => {
   const parcelasAcordo = acordoAtivoParcelas?.get(group.document);
-  if (parcelasAcordo) {
-    let maxAtraso = 0;
-    parcelasAcordo.forEach((parcela) => {
-      if (round2(parcela.saldo) <= 0.01) return;
-      const atraso = calculateOverdueDays(parcela.dataVencimento);
-      if (atraso > maxAtraso) maxAtraso = atraso;
-    });
-    return maxAtraso;
-  }
-
   let maxAtraso = 0;
+  parcelasAcordo?.forEach((parcela) => {
+    if (round2(parcela.saldo) <= 0.01) return;
+    const atraso = calculateOverdueDays(parcela.dataVencimento);
+    if (atraso > maxAtraso) maxAtraso = atraso;
+  });
+
+  // Sem acordo: todos os titulos; com acordo: os de fora dele (17/12).
   group.sales?.forEach((sale) => {
     sale.installments?.forEach((inst) => {
+      if (!contaComoTitulo(!!parcelasAcordo, acordoAtivoParcelas, inst)) return;
       if (!hasInstallmentBalance(inst)) return;
       const atraso = calculateOverdueDays(inst.data_vencimento);
       if (atraso > maxAtraso) maxAtraso = atraso;
@@ -366,10 +397,11 @@ export const primeiraParcelaNaoPaga = (
   group: Pick<ClientGroup, "sales" | "document">,
   acordoAtivoParcelas?: AcordoAtivoOverdueMap,
 ): boolean => {
-  if (acordoAtivoParcelas?.has(group.document)) return false;
+  const temAcordo = !!acordoAtivoParcelas?.has(group.document);
   return (group.sales ?? []).some((sale) =>
     (sale.installments ?? []).some(
       (inst) =>
+        contaComoTitulo(temAcordo, acordoAtivoParcelas, inst) &&
         inst.parcela === 1 &&
         hasInstallmentBalance(inst) &&
         (inst.valor_recebido || 0) <= 0.01 &&
@@ -432,8 +464,9 @@ export interface ClientBalanceSplit {
  * Divide o saldo do cliente em VENCIDO e A VENCER -- fonte unica do valor que
  * a carteira cobra (item 34: a carteira mostrava vencido + a vencer como se
  * fosse tudo pendencia). Mesmo recorte de clientMaxOverdueDays: com acordo
- * ATIVO usa as parcelas do acordo (nao o titulo original); sem acordo, as
- * parcelas do titulo com saldo (hasInstallmentBalance).
+ * ATIVO usa as parcelas do acordo (nao o titulo original) + os titulos que
+ * ficaram fora dele (17/12, acordo por venda); sem acordo, as parcelas do
+ * titulo com saldo (hasInstallmentBalance).
  */
 export const clientBalanceSplit = (
   group: Pick<ClientGroup, "sales" | "document">,
@@ -445,20 +478,18 @@ export const clientBalanceSplit = (
   let vencido = 0;
   let aVencer = 0;
   const parcelasAcordo = acordoAtivoParcelas?.get(group.document);
-  if (parcelasAcordo) {
-    parcelasAcordo.forEach((parcela) => {
-      if (round2(parcela.saldo) <= 0.01) return;
-      if (atrasoDias(parcela.dataVencimento) > 0) {
-        vencido += parcela.saldo;
-      } else {
-        aVencer += parcela.saldo;
-      }
-    });
-    return { vencido: round2(vencido), aVencer: round2(aVencer) };
-  }
+  parcelasAcordo?.forEach((parcela) => {
+    if (round2(parcela.saldo) <= 0.01) return;
+    if (atrasoDias(parcela.dataVencimento) > 0) {
+      vencido += parcela.saldo;
+    } else {
+      aVencer += parcela.saldo;
+    }
+  });
 
   group.sales?.forEach((sale) => {
     sale.installments?.forEach((inst) => {
+      if (!contaComoTitulo(!!parcelasAcordo, acordoAtivoParcelas, inst)) return;
       if (!hasInstallmentBalance(inst)) return;
       const saldo =
         (inst.valor_original || 0) -
@@ -484,16 +515,15 @@ export const clientOverdueInstallmentCount = (
   acordoAtivoParcelas?: AcordoAtivoOverdueMap,
 ): number => {
   const parcelasAcordo = acordoAtivoParcelas?.get(group.document);
-  if (parcelasAcordo) {
-    return parcelasAcordo.filter(
-      (p) =>
-        round2(p.saldo) > 0.01 && calculateOverdueDays(p.dataVencimento) > 0,
-    ).length;
-  }
-  return (group.sales ?? [])
+  const doAcordo = (parcelasAcordo ?? []).filter(
+    (p) =>
+      round2(p.saldo) > 0.01 && calculateOverdueDays(p.dataVencimento) > 0,
+  ).length;
+  return doAcordo + (group.sales ?? [])
     .flatMap((sale) => sale.installments ?? [])
     .filter(
       (inst) =>
+        contaComoTitulo(!!parcelasAcordo, acordoAtivoParcelas, inst) &&
         hasInstallmentBalance(inst) &&
         calculateOverdueDays(inst.data_vencimento) > 0,
     ).length;

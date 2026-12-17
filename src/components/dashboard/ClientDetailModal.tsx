@@ -46,6 +46,7 @@ import {
   clientStoresForDisplay,
   hasInstallmentBalance,
   round2,
+  tituloForaDeAcordo,
   descontoNegociado,
   pagamentosDaParcela,
   valorEmCheque,
@@ -78,7 +79,15 @@ import { PainelChequeFicha, SeloCheque } from "./SeloChequeFicha";
 import { useCondicaoCheque } from "../../hooks/useCondicaoCheque";
 import AvisoTopo from "../common/AvisoTopo";
 import { abrirPdfComNome } from "../../utils/abrirPdf";
-import { montarExtratoDivida } from "../../filters/extratoDivida";
+import {
+  CHAVE_ACORDO,
+  ChaveExtrato,
+  montarExtratoDivida,
+  opcoesDoExtrato,
+} from "../../filters/extratoDivida";
+import JanelaSobreModal from "../common/JanelaSobreModal";
+import { MarcaSelecao } from "../common/KitListaGestor";
+import { SaldoAberto } from "../common/SaldoAberto";
 import {
   gerarExtratoDividaPdf,
   nomeArquivoExtratoDivida,
@@ -330,6 +339,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     scheduledVisits,
     users,
     getAcordoAtivoDoCliente,
+    getAcordosAtivosDoCliente,
     clientesRegistry,
     acordoAtivoOverdueMap,
     cadastroCredor,
@@ -447,17 +457,20 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // sao o acordo (o cliente paga estas), nao divida renegociada por ele:
   // mostram a situacao real e o selo "Parcela do acordo", nunca "Em acordo".
   // Falha na busca: conjunto vazio (fica como antes, tudo "Em acordo").
-  const acordoAtivoId = acordoAtivo?.id;
+  // 17/12: de TODOS os acordos ativos (acordo por venda).
+  const idsAcordosAtivos = getAcordosAtivosDoCliente(clientGroup.document)
+    .map((a) => a.id)
+    .join(",");
   const [parcelasDoAcordo, setParcelasDoAcordo] = useState<Set<number>>(
     () => new Set(),
   );
   useEffect(() => {
     setParcelasDoAcordo(new Set());
-    if (!acordoAtivoId) return;
+    if (!idsAcordosAtivos) return;
     let ativo = true;
-    fetchParcelasTituloDoAcordo(acordoAtivoId)
-      .then((ids) => {
-        if (ativo) setParcelasDoAcordo(new Set(ids));
+    Promise.all(idsAcordosAtivos.split(",").map((id) => fetchParcelasTituloDoAcordo(id)))
+      .then((listas) => {
+        if (ativo) setParcelasDoAcordo(new Set(listas.flat()));
       })
       .catch((err) =>
         console.error("Erro ao buscar o título do acordo no Ciclone:", err),
@@ -466,7 +479,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       ativo = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [acordoAtivoId]);
+  }, [idsAcordosAtivos]);
   const [menuMaisAberto, setMenuMaisAberto] = useState(false);
   // Item 87: condicao de cheque -- selo ao lado do nome (detalhe ao clicar);
   // marcar/desmarcar no menu "Mais acoes" do gestor.
@@ -549,11 +562,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Pagamento aberto depois do Atender: o contato ja foi registrado la.
   const [pagamentoSemContato, setPagamentoSemContato] = useState(false);
   const abrirRegistroDePagamento = () => {
-    if (acordoAtivo) {
+    // Acordo cobrindo tudo: o pagamento e do acordo. Com venda fora dele
+    // (17/12), segue para o Receber pagamento com o aviso de acordo ativo.
+    if (acordoAtivo && !temVendaForaDoAcordo) {
       setAcordoDetalheId(acordoAtivo.id);
     } else {
       setPagamentoSemContato(true);
-      setIsGeneralPaymentModalOpen(true);
+      if (acordoAtivo) setShowAcordoAtivoConfirm(true);
+      else setIsGeneralPaymentModalOpen(true);
     }
   };
   useEffect(() => {
@@ -830,10 +846,50 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Simular ou Fazer acordo; o Fazer acordo segue as etapas de sempre.
   const acordoPelaSimulacao = userType === "collector";
   const [menuAcordoAberto, setMenuAcordoAberto] = useState(false);
+  // Acordo por venda (17/12): o cliente pode ter mais de um acordo ativo e
+  // venda fora deles. Cada acordo aparece com as vendas dele; com venda
+  // fora, da para fazer outro acordo (o AcordoModal avisa que e o segundo).
+  const acordosAtivos = getAcordosAtivosDoCliente(clientGroup.document);
+  const vendasPorAcordo = React.useMemo(() => {
+    const mapa = new Map<string, string[]>();
+    const titulos = acordoAtivoOverdueMap.titulosEmAcordo;
+    if (!titulos) return mapa;
+    clientSales.forEach((sale) => {
+      const rotulo = rotuloDaVenda(sale.saleNumber, sale.installments ?? []);
+      sale.installments?.forEach((inst) => {
+        const acordoId = titulos.get(inst.id_parcela);
+        if (!acordoId) return;
+        const lista = mapa.get(acordoId) ?? [];
+        if (!lista.includes(rotulo)) lista.push(rotulo);
+        mapa.set(acordoId, lista);
+      });
+    });
+    return mapa;
+  }, [clientSales, acordoAtivoOverdueMap]);
+  const temVendaForaDoAcordo =
+    !!acordoAtivo &&
+    clientSales.some((sale) =>
+      (sale.installments ?? []).some(
+        (inst) =>
+          hasInstallmentBalance(inst) &&
+          tituloForaDeAcordo(acordoAtivoOverdueMap, inst),
+      ),
+    );
+  // Um acordo so e nada fora dele: abre direto, como sempre.
+  const acordoDireto =
+    !!acordoAtivo && acordosAtivos.length <= 1 && !temVendaForaDoAcordo;
+  const acordoComMenu =
+    !acordoDireto && (!!acordoAtivo || !acordoPelaSimulacao);
   const abrirAcordo = () => {
-    if (acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
-    else if (acordoPelaSimulacao) setIsSimularOpen(true);
+    if (acordoDireto && acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
+    else if (!acordoAtivo && acordoPelaSimulacao) setIsSimularOpen(true);
     else setMenuAcordoAberto((v) => !v);
+  };
+  const rotuloAcordoAtivo = (id: string, criadoEm: string) => {
+    const vendas = vendasPorAcordo.get(id);
+    return vendas && vendas.length > 0
+      ? vendas.join(", ")
+      : `de ${formatDate(criadoEm)}`;
   };
   const opcoesAcordo = (paraCima: boolean) =>
     menuAcordoAberto && (
@@ -845,6 +901,34 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
         <div
           className={`absolute z-20 w-64 rounded-xl border border-gray-200 bg-white py-1 shadow-lg ${paraCima ? "left-0 bottom-full mb-2" : "right-0 top-full mt-2"}`}
         >
+          {acordosAtivos.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => {
+                setMenuAcordoAberto(false);
+                setAcordoDetalheId(a.id);
+              }}
+              className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left hover:bg-gray-50"
+            >
+              <Handshake className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-gray-900">
+                  Ver acordo
+                </span>
+                <span className="block truncate text-xs text-gray-500">
+                  {rotuloAcordoAtivo(a.id, a.createdAt)}
+                </span>
+              </span>
+            </button>
+          ))}
+          {acordoAtivo && temVendaForaDoAcordo && (
+            <p className="border-t border-gray-100 px-3 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+              Vendas fora do acordo
+            </p>
+          )}
+          {(!acordoAtivo || temVendaForaDoAcordo) && (
+          <>
           <button
             type="button"
             onClick={() => {
@@ -875,13 +959,15 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
             <Handshake className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
             <span>
               <span className="block text-sm font-semibold text-gray-900">
-                Fazer acordo
+                {acordoAtivo ? "Fazer outro acordo" : "Fazer acordo"}
               </span>
               <span className="block text-xs text-gray-500">
                 Etapas do acordo. Grava o acordo de verdade.
               </span>
             </span>
           </button>
+          </>
+          )}
         </div>
       </>
     );
@@ -890,10 +976,37 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const mostrarExtrato = !!acordoAtivo || hasRealPendingValue;
   const [gerandoExtrato, setGerandoExtrato] = useState(false);
   const [erroExtrato, setErroExtrato] = useState("");
+  // 17/12 (acordo por venda): com mais de uma venda (ou acordo + vendas
+  // fora dele), o Extrato abre a escolha do que entra; com uma so, sai direto.
+  const opcoesExtrato = React.useMemo(
+    () =>
+      opcoesDoExtrato(
+        { document: clientGroup.document, sales: clientSales },
+        acordoAtivoOverdueMap,
+      ),
+    [clientGroup.document, clientSales, acordoAtivoOverdueMap],
+  );
+  const escolherVendasExtrato = opcoesExtrato.length > 1;
+  const [escolhaExtratoAberta, setEscolhaExtratoAberta] = useState(false);
+  const [extratoEscolhidas, setExtratoEscolhidas] = useState<Set<ChaveExtrato>>(
+    () => new Set(),
+  );
+  const abrirEscolhaExtrato = () => {
+    setExtratoEscolhidas(new Set(opcoesExtrato.map((o) => o.chave)));
+    setEscolhaExtratoAberta(true);
+  };
+  const alternarEscolhaExtrato = (chave: ChaveExtrato) =>
+    setExtratoEscolhidas((prev) => {
+      const n = new Set(prev);
+      if (n.has(chave)) n.delete(chave);
+      else n.add(chave);
+      return n;
+    });
   const gerarPdfExtrato = async () => {
     const extrato = montarExtratoDivida(
       { document: clientGroup.document, sales: clientSales },
       acordoAtivoOverdueMap,
+      escolhaExtratoAberta ? extratoEscolhidas : undefined,
     );
     return gerarExtratoDividaPdf({
       devedor: { nome: clientGroup.client, documento: clientGroup.document },
@@ -927,18 +1040,24 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
           type="button"
           onClick={() => {
             setMenuMaisAberto(false);
-            void abrirExtrato();
+            if (escolherVendasExtrato) abrirEscolhaExtrato();
+            else void abrirExtrato();
           }}
           disabled={gerandoExtrato}
           className="w-full flex items-center gap-2 px-3 py-2 text-sm text-gray-700 hover:bg-gray-50 text-left disabled:opacity-50"
           title="PDF com cada parcela em aberto: principal, multa, juros e valor atualizado de hoje. Para ver na ligação, imprimir ou mandar ao cliente."
         >
           <FileText className="h-4 w-4 text-gray-500" />
-          {gerandoExtrato ? "Gerando extrato…" : "Extrato da dívida"}
+          {gerandoExtrato
+            ? "Gerando extrato…"
+            : escolherVendasExtrato
+              ? "Extrato da dívida…"
+              : "Extrato da dívida"}
         </button>
       )}
-      {/* Padrao PDF no WhatsApp (07/12), igual Simulacao e Acordo. */}
-      {mostrarExtrato && (
+      {/* Padrao PDF no WhatsApp (07/12), igual Simulacao e Acordo. Com
+          escolha de vendas (17/12), o WhatsApp fica dentro da janela. */}
+      {mostrarExtrato && !escolherVendasExtrato && (
         <EnviarPdfWhatsApp
           aparencia="menu"
           rotulo="Extrato pelo WhatsApp"
@@ -1287,7 +1406,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={abrirAcordo}
-                          aria-expanded={!acordoAtivo && !acordoPelaSimulacao ? menuAcordoAberto : undefined}
+                          aria-expanded={acordoComMenu ? menuAcordoAberto : undefined}
                           className="flex items-center gap-1.5 px-3 py-1.5 border border-gray-200 text-gray-700 bg-white rounded-lg hover:bg-gray-50 text-sm font-medium"
                           title={
                             acordoAtivo
@@ -1296,12 +1415,16 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                           }
                         >
                           <Handshake className="h-4 w-4 text-amber-600" />
-                          {acordoAtivo
+                          {acordoDireto
                             ? "Ver acordo"
-                            : acordoPelaSimulacao
-                              ? "Fazer acordo"
-                              : "Acordo"}
-                          {!acordoAtivo && !acordoPelaSimulacao && (
+                            : acordoAtivo
+                              ? acordosAtivos.length > 1
+                                ? `${acordosAtivos.length} acordos`
+                                : "Acordo"
+                              : acordoPelaSimulacao
+                                ? "Fazer acordo"
+                                : "Acordo"}
+                          {acordoComMenu && (
                             <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
                           )}
                         </button>
@@ -1546,10 +1669,15 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     const saleSeloFora = seloForaDaCobranca(
                       sale.installments.map((i) => i.status),
                     );
-                    // Selos de atraso / a vencer (sem acordo ativo).
-                    const resumo = acordoAtivo
-                      ? undefined
-                      : resumoPorVenda.get(sale.saleNumber);
+                    // Selos de atraso / a vencer (sem acordo ativo, ou
+                    // venda fora do acordo -- acordo por venda, 17/12).
+                    const vendaForaDoAcordo = sale.installments.some((i) =>
+                      tituloForaDeAcordo(acordoAtivoOverdueMap, i),
+                    );
+                    const resumo =
+                      acordoAtivo && !vendaForaDoAcordo
+                        ? undefined
+                        : resumoPorVenda.get(sale.saleNumber);
                     const vendaAtrasada = !!resumo && resumo.vencido > 0.01;
                     // Item 68: o nome que o sistema de origem usa -- no
                     // Ciclone e "Titulo" (busca por titulo + parcela), na
@@ -1918,9 +2046,16 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                     parcelasDoAcordo.has(
                                       Number(installment.id_parcela),
                                     );
+                                  // Titulo fora do acordo (17/12): segue a
+                                  // situacao real, como sem acordo.
+                                  const foraDoAcordo = tituloForaDeAcordo(
+                                    acordoAtivoOverdueMap,
+                                    installment,
+                                  );
                                   const situacao: SituacaoParcela =
                                     acordoAtivo &&
                                     !parcelaDoAcordo &&
+                                    !foraDoAcordo &&
                                     (situacaoBase === "atrasada" ||
                                       situacaoBase === "a_vencer")
                                       ? "em_acordo"
@@ -1936,9 +2071,10 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                                   );
                                   // Item 67: multa/juros do Ciclone (sem
                                   // acordo ativo, que tem encargo proprio).
-                                  const encargo = acordoAtivo
-                                    ? null
-                                    : encargoParcela(installment);
+                                  const encargo =
+                                    acordoAtivo && !foraDoAcordo
+                                      ? null
+                                      : encargoParcela(installment);
                                   // Paga inteira: no celular o valor aparece
                                   // uma vez so, verde com check (15/12).
                                   const pagaInteira =
@@ -2517,6 +2653,78 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
       )}
 
       <AvisoTopo mensagem={erroExtrato} onFechar={() => setErroExtrato("")} />
+      {escolhaExtratoAberta && (
+        <JanelaSobreModal tituloId="extrato-escolha-titulo">
+          <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-xl dark:bg-dark-bg-secondary">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="extrato-escolha-titulo"
+                  className="text-base font-bold text-gray-900 dark:text-dark-text"
+                >
+                  Extrato da dívida
+                </h3>
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  Marque o que entra no extrato.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEscolhaExtratoAberta(false)}
+                aria-label="Fechar"
+                className="rounded-lg p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-bg-tertiary"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <ul className="divide-y divide-gray-100 overflow-hidden rounded-xl border border-gray-200 dark:divide-dark-border dark:border-dark-border">
+              {opcoesExtrato.map((o) => {
+                const marcado = extratoEscolhidas.has(o.chave);
+                return (
+                  <li
+                    key={String(o.chave)}
+                    onClick={() => alternarEscolhaExtrato(o.chave)}
+                    className={`flex cursor-pointer items-center gap-3 px-3 py-2.5 ${
+                      marcado ? "bg-indigo-50/60 dark:bg-indigo-900/20" : ""
+                    }`}
+                  >
+                    <MarcaSelecao
+                      marcado={marcado}
+                      onChange={() => alternarEscolhaExtrato(o.chave)}
+                    />
+                    <span className="min-w-0 flex-1 text-sm font-semibold text-gray-900 dark:text-dark-text">
+                      {o.chave === CHAVE_ACORDO ? "Acordo ativo" : o.rotulo}
+                    </span>
+                    <span className="shrink-0 text-right">
+                      <SaldoAberto saldo={o} variante="linhas" />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => void abrirExtrato()}
+                disabled={gerandoExtrato || extratoEscolhidas.size === 0}
+                className="inline-flex items-center gap-1.5 rounded-full bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                <FileText className="h-4 w-4" />
+                {gerandoExtrato ? "Gerando…" : "Abrir PDF"}
+              </button>
+              <EnviarPdfWhatsApp
+                telefone={telefoneCliente}
+                disabled={extratoEscolhidas.size === 0}
+                texto={`Olá ${clientGroup.client}, segue o extrato atualizado da sua dívida (valores de hoje).`}
+                gerar={async () => ({
+                  blob: (await gerarPdfExtrato()).output("blob"),
+                  nomeArquivo: nomeArquivoExtratoDivida(clientGroup.client),
+                })}
+              />
+            </div>
+          </div>
+        </JanelaSobreModal>
+      )}
 
       {/* Exceção do gestor: pago na loja atribuído direto (17/11). Sugere o
           dono da carteira das parcelas pagas. */}

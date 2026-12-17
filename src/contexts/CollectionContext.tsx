@@ -73,6 +73,7 @@ import { razaoSocialDistinta } from "../utils/clienteNome";
 import { isCancelado, isForaDaCobranca } from "../types/status";
 import {
   clientKey,
+  AcordoAtivoOverdueMap,
   clientMatchesPaymentStatus,
   clientOverdueInstallmentCount,
   getClientPending,
@@ -332,9 +333,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   const [acordos, setAcordos] = useState<Acordo[]>([]);
   // documento -> parcelas em aberto do acordo ATIVO (ver fetchAcordos e
   // clientMaxOverdueDays em src/filters/clientStatus.ts).
-  const [acordoAtivoOverdueMap, setAcordoAtivoOverdueMap] = useState<
-    Map<string, { dataVencimento: string; saldo: number }[]>
-  >(new Map());
+  const [acordoAtivoOverdueMap, setAcordoAtivoOverdueMap] =
+    useState<AcordoAtivoOverdueMap>(new Map());
   // Configuracao padrao de acordo vigente (Etapa 3a, ver fetchAcordoConfiguracaoPadrao).
   const [acordoConfiguracaoPadrao, setAcordoConfiguracaoPadrao] =
     useState<AcordoConfiguracaoPadrao | null>(null);
@@ -2089,7 +2089,25 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         : Number(p.valor_parcela) - (pagoPorParcela.get(p.id) ?? 0);
       map.get(documento)!.push({ dataVencimento: p.data_vencimento, saldo });
     });
-    setAcordoAtivoOverdueMap(map);
+
+    // Acordo por venda (17/12, migration 20261217000007): quais titulos sao
+    // de cada acordo. O titulo de fora segue cobrado como titulo normal.
+    // Falha aqui so loga: sem o mapa, fica a conta antiga (so o acordo).
+    const { data: cobertosData, error: cobertosError } = await supabase.rpc(
+      "titulos_cobertos_por_acordo",
+      { p_acordo_ids: acordosAtivos.map((a) => a.id) },
+    );
+    if (cobertosError)
+      console.error("Erro ao buscar os títulos dos acordos ativos:", cobertosError);
+    const resultado: AcordoAtivoOverdueMap = map;
+    if (!cobertosError) {
+      resultado.titulosEmAcordo = new Map(
+        (cobertosData ?? []).map(
+          (r) => [Number(r.id_parcela), r.acordo_id],
+        ),
+      );
+    }
+    setAcordoAtivoOverdueMap(resultado);
   };
 
   const fetchAcordos = async () => {
@@ -2110,8 +2128,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     }
   };
 
-  /** Acordo ATIVO do cliente, se houver — no máximo 1 por vez (ver índice
-   * único `uniq_acordo_ativo_por_cliente`). */
+  /** Acordo ATIVO do cliente, se houver -- o MAIS RECENTE (acordos vem por
+   * created_at desc). Desde 17/12 (acordo por venda, migration
+   * 20261217000007) o cliente pode ter mais de um: quem precisa de todos usa
+   * getAcordosAtivosDoCliente. */
   // useCallback nestes getters (e em getFilteredCollections /
   // getCollectorCollections): o `value` do contexto nao e memoizado, entao
   // funcao declarada solta ganha identidade nova a CADA render do provider.
@@ -2121,6 +2141,14 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
   const getAcordoAtivoDoCliente = React.useCallback(
     (clientDocument: string): Acordo | undefined =>
       acordos.find(
+        (a) => a.clientDocument === clientDocument && a.status === "ativo",
+      ),
+    [acordos],
+  );
+  /** Todos os acordos ATIVOS do cliente, o mais recente primeiro (17/12). */
+  const getAcordosAtivosDoCliente = React.useCallback(
+    (clientDocument: string): Acordo[] =>
+      acordos.filter(
         (a) => a.clientDocument === clientDocument && a.status === "ativo",
       ),
     [acordos],
@@ -5879,6 +5907,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     acordos,
     fetchAcordos,
     getAcordoAtivoDoCliente,
+    getAcordosAtivosDoCliente,
     getAcordoQuebradoDoCliente,
     acordoAtivoOverdueMap,
     acordoConfiguracaoPadrao,

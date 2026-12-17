@@ -2948,6 +2948,10 @@ export type Database = {
         Args: { p_acordo_ids: string[] };
         Returns: { acordo_parcela_id: string }[];
       };
+      titulos_cobertos_por_acordo: {
+        Args: { p_acordo_ids: string[] };
+        Returns: { acordo_id: string; id_parcela: number }[];
+      };
       acordo_parcelas_erp: {
         Args: { p_acordo_id: string };
         Returns: {

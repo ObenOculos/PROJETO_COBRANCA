@@ -137,15 +137,49 @@ export const gerarExtratoDividaPdf = async ({
   y += qh + 8;
 
   const fmtDias = (d: number) => (d > 0 ? String(d) : "-");
+  // 17/12 (acordo por venda): com mais de uma venda (ou acordo + vendas),
+  // as linhas saem agrupadas, cada grupo com uma linha de titulo e o
+  // subtotal dele; acordo primeiro, depois as vendas pela parcela mais antiga.
+  const agrupar = (linhas: LinhaExtrato[]): (LinhaExtrato | string)[] => {
+    const grupos = new Map<string, LinhaExtrato[]>();
+    linhas.forEach((l) => {
+      const g = grupos.get(l.grupo);
+      if (g) g.push(l);
+      else grupos.set(l.grupo, [l]);
+    });
+    if (grupos.size <= 1) return linhas;
+    const ordem = Array.from(grupos.entries()).sort(([ga, a], [gb, b]) =>
+      ga === "Acordo" ? -1 : gb === "Acordo" ? 1 : a[0].vencimento.localeCompare(b[0].vencimento),
+    );
+    return ordem.flatMap(([g, ls]) => [g, ...ls]);
+  };
   const tabela = (linhas: LinhaExtrato[], completa: boolean) => {
+    const itens = agrupar(linhas);
+    const subtotal = (g: string) =>
+      linhas
+        .filter((l) => l.grupo === g)
+        .reduce((s, l) => s + (completa ? l.atualizado : l.principal), 0);
+    const nCol = completa ? 8 : 4;
     autoTable(doc, {
       startY: y,
       margin: { left: marginX, right: marginX },
       head: completa
         ? [["Venda/Título", "Parc.", "Vencimento", "Dias", "Principal", "Multa", "Juros", "Atualizado"]]
         : [["Venda/Título", "Parc.", "Vencimento", "Valor"]],
-      body: linhas.map((l) =>
-        completa
+      body: itens.map((l) =>
+        typeof l === "string"
+          ? [
+              {
+                content: `${l} — ${formatMoneyPdf(subtotal(l))}`,
+                colSpan: nCol,
+                styles: {
+                  fontStyle: "bold" as const,
+                  fillColor: PRIMARY_SOFT,
+                  textColor: PRIMARY_DARK,
+                },
+              },
+            ]
+          : completa
           ? [
               l.origem,
               l.parcela,
@@ -205,15 +239,18 @@ export const gerarExtratoDividaPdf = async ({
     y = (doc as any).lastAutoTable.finalY + 8;
   };
 
+  // So acordo: "do acordo"; acordo + vendas fora dele: titulo generico (os
+  // grupos da tabela dizem o que e de cada um).
+  const soAcordo = extrato.emAcordo && !extrato.comVendasForaDoAcordo;
   if (extrato.vencidas.length > 0) {
     sectionTitle(
-      extrato.emAcordo ? "Parcelas do acordo vencidas" : "Parcelas vencidas",
+      soAcordo ? "Parcelas do acordo vencidas" : "Parcelas vencidas",
       RED,
     );
     tabela(extrato.vencidas, true);
   }
   if (extrato.aVencer.length > 0) {
-    sectionTitle(extrato.emAcordo ? "Parcelas do acordo a vencer" : "Parcelas a vencer");
+    sectionTitle(soAcordo ? "Parcelas do acordo a vencer" : "Parcelas a vencer");
     tabela(extrato.aVencer, false);
   }
   if (extrato.vencidas.length === 0 && extrato.aVencer.length === 0) {
@@ -229,6 +266,9 @@ export const gerarExtratoDividaPdf = async ({
       "O valor atualizado aumenta a cada dia de atraso.",
     extrato.emAcordo
       ? "Cliente com acordo ativo: valem as parcelas do acordo (sem multa e juros)."
+      : null,
+    extrato.comVendasForaDoAcordo
+      ? "As vendas fora do acordo seguem com as parcelas originais, com multa e juros."
       : null,
     "Documento informativo, sem valor de quitação.",
   ].filter(Boolean) as string[];

@@ -13,6 +13,8 @@ import {
 import { useCollection } from "../../contexts/CollectionContext";
 import { MarcaSelecao } from "../common/KitListaGestor";
 import { SaldoAberto } from "../common/SaldoAberto";
+import AvisoOutroAcordo from "./AvisoOutroAcordo";
+import { useAcordosAtivosDoCliente } from "../../hooks/useAcordosAtivosDoCliente";
 import { useAuth } from "../../contexts/AuthContext";
 import { ClientGroup } from "../../types";
 import { todayLocalStr } from "../../config/visitStatus";
@@ -107,9 +109,14 @@ const SimularAcordoModal: React.FC<{
   // etc.) seguem as etapas de sempre a partir da 1a, ja preenchidas.
   const fluxoCompleto = !externo;
 
+  // Acordo por venda (17/12): titulo ja em outro acordo ativo nao entra.
+  const outrosAcordos = useAcordosAtivosDoCliente(client);
   const titulos = useMemo(
-    () => titulosAbertosDoCliente(client, calculateOverdueDays),
-    [client],
+    () =>
+      titulosAbertosDoCliente(client, calculateOverdueDays).filter(
+        (t) => !outrosAcordos.titulosEmAcordo?.has(t.collectionId),
+      ),
+    [client, outrosAcordos.titulosEmAcordo],
   );
   const lojas = useMemo(() => lojasDosTitulos(titulos), [titulos]);
   const [loja, setLoja] = useState(() => lojas[0]?.loja ?? "");
@@ -421,6 +428,10 @@ const SimularAcordoModal: React.FC<{
         <div className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-6 md:items-start space-y-5 md:space-y-0">
           {/* Coluna 1 (no computador): total, desconto e entrada */}
           <div className="space-y-5">
+          <AvisoOutroAcordo
+            quantidade={outrosAcordos.acordos.length}
+            vendas={outrosAcordos.vendasEmAcordo}
+          />
           {/* Total + titulos (recolhidos: quase sempre vao todos) */}
           <div>
             <div className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">

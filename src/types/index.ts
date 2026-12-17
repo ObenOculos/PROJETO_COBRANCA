@@ -1,4 +1,5 @@
 import type { ClientesRegistry } from "../services/clientesRegistry";
+import type { AcordoAtivoOverdueMap } from "../filters/clientStatus";
 
 // User types
 export type UserType =
@@ -574,6 +575,8 @@ export interface CollectionContextType {
   acordos: Acordo[];
   fetchAcordos: () => Promise<void>;
   getAcordoAtivoDoCliente: (clientDocument: string) => Acordo | undefined;
+  /** Todos os acordos ativos do cliente (17/12, acordo por venda). */
+  getAcordosAtivosDoCliente: (clientDocument: string) => Acordo[];
   getAcordoQuebradoDoCliente: (clientDocument: string) => Acordo | undefined;
   /**
    * documento -> parcelas em aberto (dataVencimento + saldo) do acordo ATIVO
@@ -583,10 +586,8 @@ export interface CollectionContextType {
    * para o atraso refletir o cronograma do acordo em vez do titulo original
    * -- ver migration 20261104000001_atraso_considera_acordo_ativo.
    */
-  acordoAtivoOverdueMap: Map<
-    string,
-    { dataVencimento: string; saldo: number }[]
-  >;
+  /** + titulosEmAcordo: titulo -> acordo ativo (17/12, acordo por venda). */
+  acordoAtivoOverdueMap: AcordoAtivoOverdueMap;
   // Configuracao padrao de acordo (Etapa 3a). null = ainda nao carregada ou
   // nunca cadastrada (gestor ve formulario vazio, cobrador ve 0% em tudo).
   acordoConfiguracaoPadrao: AcordoConfiguracaoPadrao | null;

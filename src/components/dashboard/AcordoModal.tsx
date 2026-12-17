@@ -22,6 +22,8 @@ import {
   Layers,
 } from "lucide-react";
 import { SaldoAberto } from "../common/SaldoAberto";
+import AvisoOutroAcordo from "./AvisoOutroAcordo";
+import { useAcordosAtivosDoCliente } from "../../hooks/useAcordosAtivosDoCliente";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
 import {
@@ -166,9 +168,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const nomeDevedor = nomeJuridicoCliente(razaoSocialCadastro, client.client);
   const razaoSocial = razaoSocialDistinta(razaoSocialCadastro, client.client);
 
+  // Acordo por venda (17/12): titulo que ja esta em outro acordo ativo nao
+  // entra (o criar_acordo recusaria); o aviso diz que este e mais um acordo.
+  const outrosAcordos = useAcordosAtivosDoCliente(client);
   const titulosEmAberto = useMemo<TituloAberto[]>(
-    () => titulosAbertosDoCliente(client, calculateOverdueDays),
-    [client],
+    () =>
+      titulosAbertosDoCliente(client, calculateOverdueDays).filter(
+        (t) => !outrosAcordos.titulosEmAcordo?.has(t.collectionId),
+      ),
+    [client, outrosAcordos.titulosEmAcordo],
   );
 
   // Um acordo por loja (item 91, decisão de 24/11): cada loja tem seu Pix e
@@ -1328,6 +1336,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
           <AvisoTopo mensagem={liberacaoEnviada == null ? error : ""} onFechar={() => setError("")} />
 
+          {liberacaoEnviada == null && (step === 1 || step === 4) && (
+            <AvisoOutroAcordo
+              quantidade={outrosAcordos.acordos.length}
+              vendas={outrosAcordos.vendasEmAcordo}
+            />
+          )}
           {liberacaoEnviada == null && step === 1 && (
             <div className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">
