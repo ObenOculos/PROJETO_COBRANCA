@@ -11,12 +11,18 @@ import {
   ORIGEM_MAX_DIAS,
 } from "../../filters/periodo";
 import {
+  capacidadeAtendimento,
   intervaloDaJanela,
   JANELA_CAPACIDADE_PADRAO,
   JANELAS_CAPACIDADE,
   JanelaCapacidade,
 } from "../../filters/capacidade";
 import { CardCapacidade, FiltroJanelaCapacidade } from "./CardCapacidade";
+import {
+  AvisoDetalhe,
+  MaisDetalhesCobrador,
+} from "./MaisDetalhesCobrador";
+import { useDetalhesAbertos } from "../../hooks/useDetalhesAbertos";
 import { PeriodoResumo } from "../../hooks/usePeriodoResumo";
 import FiltroPeriodoResumo from "./FiltroPeriodoResumo";
 import { buscarComCacheTela, lerCacheTela } from "../../utils/cacheTela";
@@ -1724,6 +1730,41 @@ const CollectorsSummary: React.FC<{
 
   const [expandedVaoSair, setExpandedVaoSair] = useState<string | null>(null);
 
+  // Card de cada cobrador: 4 cards a vista, o resto atras de "Mais detalhes"
+  // (17/12). Os avisos dos cards escondidos aparecem na barra fechada.
+  const detalhes = useDetalhesAbertos();
+  const avisosEscondidos = (
+    id: string,
+    carteira: number,
+    externo: boolean,
+  ): AvisoDetalhe[] => {
+    const avisos: AvisoDetalhe[] = [];
+    if (carteiraAuto.regrasPor.has(id)) {
+      const vaoSair = carteiraAuto.vaoSairPor.get(id)?.length ?? 0;
+      if (vaoSair > 0)
+        avisos.push({
+          texto: `${fmtNum(vaoSair)} ${vaoSair === 1 ? "vai sair" : "vão sair"} da carteira em até ${URGENTE_SAIDA_CARTEIRA_DIAS} dias`,
+          tom: "red",
+        });
+      const saidas = movCarregando ? 0 : qtdSaidas(id);
+      if (saidas > 0)
+        avisos.push({
+          texto: `${fmtNum(saidas)} ${saidas === 1 ? "saiu" : "saíram"} sem ação`,
+          tom: "red",
+        });
+    }
+    const atendidos = atendCap ? (atendCap.get(id)?.clientes ?? 0) : undefined;
+    if (atendidos !== undefined && !atendCapErro) {
+      const c = capacidadeAtendimento(atendidos, cap.dias, carteira);
+      if (c.tom !== "green" && c.tom !== "gray" && c.foraDoAlcance > 0)
+        avisos.push({
+          texto: `${fmtNum(c.foraDoAlcance)} ficam sem ${externo ? "visita" : "atendimento"}/mês`,
+          tom: c.tom === "red" ? "red" : "amber",
+        });
+    }
+    return avisos;
+  };
+
   const nomeMesAtual = new Date(
     Number(today.slice(0, 4)),
     Number(today.slice(5, 7)) - 1,
@@ -2048,6 +2089,36 @@ const CollectorsSummary: React.FC<{
               hoje={today}
             />
           )}
+          {modo === "cards" && rows.length > 0 && (
+            <div className="flex justify-end">
+              {(() => {
+                const todosAbertos = rows.every((r) =>
+                  detalhes.abertos.has(r.id),
+                );
+                return (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      detalhes.definirTodos(
+                        rows.map((r) => r.id),
+                        !todosAbertos,
+                      )
+                    }
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-gray-500 hover:text-gray-800 dark:text-dark-text-secondary dark:hover:text-dark-text"
+                  >
+                    {todosAbertos ? (
+                      <ChevronUp className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    )}
+                    {todosAbertos
+                      ? "Fechar os detalhes de todos"
+                      : "Abrir os detalhes de todos"}
+                  </button>
+                );
+              })()}
+            </div>
+          )}
 
           {modo === "cards" ? (
             // Com 1 cobrador so, o card usa a largura toda em vez de ficar
@@ -2135,8 +2206,6 @@ const CollectorsSummary: React.FC<{
                           : []
                       }
                     />
-                    <CardRecuperacao r={row.resumo} />
-                    <CardPrevisao r={row.resumo} />
                     <CardDesempenho
                       r={row.resumo}
                       recebido={row.recebidoPeriodo}
@@ -2189,6 +2258,21 @@ const CollectorsSummary: React.FC<{
                         }}
                       />
                     </div>
+                    <div className="sm:col-span-2">
+                      <MaisDetalhesCobrador
+                        aberto={detalhes.abertos.has(row.id)}
+                        onAlternar={() => detalhes.alternar(row.id)}
+                        avisos={avisosEscondidos(
+                          row.id,
+                          row.clientesDevendo,
+                          ehExterno(row.type),
+                        )}
+                      />
+                    </div>
+                    {detalhes.abertos.has(row.id) && (
+                      <>
+                    <CardRecuperacao r={row.resumo} />
+                    <CardPrevisao r={row.resumo} />
                     <div className="sm:col-span-2">
                       <CardCapacidade
                         atendidos={
@@ -2299,6 +2383,8 @@ const CollectorsSummary: React.FC<{
                           </div>
                         );
                       })()}
+                      </>
+                    )}
                   </div>
 
                   {row.reincidentes.length > 0 && (
