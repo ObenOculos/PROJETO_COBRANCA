@@ -16,6 +16,10 @@ import {
 } from "../../filters/inadimplencia";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { BarraPartes, CardSimples, InfoDica } from "./ResumoEmpresa";
+import SafraVendasModal, {
+  FiltroSafraVendas,
+  RecorteSafra,
+} from "./SafraVendasModal";
 
 // Safra do financiado (08/12, pedido do Fabio -- urgentes 1 e 2 das
 // anotacoes). Financiado = venda a prazo (carne / boleto / promissoria): toda
@@ -123,13 +127,31 @@ const PctNivel: React.FC<{ s: Safra }> = ({ s }) => {
   );
 };
 
-/** Tabela de safras (por mes da venda ou por loja). */
+/** Celula que abre a lista de vendas (17/12). */
+const Abre: React.FC<{
+  onClick: () => void;
+  dica: string;
+  children: React.ReactNode;
+}> = ({ onClick, dica, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={dica}
+    className="rounded px-1 -mx-1 hover:bg-indigo-50 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 dark:hover:bg-indigo-900/20"
+  >
+    {children}
+  </button>
+);
+
+/** Tabela de safras (por mes da venda ou por loja). Clicar numa celula abre
+ * as vendas da linha, ja filtradas pela coluna. */
 const TabelaSafra: React.FC<{
   titulo: string;
   primeira: string;
   linhas: Safra[];
   rotulo: (chave: string) => string;
-}> = ({ titulo, primeira, linhas, rotulo }) => {
+  onAbrir: (l: Safra, filtro: FiltroSafraVendas) => void;
+}> = ({ titulo, primeira, linhas, rotulo, onAbrir }) => {
   const temReneg = linhas.some((l) => l.renegociado > 0.5);
   const th = "px-2 py-2 text-right font-semibold whitespace-nowrap";
   const td = "px-2 py-1.5 text-right tabular-nums whitespace-nowrap";
@@ -163,16 +185,46 @@ const TabelaSafra: React.FC<{
             {linhas.map((l) => (
               <tr key={l.chave} className="hover:bg-gray-50 dark:hover:bg-dark-bg/60">
                 <td className="px-2 py-1.5 font-medium whitespace-nowrap">
-                  {rotulo(l.chave)}
+                  <Abre onClick={() => onAbrir(l, "todos")} dica="Ver as vendas">
+                    {rotulo(l.chave)}
+                  </Abre>
                 </td>
-                <td className={td}>{l.vendas.toLocaleString("pt-BR")}</td>
-                <td className={`${td} font-semibold`}>{fmtValorCurto(l.financiado)}</td>
-                <td className={td}>{fmtValorCurto(l.pago)}</td>
+                <td className={td}>
+                  <Abre onClick={() => onAbrir(l, "todos")} dica="Ver as vendas">
+                    {l.vendas.toLocaleString("pt-BR")}
+                  </Abre>
+                </td>
+                <td className={`${td} font-semibold`}>
+                  <Abre onClick={() => onAbrir(l, "todos")} dica="Ver as vendas">
+                    {fmtValorCurto(l.financiado)}
+                  </Abre>
+                </td>
+                <td className={td}>
+                  {l.pago > 0.5 ? (
+                    <Abre onClick={() => onAbrir(l, "pago")} dica="Ver as vendas com pagamento">
+                      {fmtValorCurto(l.pago)}
+                    </Abre>
+                  ) : (
+                    fmtValorCurto(l.pago)
+                  )}
+                </td>
                 <td className={`${td} ${l.vencido > 0.5 ? "text-red-600 dark:text-red-400" : "text-gray-400"}`}>
-                  {l.vencido > 0.5 ? fmtValorCurto(l.vencido) : "—"}
+                  {l.vencido > 0.5 ? (
+                    <Abre onClick={() => onAbrir(l, "vencido")} dica="Ver as vendas com parcela vencida">
+                      {fmtValorCurto(l.vencido)}
+                    </Abre>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td className={`${td} ${l.aVencer > 0.5 ? "" : "text-gray-400"}`}>
-                  {l.aVencer > 0.5 ? fmtValorCurto(l.aVencer) : "—"}
+                  {l.aVencer > 0.5 ? (
+                    <Abre onClick={() => onAbrir(l, "a_vencer")} dica="Ver as vendas com parcela a vencer">
+                      {fmtValorCurto(l.aVencer)}
+                    </Abre>
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 {temReneg && (
                   <td className={td}>
@@ -180,7 +232,13 @@ const TabelaSafra: React.FC<{
                   </td>
                 )}
                 <td className={td}>
-                  <PctNivel s={l} />
+                  {pctInad(l) !== null ? (
+                    <Abre onClick={() => onAbrir(l, "vencido")} dica="Ver as vendas com parcela vencida">
+                      <PctNivel s={l} />
+                    </Abre>
+                  ) : (
+                    <PctNivel s={l} />
+                  )}
                 </td>
               </tr>
             ))}
@@ -198,6 +256,27 @@ const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateTo,
 }) => {
   const [lojasExcluidas, setLojasExcluidas] = useState<Set<string>>(new Set());
+  // Lista das vendas de uma linha (mes, loja ou faixa de parcelas).
+  const [recorte, setRecorte] = useState<RecorteSafra | null>(null);
+  const abrir = (
+    dim: RecorteSafra["dim"],
+    titulo: string,
+    l: Safra,
+    filtro: FiltroSafraVendas,
+  ) =>
+    setRecorte({
+      dim,
+      chave: l.chave,
+      titulo,
+      filtro,
+      resumo: {
+        vendas: l.vendas,
+        financiado: l.financiado,
+        pago: l.pago,
+        vencido: l.vencido,
+        aVencer: l.aVencer,
+      },
+    });
 
   // Lojas: a mesma consulta (com cache) do Contas a receber.
   const mesHoje = todayLocalStr().slice(0, 7);
@@ -425,10 +504,19 @@ const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
           {dados.parcelas.map((p) => {
             const pct = pctInad(p);
             return (
-              <div
+              <button
+                type="button"
                 key={p.chave}
-                className="grid grid-cols-[4.5rem_1fr_3.5rem] sm:grid-cols-[6rem_1fr_3.5rem_11rem] items-center gap-2 text-xs"
-                title={`${rotuloParcelas(p.chave)}: ${p.vendas} vendas, ${formatCurrency(p.financiado, false)} financiado; ${formatCurrency(p.semPagar, false)} sem pagar de ${formatCurrency(p.venceu, false)} que venceu`}
+                onClick={() =>
+                  abrir(
+                    "parcelas",
+                    `Vendas em ${rotuloParcelas(p.chave)}`,
+                    p,
+                    p.vencido > 0.5 ? "vencido" : "todos",
+                  )
+                }
+                className="grid w-full grid-cols-[4.5rem_1fr_3.5rem] sm:grid-cols-[6rem_1fr_3.5rem_11rem] items-center gap-2 rounded-md px-1 py-0.5 text-left text-xs hover:bg-indigo-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 dark:hover:bg-indigo-900/20"
+                title={`${rotuloParcelas(p.chave)}: ${p.vendas} vendas, ${formatCurrency(p.financiado, false)} financiado; ${formatCurrency(p.semPagar, false)} sem pagar de ${formatCurrency(p.venceu, false)} que venceu. Clique para ver as vendas.`}
               >
                 <span className="font-medium text-gray-700 dark:text-dark-text">
                   {rotuloParcelas(p.chave)}
@@ -447,7 +535,7 @@ const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
                 <span className="hidden sm:block text-right tabular-nums text-gray-500 dark:text-dark-text-secondary">
                   {fmtValorCurto(p.financiado)} · {p.vendas.toLocaleString("pt-BR")} vendas
                 </span>
-              </div>
+              </button>
             );
           })}
         </div>
@@ -459,6 +547,9 @@ const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
           primeira="Mês da venda"
           linhas={dados.mes}
           rotulo={rotuloMes}
+          onAbrir={(l, filtro) =>
+            abrir("mes", `Vendas de ${rotuloMes(l.chave)}`, l, filtro)
+          }
         />
       )}
       {dados.loja.length > 1 && (
@@ -467,12 +558,24 @@ const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
           primeira="Loja"
           linhas={dados.loja}
           rotulo={(c) => c}
+          onAbrir={(l, filtro) =>
+            abrir("loja", `Vendas da ${l.chave}`, l, filtro)
+          }
         />
       )}
       <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
         % em cinza = venda recente (venceu menos de 30% do financiado): ainda
-        vai mudar.
+        vai mudar. Clique num valor para ver as vendas.
       </p>
+      {recorte && (
+        <SafraVendasModal
+          recorte={recorte}
+          de={dateFrom}
+          ate={dateTo}
+          lojas={lojasFiltro}
+          onClose={() => setRecorte(null)}
+        />
+      )}
     </div>
   );
 };

@@ -4287,6 +4287,36 @@ export type Database = {
           renegociado: number | null;
         }[];
       };
+      safra_financiado_vendas: {
+        Args: {
+          p_de: string;
+          p_ate: string;
+          p_dim: string;
+          p_chave?: string | null;
+          p_lojas?: string[] | null;
+          p_filtro?: string;
+          p_busca?: string | null;
+          p_limite?: number;
+          p_offset?: number;
+        };
+        Returns: {
+          venda: string;
+          documento: string | null;
+          cliente: string | null;
+          loja: string | null;
+          data_venda: string | null;
+          parcelas: number;
+          financiado: number;
+          pago: number;
+          desconto: number;
+          vencido: number;
+          a_vencer: number;
+          renegociado: number;
+          dias_atraso: number | null;
+          detalhe: Json;
+          total_vendas: number;
+        }[];
+      };
       saldo_acordo_parcela: { Args: { p_parcela_id: string }; Returns: number };
       reportar_tentativas_gestor: {
         Args: { p_documento: string; p_observacao?: string };
