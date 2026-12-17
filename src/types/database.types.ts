@@ -4272,7 +4272,7 @@ export type Database = {
       };
       resolve_auth_email: { Args: { p_login: string }; Returns: string };
       safra_financiado: {
-        Args: { p_meses?: number; p_lojas?: string[] | null };
+        Args: { p_de: string; p_ate: string; p_lojas?: string[] | null };
         Returns: {
           dim: string;
           chave: string | null;

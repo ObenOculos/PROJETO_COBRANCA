@@ -15,7 +15,6 @@ import {
   nivelInadimplencia,
 } from "../../filters/inadimplencia";
 import FiltroMultiplo from "../common/FiltroMultiplo";
-import { pilulaFiltro } from "../../utils/listaGestor";
 import { BarraPartes, CardSimples, InfoDica } from "./ResumoEmpresa";
 
 // Safra do financiado (08/12, pedido do Fabio -- urgentes 1 e 2 das
@@ -99,8 +98,6 @@ const rotuloMes = (ym: string): string => {
 const rotuloParcelas = (chave: string): string =>
   ({ "7": "7 a 9x", "10": "10 a 12x", "13": "13x ou mais" })[chave] ??
   `${chave}x`;
-
-const PERIODOS = [12, 24, 36] as const;
 
 const chaveLista = (l: string[] | null) => (l ? [...l].sort().join(",") : "*");
 
@@ -194,8 +191,12 @@ const TabelaSafra: React.FC<{
   );
 };
 
-const SafraFinanciado: React.FC = () => {
-  const [meses, setMeses] = useState<(typeof PERIODOS)[number]>(24);
+// 17/12: o periodo e o do Resumo Geral (atalhos + De/Ate), pela DATA DA
+// VENDA -- antes eram so "ultimos 12/24/36 meses".
+const SafraFinanciado: React.FC<{ dateFrom: string; dateTo: string }> = ({
+  dateFrom,
+  dateTo,
+}) => {
   const [lojasExcluidas, setLojasExcluidas] = useState<Set<string>>(new Set());
 
   // Lojas: a mesma consulta (com cache) do Contas a receber.
@@ -214,10 +215,11 @@ const SafraFinanciado: React.FC = () => {
       : lojas.filter((l) => !lojasExcluidas.has(l));
 
   const consulta = useConsultaCache<LinhaRpc[]>(
-    `safraFinanciado|${meses}|${chaveLista(lojasFiltro)}`,
+    `safraFinanciado|${dateFrom}|${dateTo}|${chaveLista(lojasFiltro)}`,
     async () => {
       const { data, error } = await supabase.rpc("safra_financiado", {
-        p_meses: meses,
+        p_de: dateFrom,
+        p_ate: dateTo,
         ...(lojasFiltro ? { p_lojas: lojasFiltro } : {}),
       });
       if (error) throw error;
@@ -275,19 +277,6 @@ const SafraFinanciado: React.FC = () => {
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-5">
       {/* Filtros numa linha */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700 dark:text-dark-text-secondary">
-        <div className="flex flex-wrap items-center gap-1.5 whitespace-nowrap">
-          Vendas dos últimos
-          {PERIODOS.map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={`${pilulaFiltro(meses === m)} whitespace-nowrap`}
-              onClick={() => setMeses(m)}
-            >
-              {m} meses
-            </button>
-          ))}
-        </div>
         <div className="flex items-center gap-1.5">
           Loja
           <FiltroMultiplo
@@ -331,7 +320,7 @@ const SafraFinanciado: React.FC = () => {
               : "vendido a prazo"
           }
           extra={t ? <BarraPartes partes={partes} total={partes.reduce((s, p) => s + p.qtd, 0)} /> : undefined}
-          info={<>Soma das parcelas das vendas a prazo feitas nos últimos {meses} meses, e como está cada parte hoje.</>}
+          info={<>Soma das parcelas das vendas a prazo feitas no período (pela data da venda), e como está cada parte hoje.</>}
         />
         <CardSimples
           icon={TrendingDown}

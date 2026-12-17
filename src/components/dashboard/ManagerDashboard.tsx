@@ -641,16 +641,17 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 // ainda nao foi aberto -- sem a carga da base inteira).
                 <div className="space-y-4">
                   <CabecalhoResumoGeral aba={resumoAba} onAba={mudarResumoAba}>
-                    {/* Financiado tem o proprio periodo (meses de venda). */}
-                    {resumoAba !== "financiado" && (
-                      <FiltroPeriodoResumo
-                        periodo={periodoResumo}
-                        today={hojeResumo}
-                      />
-                    )}
+                    {/* 17/12: Financiado tambem (pela data da venda). */}
+                    <FiltroPeriodoResumo
+                      periodo={periodoResumo}
+                      today={hojeResumo}
+                    />
                   </CabecalhoResumoGeral>
                   {resumoAba === "financiado" ? (
-                    <SafraFinanciado />
+                    <SafraFinanciado
+                      dateFrom={periodoResumo.dateFrom}
+                      dateTo={periodoResumo.dateTo}
+                    />
                   ) : resumoAba === "receber" ? (
                     <ContasReceberPeriodo
                       dateFrom={periodoResumo.dateFrom}
