@@ -19,7 +19,8 @@ import FilterBar from "../common/FilterBar";
 import { CollectionTable } from "./CollectionTable";
 import UserManagement from "./UserManagement";
 import DatabaseUpload from "../admin/DatabaseUpload";
-import { ClientAssignment } from "../ClientAssignment";
+import { ClientAssignment, type FiltroCobertura } from "../ClientAssignment";
+const PRESET_COBERTURA_KEY = "atribuicaoPresetCobertura";
 import VisitTracking from "./VisitTracking";
 import CollectorsSummary from "./CollectorsSummary";
 import AcompanhamentoInadimplencia from "./AcompanhamentoInadimplencia";
@@ -162,9 +163,23 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   // Preset da Atribuicao vindo de notificacao; o nonce remonta a tela para
   // o filtro valer mesmo se ela ja estiver aberta.
   const [assignmentPreset, setAssignmentPreset] = useState<{
-    status: "without_collector";
+    status?: "without_collector";
+    /** Casa clicada na Cobertura por loja (17/12). */
+    cobertura?: FiltroCobertura;
     nonce: number;
-  } | null>(null);
+  } | null>(() => {
+    // Clique na Cobertura (17/12): a primeira abertura do Manual carrega a
+    // base inteira e o App troca a tela pelo "Carregando", remontando este
+    // painel -- o filtro fica na sessao ate o Manual abrir com ele.
+    try {
+      const salvo = sessionStorage.getItem(PRESET_COBERTURA_KEY);
+      return salvo
+        ? { cobertura: JSON.parse(salvo) as FiltroCobertura, nonce: Date.now() }
+        : null;
+    } catch {
+      return null;
+    }
+  });
 
   // Abas da pagina Atribuicao (reuniao 16/11, itens 5/6).
   type AtribuicaoView = "manual" | "automatica" | "maiores" | "recentes";
@@ -369,6 +384,22 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
   // complemento dos quitados (loadingSettledCollections). 26/11: so o segundo
   // era olhado e o Resumo aparecia zerado durante a carga "all".
   const baseCarregando = loadingSettledCollections || loadingFullScope;
+
+  // O Manual ja abriu com o filtro da Cobertura: tira da sessao.
+  useEffect(() => {
+    if (
+      assignmentPreset?.cobertura &&
+      atribuicaoView === "manual" &&
+      !baseCarregando
+    ) {
+      try {
+        sessionStorage.removeItem(PRESET_COBERTURA_KEY);
+      } catch {
+        // nada a limpar
+      }
+    }
+  }, [assignmentPreset, atribuicaoView, baseCarregando]);
+
   // Abas da Atribuicao ja abertas (ficam montadas). A Manual so conta como
   // aberta depois da base carregada (ela precisa dos titulos todos).
   const [atribuicaoVisitadas, setAtribuicaoVisitadas] = useState({
@@ -704,6 +735,7 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
                 <ClientAssignment
                   key={assignmentPreset?.nonce}
                   initialAssignmentFilter={assignmentPreset?.status}
+                  initialCobertura={assignmentPreset?.cobertura}
                   onViewClient={(clientIdentifier) => {
                     setFilters({ search: clientIdentifier });
                     setActiveTab("collections");
@@ -714,7 +746,21 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             {(atribuicaoView === "automatica" ||
               atribuicaoVisitadas.automatica) && (
               <div className={atribuicaoView === "automatica" ? "" : "hidden"}>
-                <CarteiraDistribuicao />
+                <CarteiraDistribuicao
+                  onAbrirNoManual={(cobertura) => {
+                    try {
+                      sessionStorage.setItem(
+                        PRESET_COBERTURA_KEY,
+                        JSON.stringify(cobertura),
+                      );
+                    } catch {
+                      // sem storage: vale so se o painel nao remontar
+                    }
+                    setAssignmentPreset({ cobertura, nonce: Date.now() });
+                    changeAtribuicaoView("manual");
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                />
               </div>
             )}
             {/* Maiores devedores (02/12): precisa da base inteira, como a

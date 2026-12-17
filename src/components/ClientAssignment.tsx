@@ -35,7 +35,11 @@ import {
   getClientPending,
   collectionsBalanceSplit,
   parcelaNoPeriodo,
+  normalizePaymentStatus,
+  clientReferenceStore,
+  clientMaxOverdueDays,
 } from "../filters/clientStatus";
+import { nomeCurtoLoja } from "../config/lojas";
 import { formatCurrency, formatDate } from "../utils/formatters";
 import { razaoSocialDistinta } from "../utils/clienteNome";
 import { abrirWhatsApp } from "../utils/whatsapp";
@@ -210,6 +214,16 @@ interface ClientAssignmentProps {
   onViewClient?: (clientIdentifier: string) => void;
   /** Filtro de cobrador inicial (ex.: clique na notificacao "sem cobrador"). */
   initialAssignmentFilter?: "with_collector" | "without_collector";
+  /** Vindo da Cobertura por loja (17/12): loja de referencia + atraso do
+   * cliente de min a max dias (max null = sem teto), mesma regra da
+   * distribuicao (cliente_loja_referencia / cliente_max_atraso_dias). */
+  initialCobertura?: FiltroCobertura;
+}
+
+export interface FiltroCobertura {
+  loja: string;
+  min: number;
+  max: number | null;
 }
 
 interface SelectionIndicatorProps {
@@ -247,7 +261,11 @@ const SelectionIndicator = ({
 };
 
 export const ClientAssignment = React.memo(
-  ({ onViewClient, initialAssignmentFilter }: ClientAssignmentProps) => {
+  ({
+    onViewClient,
+    initialAssignmentFilter,
+    initialCobertura,
+  }: ClientAssignmentProps) => {
     const {
       collections,
       users,
@@ -283,6 +301,13 @@ export const ClientAssignment = React.memo(
     const [filterStatus, setFilterStatus] = useState<string>(
       initialAssignmentFilter ?? "",
     ); // 'with_collector', 'without_collector', ''
+    const [filtroCobertura, setFiltroCobertura] =
+      useState<FiltroCobertura | null>(initialCobertura ?? null);
+    // Vindo da Cobertura (la embaixo na Automatica): abre no topo.
+    useEffect(() => {
+      if (initialCobertura) window.scrollTo({ top: 0 });
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, []);
     const [filterCity, setFilterCity] = useState<string[]>([]);
     const [filterNeighborhood, setFilterNeighborhood] = useState<string>("");
     const [filterStore, setFilterStore] = useState<string>("");
@@ -471,6 +496,16 @@ export const ClientAssignment = React.memo(
     const activeFilterChips = useMemo(() => {
       const chips = [];
 
+      if (filtroCobertura) {
+        chips.push({
+          label: `Da Cobertura: ${nomeCurtoLoja(filtroCobertura.loja)} · ${
+            filtroCobertura.max == null
+              ? `${filtroCobertura.min}+ dias`
+              : `${filtroCobertura.min} a ${filtroCobertura.max} dias`
+          }`,
+          onClear: () => setFiltroCobertura(null),
+        });
+      }
       if (searchTerm) {
         chips.push({
           label: `Busca: "${searchTerm}"`,
@@ -638,6 +673,7 @@ export const ClientAssignment = React.memo(
 
       return chips;
     }, [
+      filtroCobertura,
       searchTerm,
       filterCollector,
       filterStatus,
@@ -728,18 +764,63 @@ export const ClientAssignment = React.memo(
       [clientCreatedAtMap, scheduledVisits, acordoAtivoOverdueMap],
     );
 
+    // 17/12 (item 147): cliente sem saldo (tudo pago, com acordo ativo valem
+    // as parcelas dele) sai da lista e dos cards -- a Atribuicao e sobre quem
+    // ainda deve; antes o Manual mostrava 107 clientes do Alvaro e a carteira
+    // dele tinha 103. Com o filtro "Pago" marcado eles voltam (mesma excecao
+    // do filtro de vencimento).
+    const incluiQuitados = filterPaymentStatuses.some(
+      (s) => normalizePaymentStatus(s) === "pago",
+    );
+    const clientesComSaldo = useMemo(() => {
+      if (incluiQuitados) return clientsData;
+      return clientsData.filter((c) => {
+        const s = collectionsBalanceSplit(
+          c.documento || "",
+          c.collections,
+          acordoAtivoOverdueMap,
+        );
+        return s.vencido + s.aVencer > 0.005;
+      });
+    }, [clientsData, incluiQuitados, acordoAtivoOverdueMap]);
+
+    // Filtro "Da Cobertura": loja de referencia (parcela aberta mais antiga)
+    // e atraso do cliente -- as mesmas contas da casa clicada.
+    const passaCobertura = React.useCallback(
+      (c: ClientWithCollections) => {
+        if (!filtroCobertura) return true;
+        const grupo = {
+          document: c.documento || "",
+          sales: [{ installments: c.collections } as ClientGroup["sales"][number]],
+        };
+        if (clientReferenceStore(grupo) !== filtroCobertura.loja) return false;
+        const atraso = clientMaxOverdueDays(grupo, acordoAtivoOverdueMap);
+        return (
+          atraso >= filtroCobertura.min &&
+          (filtroCobertura.max == null || atraso <= filtroCobertura.max)
+        );
+      },
+      [filtroCobertura, acordoAtivoOverdueMap],
+    );
+
     const filteredClients = useMemo(() => {
-      return clientsData.filter((client) =>
-        clientMatchesFilters(client, currentClientFilters, filterLookups),
+      return clientesComSaldo.filter(
+        (client) =>
+          passaCobertura(client) &&
+          clientMatchesFilters(client, currentClientFilters, filterLookups),
       );
-    }, [clientsData, currentClientFilters, filterLookups]);
+    }, [clientesComSaldo, currentClientFilters, filterLookups, passaCobertura]);
 
     // Opcoes dos dropdowns dependentes (faceting): cada lista mostra apenas os
     // valores compativeis com os demais filtros ativos. Ver src/filters/facets.
     const facetOptions = useMemo(
       () =>
-        computeClientFacets(clientsData, currentClientFilters, filterLookups),
-      [clientsData, currentClientFilters, filterLookups],
+        computeClientFacets(
+          clientesComSaldo,
+          currentClientFilters,
+          filterLookups,
+        ),
+      [clientesComSaldo, currentClientFilters, filterLookups],
     );
 
     // Assinatura dos filtros: muda SO quando o usuario altera um filtro/busca, e
@@ -747,6 +828,7 @@ export const ClientAssignment = React.memo(
     // filtro volta p/ a 1a pagina e limpa a selecao; ao atribuir um cliente, a
     // pagina/scroll/selecao sao preservados (fluxo continuo).
     const filterSignature = JSON.stringify({
+      filtroCobertura,
       searchTerm,
       filterCollector,
       filterStatus,
@@ -1103,8 +1185,10 @@ export const ClientAssignment = React.memo(
 
     // Calculate overview statistics
     const overviewStats = useMemo(() => {
-      const totalClients = clientsData.length;
-      const assignedClients = clientsData.filter((c) => c.collectorId).length;
+      const totalClients = clientesComSaldo.length;
+      const assignedClients = clientesComSaldo.filter(
+        (c) => c.collectorId,
+      ).length;
       const unassignedClients = totalClients - assignedClients;
 
       const assignmentRate =
@@ -1116,7 +1200,7 @@ export const ClientAssignment = React.memo(
         unassignedClients,
         assignmentRate,
       };
-    }, [clientsData]);
+    }, [clientesComSaldo]);
 
     // Calculate filtered overview statistics
     const filteredStats = useMemo(() => {
@@ -1187,7 +1271,7 @@ export const ClientAssignment = React.memo(
         : overviewStats.assignedClients;
 
       // Total de vendas (mesma base de clientes que o total: filtrada ou geral).
-      const baseClients = hasActiveFilters ? filteredClients : clientsData;
+      const baseClients = hasActiveFilters ? filteredClients : clientesComSaldo;
       const totalSales = baseClients.reduce(
         (sum, c) => sum + countVendas(c.collections),
         0,
@@ -1262,7 +1346,7 @@ export const ClientAssignment = React.memo(
       filteredStats,
       overviewStats,
       filteredClients,
-      clientsData,
+      clientesComSaldo,
       acordoAtivoOverdueMap,
       filterDateFrom,
       filterDateTo,
@@ -1294,7 +1378,7 @@ export const ClientAssignment = React.memo(
     const carteiraPorCobrador = useMemo(() => {
       const mapa = new Map<string, { clientes: number; vencido: number }>();
       if (!showBulkModal) return mapa;
-      clientsData.forEach((c) => {
+      clientesComSaldo.forEach((c) => {
         if (!c.collectorId) return;
         const atual = mapa.get(c.collectorId) ?? { clientes: 0, vencido: 0 };
         atual.clientes += 1;
@@ -1306,7 +1390,7 @@ export const ClientAssignment = React.memo(
         mapa.set(c.collectorId, atual);
       });
       return mapa;
-    }, [showBulkModal, clientsData, acordoAtivoOverdueMap]);
+    }, [showBulkModal, clientesComSaldo, acordoAtivoOverdueMap]);
 
     const handleShowAll = () => {
       setFilterStatus("");
@@ -1330,6 +1414,7 @@ export const ClientAssignment = React.memo(
 
     // Limpa todos os filtros (reutilizado pelo painel, pelos chips e pelos cards).
     const clearAllFilters = () => {
+      setFiltroCobertura(null);
       setSearchTerm("");
       setFilterCollector("");
       setFilterStatus("");

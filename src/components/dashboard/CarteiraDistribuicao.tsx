@@ -31,6 +31,7 @@ import SimulacaoNaoMudam, {
   ModalAlerta,
 } from "./SimulacaoNaoMudam";
 import { motivoFica } from "../../config/distribuicaoMotivos";
+import type { FiltroCobertura } from "../ClientAssignment";
 import { nomeCurtoLoja } from "../../config/lojas";
 import {
   CollectorOverdueRange,
@@ -707,7 +708,11 @@ const CACHE = {
   mapa: "distribuicao|mapa",
 } as const;
 
-const CarteiraDistribuicao: React.FC = () => {
+const CarteiraDistribuicao: React.FC<{
+  /** Clique numa casa da Cobertura por loja (17/12): abre o Manual com a
+   * loja e o atraso daquela casa ja filtrados. */
+  onAbrirNoManual?: (f: FiltroCobertura) => void;
+}> = ({ onAbrirNoManual }) => {
   const {
     users,
     collectorOverdueRanges,
@@ -1431,6 +1436,9 @@ const CarteiraDistribuicao: React.FC = () => {
   // Filtro por cobrador na cobertura (pedido 2026-11-19): so as lojas onde
   // ele tem faixa (ativa ou inativa); as casas dos outros ficam apagadas.
   const [cobradorCobertura, setCobradorCobertura] = useState("");
+  // Filtro por loja (17/12): com uma loja escolhida, mostra so ela (mesmo
+  // que nao tenha falha).
+  const [lojaCobertura, setLojaCobertura] = useState("");
   const coberturaVisivel = useMemo(() => {
     const ordenada = [...cobertura].sort(
       (a, b) =>
@@ -1442,12 +1450,13 @@ const CarteiraDistribuicao: React.FC = () => {
           c.regras.some(({ c: cob }) => cob.id === cobradorCobertura),
         )
       : ordenada;
+    if (lojaCobertura) return doCobrador.filter((c) => c.loja.loja === lojaCobertura);
     const falha = (c: (typeof cobertura)[number]) =>
       falhaPorLoja.get(c.loja.loja) === true;
     return soProblemas && doCobrador.some(falha)
       ? doCobrador.filter(falha)
       : doCobrador;
-  }, [cobertura, soProblemas, cobradorCobertura, falhaPorLoja]);
+  }, [cobertura, soProblemas, cobradorCobertura, falhaPorLoja, lojaCobertura]);
 
   // Escolhas novas (retirar de / autorizar) simulam de novo na hora com o
   // estado que acabou de mudar (o set* so vale no proximo render).
@@ -2127,6 +2136,22 @@ const CarteiraDistribuicao: React.FC = () => {
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
           <select
+            value={lojaCobertura}
+            onChange={(e) => setLojaCobertura(e.target.value)}
+            aria-label="Filtrar cobertura por loja"
+            className="px-2.5 py-1.5 rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-xs font-semibold text-gray-700 dark:text-dark-text"
+          >
+            <option value="">Loja: Todas</option>
+            {[...cobertura]
+              .map((c) => c.loja.loja)
+              .sort((a, b) => nomeCurtoLoja(a).localeCompare(nomeCurtoLoja(b), "pt-BR"))
+              .map((l) => (
+                <option key={l} value={l}>
+                  Loja: {nomeCurtoLoja(l)}
+                </option>
+              ))}
+          </select>
+          <select
             value={cobradorCobertura}
             onChange={(e) => setCobradorCobertura(e.target.value)}
             aria-label="Filtrar cobertura por cobrador"
@@ -2145,7 +2170,10 @@ const CarteiraDistribuicao: React.FC = () => {
               className="inline-flex shrink-0 rounded-lg border border-gray-200 dark:border-dark-border p-0.5 text-xs font-semibold"
             >
               {[
-                { valor: true, texto: `Com falha na cobertura (${lojasComProblema})` },
+                {
+                  valor: true,
+                  texto: `Com falha na cobertura (${lojasComProblema})`,
+                },
                 { valor: false, texto: `Todas as lojas (${cobertura.length})` },
               ].map((op) => (
                 <button
@@ -2376,11 +2404,36 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
                         ]
                           .filter(Boolean)
                           .join("\n");
+                        const abrir =
+                          onAbrirNoManual && q.total > 0
+                            ? () =>
+                                onAbrirNoManual({
+                                  loja: loja.loja,
+                                  min: col.ini,
+                                  max: Number.isFinite(col.fim) ? col.fim : null,
+                                })
+                            : undefined;
                         return (
                           <td
                             key={col.ini}
-                            className={`h-[60px] py-1.5 px-1.5 text-center border-b border-l border-gray-100 dark:border-dark-border ${fundo || "group-even:bg-gray-50 dark:group-even:bg-dark-bg/40"} ${apagada ? "opacity-40" : ""}`}
-                            title={detalhe || "Nenhum cliente nesta faixa de atraso"}
+                            className={`h-[60px] py-1.5 px-1.5 text-center border-b border-l border-gray-100 dark:border-dark-border ${fundo || "group-even:bg-gray-50 dark:group-even:bg-dark-bg/40"} ${apagada ? "opacity-40" : ""} ${abrir ? "cursor-pointer hover:ring-2 hover:ring-inset hover:ring-blue-400" : ""}`}
+                            title={
+                              (detalhe || "Nenhum cliente nesta faixa de atraso") +
+                              (abrir ? "\n\nClique para ver estes clientes no Manual." : "")
+                            }
+                            onClick={abrir}
+                            role={abrir ? "button" : undefined}
+                            tabIndex={abrir ? 0 : undefined}
+                            onKeyDown={
+                              abrir
+                                ? (e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      abrir();
+                                    }
+                                  }
+                                : undefined
+                            }
                           >
                             {/* Nome so quando difere do cobrador da loja. */}
                             {(donos.length === 0 ||
