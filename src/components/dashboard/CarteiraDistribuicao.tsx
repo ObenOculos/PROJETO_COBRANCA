@@ -27,6 +27,11 @@ import {
 import { useCollection } from "../../contexts/CollectionContext";
 import { CobradorOptions } from "../common/CobradorOptions";
 import EditorCoberturaLoja from "./EditorCoberturaLoja";
+import SimulacaoNaoMudam, {
+  Autorizacao,
+  ModalAlerta,
+} from "./SimulacaoNaoMudam";
+import { motivoFica } from "../../config/distribuicaoMotivos";
 import { nomeCurtoLoja } from "../../config/lojas";
 import {
   CollectorOverdueRange,
@@ -53,7 +58,9 @@ import {
 // "retido" (migration 20261109000005): cliente que uma regra cobre, mas que
 // esta na carteira de um cobrador ativo SEM regra -- so sai de la se o gestor
 // marcar aquele cobrador; nunca e aplicado sem isso.
-type AcaoDistribuicao = "entra" | "troca" | "sai" | "retido";
+// "mantido" (17/12, migration 20261217000002): outra faixa cobre o cliente,
+// mas uma regra o segura com o cobrador atual; motivo em bloqueado_por.
+type AcaoDistribuicao = "entra" | "troca" | "sai" | "retido" | "mantido";
 interface ItemPrevia {
   documento: string;
   cliente: string | null;
@@ -63,7 +70,12 @@ interface ItemPrevia {
   cobrador_atual: string | null;
   cobrador_destino: string | null;
   acao: AcaoDistribuicao;
-  bloqueado_por: "acordo_ativo" | "agendamento_ativo" | null;
+  bloqueado_por:
+    | "acordo_ativo"
+    | "agendamento_ativo"
+    | "acao_recente"
+    | "faixa_do_dono"
+    | null;
 }
 interface Previa {
   itens: ItemPrevia[];
@@ -93,6 +105,7 @@ const ACAO_LABEL: Record<AcaoDistribuicao, string> = {
   troca: "Troca de cobrador",
   sai: "Fica sem cobrador",
   retido: "Com outro cobrador (só sai se você marcar)",
+  mantido: "Continua com o cobrador atual (regra)",
 };
 // Acima disto (dias sem nenhuma baixa externa nova), a loja aparece como
 // desatualizada no passo "Simular e aplicar".
@@ -103,6 +116,8 @@ const DIAS_DADOS_ANTIGOS = 2;
 const BLOQUEIO_LABEL = {
   acordo_ativo: "acordo ativo",
   agendamento_ativo: "agendamento ativo",
+  acao_recente: "agiu nos últimos 30 dias",
+  faixa_do_dono: "faixas em conflito",
 } as const;
 
 // Cores das faixas no grafico de cobertura (uma por cobrador).
@@ -812,16 +827,26 @@ const CarteiraDistribuicao: React.FC = () => {
   // as regras cobrem (p_retirar_de). Comeca vazio: a distribuicao nunca tira
   // de outra carteira sem essa escolha explicita.
   const [retirarDe, setRetirarDe] = useState<Set<string>>(new Set());
+  // Clientes que o GESTOR autorizou mudar mesmo com a regra que os segura
+  // (17/12): vao em p_perfis.forcar. Cada grupo guarda o motivo para a tela.
+  const [autorizados, setAutorizados] = useState<Autorizacao[]>([]);
   // Cobradores escolhidos para esta distribuicao (pedido 2026-11-19: antes
   // "sincronizar" mexia em todo mundo de uma vez). null = todos. Vai para o
   // banco em p_perfis.cobradores (migration 20261119000002): entra todo
   // cliente que entra, sai ou troca envolvendo um escolhido. Nao muda a
   // rotina automatica diaria, que continua com todos.
   const [selecionados, setSelecionados] = useState<Set<string> | null>(null);
-  const perfisDaDistribuicao = () => ({
-    ...distribuicaoPerfisPayload(),
-    ...(selecionados ? { cobradores: Array.from(selecionados) } : {}),
-  });
+  const perfisDaDistribuicao = (
+    forcarDocs?: Autorizacao[],
+    sel: Set<string> | null = selecionados,
+  ) => {
+    const forcar = (forcarDocs ?? autorizados).flatMap((a) => a.docs);
+    return {
+      ...distribuicaoPerfisPayload(),
+      ...(sel ? { cobradores: Array.from(sel) } : {}),
+      ...(forcar.length > 0 ? { forcar } : {}),
+    };
+  };
 
   useEffect(() => {
     if (lerCacheTela(CACHE.lojas)?.fresco) return;
@@ -1428,15 +1453,25 @@ const CarteiraDistribuicao: React.FC = () => {
       : doCobrador;
   }, [cobertura, soProblemas, cobradorCobertura, falhaPorLoja]);
 
-  const simular = async () => {
+  // Escolhas novas (retirar de / autorizar) simulam de novo na hora com o
+  // estado que acabou de mudar (o set* so vale no proximo render).
+  const simular = async (escolha?: {
+    retirar?: Set<string>;
+    autorizados?: Autorizacao[];
+    selecionados?: Set<string> | null;
+    manterResultado?: boolean;
+  }) => {
     setSimulando(true);
     setErroDistribuicao("");
-    setResultado("");
+    if (!escolha?.manterResultado) setResultado("");
     setConfirmAplicar(false);
     try {
       const { data, error } = await supabase.rpc("distribuicao_carteira_previa", {
-        p_perfis: perfisDaDistribuicao(),
-        p_retirar_de: Array.from(retirarDe),
+        p_perfis: perfisDaDistribuicao(
+          escolha?.autorizados,
+          escolha && "selecionados" in escolha ? escolha.selecionados : selecionados,
+        ),
+        p_retirar_de: Array.from(escolha?.retirar ?? retirarDe),
       });
       if (error) throw error;
       setPrevia(data as unknown as Previa);
@@ -1451,42 +1486,37 @@ const CarteiraDistribuicao: React.FC = () => {
     }
   };
 
-  // Cobradores sem regra que seguram clientes cobertos pelas regras: os
-  // "retidos" desta simulacao + os ja marcados (depois de marcar e simular,
-  // os clientes deles viram "troca" e deixam de aparecer como retidos).
-  const outrasCarteiras = useMemo(() => {
-    if (!previa) return [];
-    const porCobrador = new Map<string, { clientes: number; travados: number }>();
-    previa.itens.forEach((i) => {
-      if (!i.cobrador_atual) return;
-      const marcado = retirarDe.has(i.cobrador_atual);
-      if (i.acao !== "retido" && !(marcado && i.acao === "troca")) return;
-      const v = porCobrador.get(i.cobrador_atual) ?? { clientes: 0, travados: 0 };
-      v.clientes++;
-      if (i.bloqueado_por) v.travados++;
-      porCobrador.set(i.cobrador_atual, v);
-    });
-    retirarDe.forEach((id) => {
-      if (!porCobrador.has(id)) porCobrador.set(id, { clientes: 0, travados: 0 });
-    });
-    return Array.from(porCobrador.entries()).sort((a, b) => b[1].clientes - a[1].clientes);
-  }, [previa, retirarDe]);
-
   const alternarRetirarDe = (id: string) => {
-    setRetirarDe((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-    // A simulacao atual nao reflete a nova escolha: obriga simular de novo.
-    setPreviaDesatualizada(true);
-    setConfirmAplicar(false);
+    const next = new Set(retirarDe);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setRetirarDe(next);
+    void simular({ retirar: next });
+  };
+  // "Distribuir para" / "So este": com simulacao na tela, simula de novo na
+  // hora (antes so marcava "desatualizada" e o gestor tinha de clicar).
+  const escolherCobradores = (next: Set<string> | null) => {
+    setSelecionados(next);
+    if (!previa) return;
+    if (simulando) setPreviaDesatualizada(true);
+    else void simular({ selecionados: next });
+  };
+  const autorizar = (a: Autorizacao) => {
+    const next = [...autorizados, a];
+    setAutorizados(next);
+    void simular({ autorizados: next });
+  };
+  const desfazerAutorizacao = (indice: number) => {
+    const next = autorizados.filter((_, i) => i !== indice);
+    setAutorizados(next);
+    void simular({ autorizados: next });
   };
 
   const resumo = useMemo(() => {
     if (!previa) return null;
-    const itensPlano = previa.itens.filter((i) => i.acao !== "retido");
+    const itensPlano = previa.itens.filter(
+      (i) => i.acao !== "retido" && i.acao !== "mantido",
+    );
     const livres = itensPlano.filter((i) => !i.bloqueado_por);
     const porCobrador = new Map<string, { recebe: number; perde: number; travados: number }>();
     const get = (id: string) => {
@@ -1507,6 +1537,8 @@ const CarteiraDistribuicao: React.FC = () => {
       troca: livres.filter((i) => i.acao === "troca").length,
       sai: livres.filter((i) => i.acao === "sai").length,
       travados: itensPlano.length - livres.length,
+      // Nao mudam: travados + com regra que segura (mantido) + retidos.
+      continuam: previa.itens.filter((i) => motivoFica(i) !== null).length,
       semRegra: previa.sem_regra_por_loja.reduce((a, s) => a + s.clientes, 0),
       porCobrador: Array.from(porCobrador.entries()).sort(
         (a, b) => b[1].recebe + b[1].perde - (a[1].recebe + a[1].perde),
@@ -1515,13 +1547,24 @@ const CarteiraDistribuicao: React.FC = () => {
     };
   }, [previa]);
 
+  // Quantos dos autorizados pelo gestor realmente mudam nesta simulacao.
+  const forcadosNaSimulacao = useMemo(() => {
+    if (!previa || autorizados.length === 0) return 0;
+    const docs = new Set(autorizados.flatMap((a) => a.docs));
+    return previa.itens.filter(
+      (i) => docs.has(i.documento) && motivoFica(i) === null,
+    ).length;
+  }, [previa, autorizados]);
+
   const itensFiltrados = useMemo(() => {
     if (!previa) return [];
+    // "Ver clientes": o que muda (ou o grupo do cartao clicado); quem nao
+    // muda tem o quadro proprio, agrupado por motivo.
     return previa.itens.filter((i) =>
       filtroAcao === ""
-        ? i.acao !== "retido"
+        ? motivoFica(i) === null
         : filtroAcao === "travados"
-          ? !!i.bloqueado_por
+          ? motivoFica(i) !== null
           : i.acao === filtroAcao && !i.bloqueado_por,
     );
   }, [previa, filtroAcao]);
@@ -1550,7 +1593,9 @@ const CarteiraDistribuicao: React.FC = () => {
       // busca de novo em vez de mostrar o guardado.
       invalidarCacheTela(CACHE.porCobrador);
       invalidarCacheTela(CACHE.ultimaRodada);
-      await Promise.all([simular(), carregarMapa()]);
+      // Autorizacoes ja aplicadas: a nova simulacao comeca limpa.
+      setAutorizados([]);
+      await Promise.all([simular({ autorizados: [] }), carregarMapa()]);
       setResultado(
         `Distribuição aplicada: ${r.clientes_atribuidos} cliente(s) atribuído(s) e ${r.clientes_retirados} sem cobrador agora. As outras telas mostram a mudança na próxima consulta.`,
       );
@@ -2467,10 +2512,7 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => {
-                setSelecionados(null);
-                if (previa) setPreviaDesatualizada(true);
-              }}
+              onClick={() => escolherCobradores(null)}
               className={`px-3 py-1 rounded-full text-xs font-medium border ${
                 selecionados === null
                   ? "bg-blue-600 border-blue-600 text-white"
@@ -2486,13 +2528,10 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
                   key={c.id}
                   type="button"
                   onClick={() => {
-                    setSelecionados((prev) => {
-                      const next = new Set(prev ?? []);
-                      if (next.has(c.id)) next.delete(c.id);
-                      else next.add(c.id);
-                      return next.size === 0 ? null : next;
-                    });
-                    if (previa) setPreviaDesatualizada(true);
+                    const next = new Set(selecionados ?? []);
+                    if (next.has(c.id)) next.delete(c.id);
+                    else next.add(c.id);
+                    escolherCobradores(next.size === 0 ? null : next);
                   }}
                   title={USER_TYPE_LABELS[c.type]}
                   className={`px-3 py-1 rounded-full text-xs font-medium border ${
@@ -2568,7 +2607,12 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
                   ["entra", "Entram na carteira", resumo.entra, "text-blue-700"],
                   ["troca", "Trocam de cobrador", resumo.troca, "text-violet-700"],
                   ["sai", "Ficam sem cobrador", resumo.sai, "text-amber-700"],
-                  ["travados", "Travados", resumo.travados, "text-gray-700"],
+                  [
+                    "travados",
+                    "Continuam com o cobrador atual",
+                    resumo.continuam,
+                    "text-gray-700",
+                  ],
                 ] as const
               ).map(([key, label, n, cor]) => (
                 <button
@@ -2593,48 +2637,16 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
               </div>
             </div>
 
-            {outrasCarteiras.length > 0 && (
-              <div className="rounded-xl border border-amber-300 bg-amber-50 p-4 dark:bg-amber-900/20 dark:border-amber-800">
-                <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">
-                  Existem clientes atrelados a outro cobrador nesta distribuição.
-                  Deseja retirar de algum deles?
-                </p>
-                <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">
-                  São clientes que as regras cobrem, mas que estão na carteira de
-                  um cobrador sem regra. Só os cobradores marcados perdem esses
-                  clientes para o dono da regra; os demais ficam como estão.
-                  Clientes que nenhuma regra cobre não saem de ninguém.
-                </p>
-                <div className="mt-3 space-y-1.5">
-                  {outrasCarteiras.map(([id, v]) => (
-                    <label
-                      key={id}
-                      className="flex items-center gap-2 text-sm text-gray-900 dark:text-dark-text cursor-pointer"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={retirarDe.has(id)}
-                        onChange={() => alternarRetirarDe(id)}
-                        disabled={simulando || aplicando}
-                        className="h-4 w-4 accent-amber-600"
-                      />
-                      <span className="font-medium">{nomePorId.get(id) ?? id}</span>
-                      <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                        {v.clientes} cliente{v.clientes !== 1 ? "s" : ""}
-                        {v.travados > 0 &&
-                          ` (${v.travados} travado${v.travados !== 1 ? "s" : ""} por acordo/agendamento)`}
-                        {retirarDe.has(id) && " · será retirado"}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                {previaDesatualizada && (
-                  <p className="text-xs font-semibold text-amber-900 dark:text-amber-200 mt-2">
-                    Simule de novo para ver o efeito da sua escolha.
-                  </p>
-                )}
-              </div>
-            )}
+            <SimulacaoNaoMudam
+              itens={previa.itens}
+              nomePorId={nomePorId}
+              autorizados={autorizados}
+              retirarDe={retirarDe}
+              desabilitado={simulando || aplicando}
+              onAutorizar={autorizar}
+              onDesfazer={desfazerAutorizacao}
+              onAlternarRetirarDe={alternarRetirarDe}
+            />
 
             {resumo.porCobrador.length > 0 && (
               <div className="overflow-x-auto">
@@ -2645,6 +2657,7 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
                       <th className="text-right py-2 px-3">Recebe</th>
                       <th className="text-right py-2 px-3">Perde</th>
                       <th className="text-right py-2 pl-3">Travados</th>
+                      <th className="py-2 pl-3" />
                     </tr>
                   </thead>
                   <tbody>
@@ -2661,6 +2674,28 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
                         </td>
                         <td className="py-2 pl-3 text-right text-gray-500">
                           {v.travados || "—"}
+                        </td>
+                        <td className="py-2 pl-3 text-right">
+                          {selecionados?.size === 1 && selecionados.has(id) ? (
+                            <button
+                              type="button"
+                              disabled={simulando}
+                              onClick={() => escolherCobradores(null)}
+                              className="rounded-lg px-2 py-0.5 text-xs font-semibold text-blue-700 hover:bg-blue-50 disabled:opacity-50 dark:text-blue-300"
+                            >
+                              Voltar a todos
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={simulando}
+                              onClick={() => escolherCobradores(new Set([id]))}
+                              title="Simular e aplicar só as mudanças deste cobrador"
+                              className="rounded-lg border border-gray-200 px-2 py-0.5 text-xs font-medium text-gray-600 hover:bg-gray-50 disabled:opacity-50 dark:border-dark-border dark:text-dark-text-secondary"
+                            >
+                              Só este
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -2742,51 +2777,101 @@ ${inativas.length} faixa(s) inativa(s): ${inativas
             )}
 
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-end gap-3 pt-2 border-t border-gray-100 dark:border-dark-border">
-              {confirmAplicar && (
-                <span className="text-sm text-gray-700 dark:text-dark-text-secondary">
-                  Isto muda o cobrador de {resumo.totalMudancas} cliente(s)
-                  {selecionados &&
-                    ` (só envolvendo: ${Array.from(selecionados)
-                      .map((id) => nomePorId.get(id) ?? id)
-                      .join(", ")})`}
-                  {retirarDe.size > 0 &&
-                    `, retirando clientes de: ${Array.from(retirarDe)
-                      .map((id) => nomePorId.get(id) ?? id)
-                      .join(", ")}`}
-                  . Confirma?
-                </span>
-              )}
-              {confirmAplicar && (
-                <button
-                  type="button"
-                  onClick={() => setConfirmAplicar(false)}
-                  className="px-4 py-2 rounded-lg border border-gray-300 text-sm text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary"
-                >
-                  Voltar
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => void aplicar()}
                 disabled={
                   aplicando || simulando || previaDesatualizada || resumo.totalMudancas === 0
                 }
-                className={`px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-50 ${
-                  confirmAplicar ? "bg-red-600 hover:bg-red-700" : "bg-blue-600 hover:bg-blue-700"
-                }`}
+                className="px-4 py-2 rounded-lg text-sm font-semibold text-white disabled:opacity-50 bg-blue-600 hover:bg-blue-700"
               >
                 {aplicando
                   ? "Aplicando…"
-                  : confirmAplicar
-                    ? `Confirmar: aplicar em ${resumo.totalMudancas} cliente(s)`
-                    : "Aplicar distribuição"}
+                  : `Aplicar distribuição (${resumo.totalMudancas} cliente${resumo.totalMudancas !== 1 ? "s" : ""})`}
               </button>
             </div>
             <p className="text-[11px] text-gray-400 text-right">
               {ACAO_LABEL.entra} · {ACAO_LABEL.troca} · {ACAO_LABEL.sai}. Cada
               mudança fica no histórico de atribuições com o motivo
-              "distribuição por regra".
+              "distribuição por regra" (as que você autorizou: "distribuição
+              autorizada pelo gestor").
             </p>
+            {confirmAplicar && (
+              <ModalAlerta
+                titulo={`Aplicar a distribuição em ${resumo.totalMudancas} cliente${resumo.totalMudancas !== 1 ? "s" : ""}?`}
+                confirmar={aplicando ? "Aplicando…" : "Sim, aplicar agora"}
+                perigo
+                onFechar={() => {
+                  if (!aplicando) setConfirmAplicar(false);
+                }}
+                onConfirmar={() => {
+                  if (!aplicando) void aplicar();
+                }}
+              >
+                <ul className="space-y-1">
+                  {resumo.entra > 0 && (
+                    <li>
+                      <strong>{resumo.entra}</strong> entram na carteira (estavam
+                      sem cobrador)
+                    </li>
+                  )}
+                  {resumo.troca > 0 && (
+                    <li>
+                      <strong>{resumo.troca}</strong> trocam de cobrador
+                    </li>
+                  )}
+                  {resumo.sai > 0 && (
+                    <li>
+                      <strong>{resumo.sai}</strong> ficam sem cobrador
+                    </li>
+                  )}
+                </ul>
+                {forcadosNaSimulacao > 0 && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900 dark:border-amber-800 dark:bg-amber-900/20 dark:text-amber-200">
+                    <p className="text-xs font-semibold">Autorizados por você</p>
+                    <p>
+                      {forcadosNaSimulacao} cliente
+                      {forcadosNaSimulacao !== 1 ? "s mudam" : " muda"} mesmo com
+                      a regra que segurava com o cobrador atual:
+                    </p>
+                    <ul className="mt-1 list-disc pl-5 text-xs">
+                      {autorizados.map((a) => (
+                        <li key={`${a.motivo}-${a.de}-${a.para}`}>
+                          {a.docs.length} de {a.de ? nomePorId.get(a.de) : "sem cobrador"}{" "}
+                          para {a.para ? nomePorId.get(a.para) : "sem cobrador"} (
+                          {BLOQUEIO_LABEL[a.motivo as keyof typeof BLOQUEIO_LABEL] ??
+                            a.motivo}
+                          )
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {retirarDe.size > 0 && (
+                  <p>
+                    Retirando clientes de:{" "}
+                    <strong>
+                      {Array.from(retirarDe)
+                        .map((id) => nomePorId.get(id) ?? id)
+                        .join(", ")}
+                    </strong>
+                  </p>
+                )}
+                {selecionados && (
+                  <p className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                    Só envolvendo:{" "}
+                    {Array.from(selecionados)
+                      .map((id) => nomePorId.get(id) ?? id)
+                      .join(", ")}
+                  </p>
+                )}
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  Os cobradores veem a carteira nova na próxima atualização. Para
+                  voltar atrás, é preciso atribuir de novo (fica tudo no
+                  histórico).
+                </p>
+              </ModalAlerta>
+            )}
           </div>
         )}
       </div>
