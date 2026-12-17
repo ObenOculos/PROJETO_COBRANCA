@@ -57,7 +57,7 @@ import {
   encargoParcela,
   isTituloCiclone,
 } from "../../filters/encargos";
-import { tituloDaParcela } from "../../filters/sales";
+import { rotuloDaVenda, tituloDaParcela } from "../../filters/sales";
 import { useCollection } from "../../contexts/CollectionContext";
 import { todayLocalStr } from "../../config/visitStatus";
 import { useClientBirthDate } from "../../hooks/useClientBirthDate";
@@ -1558,12 +1558,10 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                     const vendaCiclone = sale.installments.some((i) =>
                       isTituloCiclone(i),
                     );
-                    const rotuloVenda =
-                      sale.saleNumber === 0
-                        ? vendaCiclone
-                          ? "Outros títulos do Ciclone"
-                          : "Venda Renegociada"
-                        : `${vendaCiclone ? "Título" : "Venda"} ${sale.saleNumber}`;
+                    const rotuloVenda = rotuloDaVenda(
+                      sale.saleNumber,
+                      sale.installments,
+                    );
                     // "Parcela X de N": N = maior parcela da venda.
                     const totalParcelasVenda =
                       sale.saleNumber === 0

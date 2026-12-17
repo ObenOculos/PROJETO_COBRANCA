@@ -80,7 +80,7 @@ import {
   hasOpenBalance,
   normalizePaymentStatus,
 } from "../filters/clientStatus";
-import { jurosDosEstornos, resolveSaleKey } from "../filters/sales";
+import { jurosDosEstornos, resolveSaleKey, rotuloDaVenda } from "../filters/sales";
 import { documentoCombina } from "../filters/documento";
 import { cidadeCombina } from "../filters/predicates";
 import { toYYYYMMDD } from "../filters/dates";
@@ -2353,9 +2353,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           descontoValor: Number(row.desconto_valor),
           createdAt: row.created_at,
           saleNumber: info ? resolveSaleKey(info) : undefined,
+          // 17/12: "Venda 1150" / "Título N" (antes a descricao, igual
+          // para todas as vendas da SSOtica: "Venda Crediario").
           saleLabel: info
-            ? info.descricao ||
-              `Venda ${info.numero_titulo ?? info.venda_n ?? 0}`
+            ? rotuloDaVenda(resolveSaleKey(info), [info])
             : undefined,
           vencimentoOriginal: info?.data_vencimento ?? null,
           nomeDaLoja: info?.nome_da_loja ?? null,

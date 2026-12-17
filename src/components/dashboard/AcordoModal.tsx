@@ -19,7 +19,9 @@ import {
   Send,
   CalendarDays,
   ChevronRight,
+  Layers,
 } from "lucide-react";
+import { SaldoAberto } from "../common/SaldoAberto";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
 import {
@@ -50,6 +52,7 @@ import {
   primeiraDataSugerida,
   TituloAberto,
   titulosAbertosDoCliente,
+  vendasDosTitulos,
   repartirValorFechado,
   parcelasDeValorFixo,
   MAX_PARCELAS_VALOR_FIXO,
@@ -188,18 +191,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     [cadastroCredor, lojaAcordo],
   );
 
-  const gruposPorVenda = useMemo(() => {
-    const map = new Map<number, { saleLabel: string; titulos: TituloAberto[] }>();
-    titulosDaLoja.forEach((t) => {
-      const grupo = map.get(t.saleNumber);
-      if (grupo) grupo.titulos.push(t);
-      else map.set(t.saleNumber, { saleLabel: t.saleLabel, titulos: [t] });
-    });
-    return Array.from(map.entries()).map(([saleNumber, g]) => ({
-      saleNumber,
-      ...g,
-    }));
-  }, [titulosDaLoja]);
+  // Acordo por venda (17/12): cada venda em bloco proprio, com o nome dela
+  // ("Venda 1150") e o circulo que marca a venda inteira.
+  const gruposPorVenda = useMemo(
+    () => vendasDosTitulos(titulosDaLoja),
+    [titulosDaLoja],
+  );
 
   const [selecionados, setSelecionados] = useState<Set<number>>(
     () =>
@@ -659,6 +656,20 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       return next;
     });
   };
+  // Venda inteira: toda marcada -> desmarca; senao marca todas as dela.
+  const toggleVenda = (titulos: TituloAberto[]) => {
+    setSelecionados((prev) => {
+      const next = new Set(prev);
+      const toda = titulos.every((t) => next.has(t.collectionId));
+      titulos.forEach((t) =>
+        toda ? next.delete(t.collectionId) : next.add(t.collectionId),
+      );
+      return next;
+    });
+  };
+  const vendasMarcadas = gruposPorVenda.filter((v) =>
+    v.titulos.some((t) => selecionados.has(t.collectionId)),
+  ).length;
 
   // Parcela 0 (entrada) nao se edita aqui -- o valor dela vem do campo
   // "Valor de entrada" acima, que já dispara o recalculo das demais.
@@ -1321,7 +1332,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             <div className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                  Títulos em aberto ({titulosDaLoja.length})
+                  {gruposPorVenda.length > 1
+                    ? `${gruposPorVenda.length} vendas em aberto · ${titulosDaLoja.length} parcelas`
+                    : `Parcelas em aberto (${titulosDaLoja.length})`}
                 </span>
                 {titulosDaLoja.length > 1 && (
                   <button
@@ -1366,6 +1379,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </div>
                 </div>
               )}
+              {gruposPorVenda.length > 1 && (
+                <p className="flex items-start gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
+                  <Layers className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    O acordo pode ser de <strong>uma venda só</strong>: toque
+                    na venda para tirar ou pôr ela inteira.
+                  </span>
+                </p>
+              )}
               {/* Lista no padrao do Receber pagamento (03/12): altura fixa,
                   linhas baixas, selecao em circulo. O saldo marcado fica no
                   rodape ("N titulos · R$"). */}
@@ -1376,20 +1398,48 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               ) : (
                 <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
                   <ListaRolavel className="max-h-[38vh] md:max-h-[18rem]">
-                    {gruposPorVenda.map((grupo) => (
+                    {gruposPorVenda.map((grupo) => {
+                      const nMarcadas = grupo.titulos.filter((t) =>
+                        selecionados.has(t.collectionId),
+                      ).length;
+                      const toda = nMarcadas === grupo.titulos.length;
+                      return (
                       <React.Fragment key={grupo.saleNumber}>
-                        {gruposPorVenda.length > 1 && (
-                          <li className="sticky top-0 z-[1] border-b border-gray-100 bg-gray-50 px-3 py-1 text-[11px] font-bold uppercase tracking-wide text-gray-400 dark:border-dark-border dark:bg-dark-bg-secondary">
-                            {grupo.saleLabel}
-                          </li>
-                        )}
+                        {/* Cabecalho da venda (17/12): nome, quantas parcelas
+                            e Vencido x A vencer; o circulo marca a venda
+                            inteira. Fica preso no topo ao rolar. */}
+                        <li
+                          onClick={() => toggleVenda(grupo.titulos)}
+                          className="sticky top-0 z-[1] flex cursor-pointer items-center gap-3 border-b border-t-2 border-b-gray-200 border-t-indigo-200 bg-indigo-50 px-3 py-2 first:border-t-0 dark:border-b-dark-border dark:border-t-indigo-800 dark:bg-indigo-950"
+                        >
+                          <MarcaSelecao
+                            marcado={toda}
+                            parcial={nMarcadas > 0 && !toda}
+                            onChange={() => toggleVenda(grupo.titulos)}
+                            titulo={toda ? "Tirar a venda do acordo" : "Pôr a venda inteira no acordo"}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-bold text-gray-900 dark:text-dark-text">
+                              {grupo.saleLabel}
+                            </span>
+                            <span className="block truncate text-xs text-gray-500 dark:text-dark-text-secondary">
+                              {grupo.saleTipo ? `${grupo.saleTipo} · ` : ""}
+                              {nMarcadas === grupo.titulos.length
+                                ? `${grupo.titulos.length} ${grupo.titulos.length === 1 ? "parcela" : "parcelas"}`
+                                : `${nMarcadas} de ${grupo.titulos.length} parcelas no acordo`}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <SaldoAberto saldo={grupo} variante="linhas" />
+                          </span>
+                        </li>
                         {grupo.titulos.map((t) => {
                           const marcado = selecionados.has(t.collectionId);
                           return (
                             <li
                               key={t.collectionId}
                               onClick={() => toggleTitulo(t.collectionId)}
-                              className={`flex cursor-pointer items-center gap-3 border-b border-gray-100 px-3 py-2 text-sm last:border-b-0 transition-colors dark:border-dark-border ${
+                              className={`flex cursor-pointer items-center gap-3 border-b border-l-4 border-gray-100 border-l-indigo-100 py-2 pl-5 pr-3 text-sm last:border-b-0 transition-colors dark:border-dark-border dark:border-l-indigo-900 ${
                                 marcado
                                   ? "bg-indigo-50/60 dark:bg-indigo-900/20"
                                   : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
@@ -1410,10 +1460,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                                     </span>
                                   )}
                                 </span>
-                                <span className="block truncate text-xs text-gray-400">
-                                  {gruposPorVenda.length > 1 ? "" : `${grupo.saleLabel} · `}
-                                  Título {t.collectionId}
-                                </span>
+                                {/* 17/12: parcela da venda; antes "Título" +
+                                    id interno, que o cobrador nao acha no ERP. */}
+                                {t.parcela && (
+                                  <span className="block truncate text-xs text-gray-400">
+                                    Parcela {t.parcela}
+                                  </span>
+                                )}
                               </span>
                               <span className="shrink-0 font-semibold tabular-nums text-gray-900 dark:text-dark-text">
                                 {formatCurrency(t.saldo)}
@@ -1422,7 +1475,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                           );
                         })}
                       </React.Fragment>
-                    ))}
+                      );
+                    })}
                   </ListaRolavel>
                 </div>
               )}
@@ -2099,8 +2153,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               <div className="min-w-0">
                 {step === 1 ? (
                   <>
+                    {gruposPorVenda.length > 1 && (
+                      <>
+                        {vendasMarcadas} de {gruposPorVenda.length} vendas ·{" "}
+                      </>
+                    )}
                     {selecionados.size}{" "}
-                    {selecionados.size === 1 ? "título" : "títulos"} ·{" "}
+                    {selecionados.size === 1 ? "parcela" : "parcelas"} ·{" "}
                     <strong className="tabular-nums">
                       {formatCurrency(saldoSelecionado)}
                     </strong>

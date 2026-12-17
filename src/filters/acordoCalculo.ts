@@ -5,6 +5,7 @@
 import { encargosPorAtraso } from "../config/encargos";
 import { hasInstallmentBalance } from "./clientStatus";
 import { ClientGroup } from "../types";
+import { rotuloDaVenda } from "./sales";
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -195,7 +196,12 @@ export interface TituloAberto {
   saldo: number;
   vencimento: string | null;
   saleNumber: number;
+  /** "Venda 1150" / "Título 4521" (rotuloDaVenda). */
   saleLabel: string;
+  /** Tipo da venda no ERP ("Venda Crediário"), quando ajuda; senão null. */
+  saleTipo: string | null;
+  /** "3/6" (parcela da venda); null quando o ERP não traz o número. */
+  parcela: string | null;
   vencido: boolean;
   diasAtraso: number;
   /** Loja do titulo: o acordo so junta titulos de uma loja (item 91). */
@@ -208,6 +214,13 @@ export const titulosAbertosDoCliente = (
 ): TituloAberto[] => {
   const list: TituloAberto[] = [];
   client.sales?.forEach((sale) => {
+    const saleLabel = rotuloDaVenda(sale.saleNumber, sale.installments ?? []);
+    const tipo = (sale.description || "").trim();
+    // "Parcela X de N": N = maior parcela da venda (igual a ficha).
+    const totalParcelas = Math.max(
+      0,
+      ...(sale.installments ?? []).map((i) => Number(i.parcela) || 0),
+    );
     sale.installments?.forEach((inst) => {
       if (!hasInstallmentBalance(inst)) return;
       const diasAtraso = diasDeAtraso(inst.data_vencimento);
@@ -219,7 +232,14 @@ export const titulosAbertosDoCliente = (
           (inst.desconto || 0),
         vencimento: inst.data_vencimento,
         saleNumber: sale.saleNumber,
-        saleLabel: sale.description || `Venda ${sale.titleNumber}`,
+        saleLabel,
+        saleTipo:
+          tipo && !tipo.startsWith("Ciclone:") && tipo !== saleLabel ? tipo : null,
+        parcela: inst.parcela
+          ? totalParcelas > 1
+            ? `${inst.parcela}/${totalParcelas}`
+            : String(inst.parcela)
+          : null,
         vencido: diasAtraso > 0,
         diasAtraso,
         loja: inst.nome_da_loja ?? null,
@@ -241,6 +261,46 @@ export const lojasDosTitulos = (
   return Array.from(map.entries())
     .map(([loja, saldo]) => ({ loja, saldo }))
     .sort((a, b) => b.saldo - a.saldo);
+};
+
+/** Venda com os titulos em aberto dela (acordo por venda, 17/12). */
+export interface VendaDoAcordo {
+  saleNumber: number;
+  saleLabel: string;
+  saleTipo: string | null;
+  titulos: TituloAberto[];
+  /** Saldo vencido x a vencer da venda (nunca um "em aberto" unico). */
+  vencido: number;
+  aVencer: number;
+}
+
+/** Titulos agrupados por venda, cada venda com as parcelas por vencimento;
+ * a venda com a parcela mais antiga primeiro. Fonte unica do "Fazer acordo"
+ * e da "Simular acordo". */
+export const vendasDosTitulos = (titulos: TituloAberto[]): VendaDoAcordo[] => {
+  const map = new Map<number, VendaDoAcordo>();
+  titulos.forEach((t) => {
+    let v = map.get(t.saleNumber);
+    if (!v) {
+      v = {
+        saleNumber: t.saleNumber,
+        saleLabel: t.saleLabel,
+        saleTipo: t.saleTipo,
+        titulos: [],
+        vencido: 0,
+        aVencer: 0,
+      };
+      map.set(t.saleNumber, v);
+    }
+    v.titulos.push(t);
+    if (t.vencido) v.vencido = r2(v.vencido + t.saldo);
+    else v.aVencer = r2(v.aVencer + t.saldo);
+  });
+  const porVenc = (a: TituloAberto, b: TituloAberto) =>
+    (a.vencimento ?? "9999").localeCompare(b.vencimento ?? "9999");
+  const vendas = Array.from(map.values());
+  vendas.forEach((v) => v.titulos.sort(porVenc));
+  return vendas.sort((a, b) => porVenc(a.titulos[0], b.titulos[0]));
 };
 
 /** Acrescimo de parcelamento longo (07/12, migration 20261207000005).

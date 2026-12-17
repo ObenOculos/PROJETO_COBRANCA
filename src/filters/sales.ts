@@ -3,6 +3,7 @@
 // duplicava vendas espalhadas em mais de uma loja); aqui a regra é uma só.
 import { Collection } from "../types";
 import { clientKey } from "./clientStatus";
+import { isTituloCiclone } from "./encargos";
 
 /**
  * Identidade da VENDA de uma parcela. Regra de negócio:
@@ -112,6 +113,22 @@ export const tituloDaParcela = (
   if (numero) return String(numero);
   const desc = (c.descricao || "").trim();
   return desc.startsWith("Ciclone:") ? desc.slice(8).trim() || null : null;
+};
+
+/**
+ * Nome da venda como o sistema de origem chama (item 68): no Ciclone
+ * "Titulo N", na SSOtica "Venda N". Sem numero (chave 0): titulos de texto do
+ * Ciclone ou renegociacao da SSOtica. Fonte unica: ficha do cliente, acordo,
+ * simulacao (17/12 -- antes o acordo mostrava a descricao "Venda Crediario",
+ * igual para todas as vendas).
+ */
+export const rotuloDaVenda = (
+  saleNumber: number,
+  parcelas: Pick<Collection, "nome_da_loja">[],
+): string => {
+  const ciclone = parcelas.some((p) => isTituloCiclone(p));
+  if (saleNumber === 0) return ciclone ? "Outros títulos do Ciclone" : "Venda Renegociada";
+  return `${ciclone ? "Título" : "Venda"} ${saleNumber}`;
 };
 
 /**

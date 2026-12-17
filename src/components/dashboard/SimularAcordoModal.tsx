@@ -5,13 +5,14 @@ import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
   CalendarDays,
   Calculator,
-  Check,
   ChevronDown,
   ChevronRight,
   Handshake,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
+import { MarcaSelecao } from "../common/KitListaGestor";
+import { SaldoAberto } from "../common/SaldoAberto";
 import { useAuth } from "../../contexts/AuthContext";
 import { ClientGroup } from "../../types";
 import { todayLocalStr } from "../../config/visitStatus";
@@ -42,6 +43,7 @@ import {
   limitarDuasCasas,
   primeiraDataSugerida,
   titulosAbertosDoCliente,
+  vendasDosTitulos,
 } from "../../filters/acordoCalculo";
 import {
   buscarPedidoDescontoAcordo,
@@ -260,7 +262,20 @@ const SimularAcordoModal: React.FC<{
   useEffect(() => {
     if (nParcelas > maxPlanos && !(isGestor && nParcelas === nManual)) setNParcelas(maxPlanos);
   }, [nParcelas, maxPlanos, isGestor, nManual]);
-  const [titulosAbertos, setTitulosAbertos] = useState(false);
+  // Acordo por venda (17/12): com mais de uma venda a lista ja abre, cada
+  // venda em bloco proprio com o circulo que marca a venda inteira.
+  const vendas = useMemo(() => vendasDosTitulos(titulosDaLoja), [titulosDaLoja]);
+  const [titulosAbertos, setTitulosAbertos] = useState(() => vendas.length > 1);
+  const alternarVenda = (ids: number[]) =>
+    setSelecionados((prev) => {
+      const n = new Set(prev);
+      const toda = ids.every((id) => n.has(id));
+      ids.forEach((id) => (toda ? n.delete(id) : n.add(id)));
+      return n;
+    });
+  const vendasMarcadas = vendas.filter((v) =>
+    v.titulos.some((t) => selecionados.has(t.collectionId)),
+  ).length;
   const [verDatas, setVerDatas] = useState(false);
   // Leva o plano marcado para a vista (ao usar o + / −).
   // So quando o numero MUDA (ao abrir, nao: escondia o total no topo).
@@ -419,7 +434,8 @@ const SimularAcordoModal: React.FC<{
               onClick={() => setTitulosAbertos((v) => !v)}
               className="mt-1 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-dark-text-secondary"
             >
-              {selecionados.size} {selecionados.size === 1 ? "título" : "títulos"} ·{" "}
+              {vendas.length > 1 && `${vendasMarcadas} de ${vendas.length} vendas · `}
+              {selecionados.size} {selecionados.size === 1 ? "parcela" : "parcelas"} ·{" "}
               {formatCurrency(conta.saldo)} + {formatCurrency(conta.encargos)} de multa e juros
               {conta.descontoValor > 0 && (
                 <span className="text-green-700 dark:text-green-400">
@@ -451,38 +467,93 @@ const SimularAcordoModal: React.FC<{
             )}
             {titulosAbertos && (
               <div className="mt-2 space-y-2">
-                <div className="max-h-48 overflow-y-auto minimal-scrollbar rounded-lg border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
-                  {titulosDaLoja.map((t) => {
-                    const on = selecionados.has(t.collectionId);
+                {vendas.length > 1 && (
+                  <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                    O acordo pode ser de uma venda só: toque na venda para tirar ou pôr ela inteira.
+                  </p>
+                )}
+                <div className="max-h-64 overflow-y-auto minimal-scrollbar rounded-lg border border-gray-200 dark:border-dark-border">
+                  {vendas.map((v) => {
+                    const ids = v.titulos.map((t) => t.collectionId);
+                    const n = ids.filter((id) => selecionados.has(id)).length;
+                    const toda = n === ids.length;
                     return (
-                      <button
-                        key={t.collectionId}
-                        type="button"
-                        onClick={() =>
-                          setSelecionados((prev) => {
-                            const n = new Set(prev);
-                            if (n.has(t.collectionId)) n.delete(t.collectionId);
-                            else n.add(t.collectionId);
-                            return n;
-                          })
-                        }
-                        className="w-full flex items-center gap-2 px-3 py-2 text-left text-sm"
-                      >
-                        <span
-                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${on ? "border-blue-600 bg-blue-600 text-white" : "border-gray-300 dark:border-dark-border"}`}
+                      <div key={v.saleNumber}>
+                        <div
+                          role="button"
+                          tabIndex={0}
+                          onClick={() => alternarVenda(ids)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              alternarVenda(ids);
+                            }
+                          }}
+                          className="sticky top-0 z-[1] flex cursor-pointer items-center gap-2 border-b border-gray-200 bg-indigo-50 px-3 py-2 dark:border-dark-border dark:bg-indigo-950"
                         >
-                          {on && <Check className="h-3.5 w-3.5" />}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-dark-text">
-                          {t.saleLabel} · {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
-                          {t.vencido && (
-                            <span className="ml-1 text-red-600">({t.diasAtraso} d)</span>
-                          )}
-                        </span>
-                        <span className="tabular-nums text-gray-900 dark:text-dark-text">
-                          {formatCurrency(t.saldo)}
-                        </span>
-                      </button>
+                          <MarcaSelecao
+                            marcado={toda}
+                            parcial={n > 0 && !toda}
+                            onChange={() => alternarVenda(ids)}
+                            titulo={toda ? "Tirar a venda do acordo" : "Pôr a venda inteira no acordo"}
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span className="block text-sm font-bold text-gray-900 dark:text-dark-text">
+                              {v.saleLabel}
+                            </span>
+                            <span className="block truncate text-xs text-gray-500 dark:text-dark-text-secondary">
+                              {v.saleTipo ? `${v.saleTipo} · ` : ""}
+                              {toda
+                                ? `${ids.length} ${ids.length === 1 ? "parcela" : "parcelas"}`
+                                : `${n} de ${ids.length} parcelas no acordo`}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <SaldoAberto saldo={v} variante="linhas" />
+                          </span>
+                        </div>
+                        {v.titulos.map((t) => {
+                          const on = selecionados.has(t.collectionId);
+                          return (
+                            <div
+                              key={t.collectionId}
+                              role="button"
+                              tabIndex={0}
+                              onClick={() =>
+                                setSelecionados((prev) => {
+                                  const n2 = new Set(prev);
+                                  if (n2.has(t.collectionId)) n2.delete(t.collectionId);
+                                  else n2.add(t.collectionId);
+                                  return n2;
+                                })
+                              }
+                              className="flex w-full cursor-pointer items-center gap-2 border-b border-l-4 border-gray-100 border-l-indigo-100 py-2 pl-5 pr-3 text-left text-sm last:border-b-0 dark:border-dark-border dark:border-l-indigo-900"
+                            >
+                              <MarcaSelecao
+                                marcado={on}
+                                onChange={() =>
+                                  setSelecionados((prev) => {
+                                    const n2 = new Set(prev);
+                                    if (n2.has(t.collectionId)) n2.delete(t.collectionId);
+                                    else n2.add(t.collectionId);
+                                    return n2;
+                                  })
+                                }
+                              />
+                              <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-dark-text">
+                                {t.parcela ? `Parcela ${t.parcela} · ` : ""}
+                                {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
+                                {t.vencido && (
+                                  <span className="ml-1 text-red-600">({t.diasAtraso} d)</span>
+                                )}
+                              </span>
+                              <span className="tabular-nums text-gray-900 dark:text-dark-text">
+                                {formatCurrency(t.saldo)}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
                     );
                   })}
                 </div>
