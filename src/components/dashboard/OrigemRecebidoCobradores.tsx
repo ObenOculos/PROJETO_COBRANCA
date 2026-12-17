@@ -821,6 +821,13 @@ const OrigemRecebidoCobradores: React.FC<{
                     <tr className="border-b border-gray-200 dark:border-dark-border bg-blue-50/40 dark:bg-blue-900/10">
                       <td />
                       <td colSpan={8} className="px-3 pb-4 pt-2">
+                        {periodoLongo ? (
+                          <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                            Escolha um período de até 13 meses para ver por
+                            faixa de atraso.
+                          </div>
+                        ) : (
+                        <>
                         <div className="mb-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                           Por faixa de atraso no dia em que o cliente pagou.
                         </div>
@@ -850,6 +857,8 @@ const OrigemRecebidoCobradores: React.FC<{
                             />
                           )}
                         </div>
+                        </>
+                        )}
                       </td>
                     </tr>
                   )}
