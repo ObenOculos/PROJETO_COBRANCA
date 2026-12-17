@@ -1,5 +1,5 @@
 import React, { Fragment, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Info } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, Info } from "lucide-react";
 import SortTh from "../common/SortTh";
 import { formatCurrency, formatValorCurto } from "../../utils/formatters";
 import { USER_TYPE_LABELS } from "../../config/profiles";
@@ -10,10 +10,16 @@ import {
   FAIXAS_RECEBIMENTO,
   PorFaixa,
   DICA_FAIXA_RECEBIMENTO,
+  detalheFaixas,
+  ModoFaixa,
+  RecebidoNaFaixa,
+  resumoFaixas,
   ROTULO_FAIXA_RECEBIMENTO,
   SemEleCobrador,
   somaAtrasado,
 } from "../../filters/origemRecebido";
+import { nomeCurtoLoja } from "../../config/lojas";
+import { ORIGEM_MAX_DIAS } from "../../filters/periodo";
 import { FAIXA_ACORDO, FAIXA_OUTROS } from "../../filters/metasCobranca";
 
 // Item 145: "De onde veio o recebido", uma linha por cobrador.
@@ -47,7 +53,8 @@ type Chave =
   | "conta"
   | "semEle"
   | "total"
-  | "pct";
+  | "pct"
+  | "naFaixa";
 
 const fmtValor = (n: number) => formatCurrency(n, false);
 const plural = (n: number, um: string, varios: string) =>
@@ -77,6 +84,136 @@ const BarraPassou: React.FC<{ dele: number; semEle: number }> = ({
     </div>
   );
 };
+
+/** "Recebido na faixa dele" dividido por com quem estava o cliente. */
+const PARTES_NA_FAIXA = [
+  {
+    k: "comEle",
+    rotulo: "Com ele",
+    cor: "bg-green-500",
+    dica: "Cliente estava na carteira dele no dia em que pagou.",
+  },
+  {
+    k: "comOutro",
+    rotulo: "Com outro cobrador",
+    cor: "bg-blue-400",
+    dica: "Cliente estava na carteira de outro cobrador no dia em que pagou.",
+  },
+  {
+    k: "semCobrador",
+    rotulo: "Sem cobrador",
+    cor: "bg-gray-400 dark:bg-gray-500",
+    dica: "Cliente não estava com nenhum cobrador no dia em que pagou.",
+  },
+] as const;
+
+const BarraNaFaixa: React.FC<{ r: RecebidoNaFaixa; largura?: string }> = ({
+  r,
+  largura = "w-24",
+}) => {
+  if (r.valor <= 0) return null;
+  return (
+    <div
+      className={`mx-auto mt-1 flex h-2 ${largura} overflow-hidden rounded-full bg-gray-200 dark:bg-dark-border`}
+      title={PARTES_NA_FAIXA.map((p) => `${p.rotulo}: ${fmtValor(r[p.k])}`).join(" · ")}
+    >
+      {PARTES_NA_FAIXA.map((p) =>
+        r[p.k] > 0 ? (
+          <div
+            key={p.k}
+            className={`h-full ${p.cor}`}
+            style={{ width: `${(r[p.k] / r.valor) * 100}%` }}
+          />
+        ) : null,
+      )}
+    </div>
+  );
+};
+
+/** Terceiro bloco da linha expandida: o que entrou na faixa dele. */
+const BlocoNaFaixa: React.FC<{
+  r: RecebidoNaFaixa | undefined;
+  modo: ModoFaixa;
+  carregando: boolean;
+  nomePorId: Map<string, string>;
+}> = ({ r, modo, carregando, nomePorId }) => (
+  <div className="min-w-0">
+    <div className="flex items-baseline justify-between gap-2">
+      <span className="text-[11px] font-bold uppercase tracking-wider text-gray-600 dark:text-dark-text-secondary">
+        Recebido na faixa dele
+      </span>
+      <span
+        className="text-base font-bold tabular-nums text-gray-900 dark:text-dark-text"
+        title={r ? fmtValor(r.valor) : undefined}
+      >
+        {carregando ? "…" : r ? formatValorCurto(r.valor) : "—"}
+      </span>
+    </div>
+    {carregando ? (
+      <div className="mt-2 h-3 rounded-full bg-gray-200 dark:bg-dark-border animate-pulse" />
+    ) : !r ? (
+      <div className="mt-2 text-[11px] text-gray-400">
+        {modo === "hoje"
+          ? "Sem faixa cadastrada hoje."
+          : "Sem faixa cadastrada no período."}
+      </div>
+    ) : (
+      <>
+        {r.valor > 0 ? (
+          <>
+            <BarraNaFaixa r={r} largura="w-full" />
+            <ul className="mt-2 max-w-sm space-y-0.5">
+              {PARTES_NA_FAIXA.map((p) => (
+                <li
+                  key={p.k}
+                  className={`flex items-center gap-2 text-[11px] ${
+                    r[p.k] > 0
+                      ? "text-gray-700 dark:text-dark-text"
+                      : "text-gray-400"
+                  }`}
+                  title={p.dica}
+                >
+                  <span className={`h-2 w-2 shrink-0 rounded-full ${p.cor}`} />
+                  <span className="flex-1 cursor-help">{p.rotulo}</span>
+                  <span className="font-semibold tabular-nums" title={fmtValor(r[p.k])}>
+                    {formatValorCurto(r[p.k])}
+                  </span>
+                  <span className="w-9 text-right tabular-nums text-gray-400">
+                    {Math.round((r[p.k] / r.valor) * 100)}%
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <div className="mt-2 text-[11px] text-gray-400">
+            Nada entrou na faixa dele no período.
+          </div>
+        )}
+        <div className="mt-2 border-t border-dashed border-gray-200 dark:border-dark-border pt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+          <div className="font-semibold">
+            {modo === "hoje" ? "Faixa de hoje" : "Faixa que valia em cada dia"}
+          </div>
+          <ul className="mt-0.5 space-y-0.5">
+            {detalheFaixas(r.faixas, nomeCurtoLoja).map((t, i) => (
+              <li key={i}>{t}</li>
+            ))}
+          </ul>
+        </div>
+        {r.divididaCom.length > 0 && (
+          <div className="mt-2 flex items-start gap-1.5 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-2 py-1 text-[11px] text-amber-800 dark:text-amber-300">
+            <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
+            <span>
+              Faixa dividida com{" "}
+              {r.divididaCom.map((id) => nomePorId.get(id) ?? "outro cobrador").join(", ")}
+              : parte desse dinheiro também aparece na linha deles.
+            </span>
+          </div>
+        )}
+      </>
+    )}
+  </div>
+);
 
 /** Um lado da linha expandida: total, barra dividida por faixa e legenda. */
 const LadoFaixas: React.FC<{
@@ -200,7 +337,32 @@ const OrigemRecebidoCobradores: React.FC<{
   /** Periodo (YYYY-MM-DD), para a lista de pagamentos. */
   de: string;
   ate: string;
-}> = ({ linhas, semEle, contaFaixas, erro, carregando = false, de, ate }) => {
+  /** Periodo acima do teto das RPCs (ex.: "Tudo"): nada foi buscado. */
+  periodoLongo?: boolean;
+  /** Recebido na faixa de cada cobrador (null = carregando). */
+  naFaixa: Map<string, RecebidoNaFaixa> | null;
+  naFaixaErro?: string | null;
+  modoFaixa: ModoFaixa;
+  onModoFaixa: (m: ModoFaixa) => void;
+  nomePorId: Map<string, string>;
+}> = ({
+  linhas,
+  semEle,
+  contaFaixas,
+  erro: erroRpc,
+  carregando = false,
+  de,
+  ate,
+  periodoLongo = false,
+  naFaixa,
+  naFaixaErro = null,
+  modoFaixa,
+  onModoFaixa,
+  nomePorId,
+}) => {
+  // Periodo longo: as colunas que dependem do banco ficam em "—" com aviso
+  // proprio (nao e falha).
+  const erro = periodoLongo ? "periodo" : erroRpc;
   const [lista, setLista] = useState<{
     id: string;
     nome: string;
@@ -219,7 +381,9 @@ const OrigemRecebidoCobradores: React.FC<{
   const alternar = (id: string) => setAberto((a) => (a === id ? null : id));
 
   const semEleCarregando = semEle === null && !erro;
-  const faixasCarregando = contaFaixas === null;
+  const faixasCarregando = contaFaixas === null && !periodoLongo;
+  const naFaixaIndisponivel = periodoLongo || !!naFaixaErro;
+  const naFaixaCarregando = naFaixa === null && !naFaixaIndisponivel;
   /** O % precisa das duas faixas (conta e sem ele). */
   const pctCarregando = semEleCarregando || faixasCarregando;
 
@@ -250,9 +414,10 @@ const OrigemRecebidoCobradores: React.FC<{
           contaAtrasado,
           semEleAtrasado,
           pct: pctDe(contaAtrasado, semEleAtrasado),
+          naFaixa: naFaixa?.get(l.id),
         };
       }),
-    [linhas, semEle, contaFaixas],
+    [linhas, semEle, contaFaixas, naFaixa],
   );
 
   const ordenadas = useMemo(() => {
@@ -270,6 +435,8 @@ const OrigemRecebidoCobradores: React.FC<{
           return c.total;
         case "pct":
           return c.pct ?? -1;
+        case "naFaixa":
+          return c.naFaixa?.valor ?? -1;
         default:
           return c.conta;
       }
@@ -338,11 +505,59 @@ const OrigemRecebidoCobradores: React.FC<{
         >
           <Info className="h-3.5 w-3.5" /> como é contado
         </span>
+        <div
+          className="inline-flex items-center gap-1.5"
+          title="Só muda a coluna Recebido na faixa dele. Hoje: usa a faixa que o cobrador tem agora. No dia: cada pagamento conta pela faixa que valia no dia em que o cliente pagou (justo para meses passados, quando a faixa mudou)."
+        >
+          <span className="font-semibold">Faixa:</span>
+          <div className="inline-flex rounded-lg border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary p-0.5">
+            {(
+              [
+                ["hoje", "Como está hoje"],
+                ["dia", "Como era no dia"],
+              ] as const
+            ).map(([m, rot]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => onModoFaixa(m)}
+                aria-pressed={modoFaixa === m}
+                className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                  modoFaixa === m
+                    ? "bg-blue-600 text-white"
+                    : "text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg"
+                }`}
+              >
+                {rot}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
-      {erro && (
+      {naFaixaErro && !periodoLongo && (
         <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-red-700 dark:text-red-300">
-          Não foi possível calcular o que a loja recebeu sem o cobrador: {erro}
+          Não foi possível calcular o recebido na faixa: {naFaixaErro}
+        </div>
+      )}
+
+      {periodoLongo && (
+        <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Período longo demais para{" "}
+            <strong>Pagou na loja sem ele</strong>,{" "}
+            <strong>% cobrado por ele</strong> e{" "}
+            <strong>Recebido na faixa dele</strong>. Escolha um período de
+            até 13 meses ({ORIGEM_MAX_DIAS} dias).
+          </span>
+        </div>
+      )}
+
+      {erro && !periodoLongo && (
+        <div className="rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+          Não foi possível calcular o que a loja recebeu sem o cobrador:{" "}
+          {erroRpc}
         </div>
       )}
 
@@ -412,6 +627,15 @@ const OrigemRecebidoCobradores: React.FC<{
                 title="Só clientes atrasados: dos atrasados que pagaram, quanto passou pelo cobrador. Quem pagou em dia não entra, porque pagaria de qualquer jeito. Verde = passou por ele; cinza = pagou na loja sem ele."
               >
                 % cobrado por ele
+              </SortTh>
+              <SortTh
+                active={chave === "naFaixa"}
+                dir={dir}
+                onClick={() => ordenar("naFaixa")}
+                className={`${th} border-l-2 border-gray-300 dark:border-dark-border`}
+                title="Tudo o que entrou no período de parcelas pagas com atraso dentro da faixa dele (dias de atraso e lojas), de qualquer cliente: com ele, com outro cobrador ou sem cobrador. Mostra o tamanho da faixa. Leitura por linha: não some as linhas."
+              >
+                Recebido na faixa dele
               </SortTh>
             </tr>
           </thead>
@@ -551,15 +775,56 @@ const OrigemRecebidoCobradores: React.FC<{
                         </>
                       )}
                     </td>
+                    <td className="px-3 py-2 text-center tabular-nums border-l-2 border-gray-300 dark:border-dark-border">
+                      {naFaixaIndisponivel ? (
+                        <span className="text-gray-400">—</span>
+                      ) : naFaixaCarregando ? (
+                        <span className="text-gray-400">…</span>
+                      ) : !c.naFaixa ? (
+                        <span
+                          className="text-[11px] text-gray-400"
+                          title={
+                            modoFaixa === "hoje"
+                              ? "Este cobrador não tem faixa de atraso cadastrada hoje."
+                              : "Este cobrador não tinha faixa de atraso cadastrada no período."
+                          }
+                        >
+                          sem faixa
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => alternar(c.id)}
+                          aria-expanded={estaAberto}
+                          className={botaoCelula}
+                          title={`${fmtValor(c.naFaixa.valor)} · clique para ver com quem estavam os clientes`}
+                        >
+                          <span className="inline-flex items-center gap-1 font-bold text-gray-900 dark:text-dark-text">
+                            {formatValorCurto(c.naFaixa.valor)}
+                            {c.naFaixa.divididaCom.length > 0 && (
+                              <AlertTriangle
+                                className="h-3.5 w-3.5 text-amber-500"
+                                aria-label="Faixa dividida com outro cobrador"
+                              />
+                            )}
+                            <Seta className="h-3.5 w-3.5 text-gray-400" />
+                          </span>
+                          <BarraNaFaixa r={c.naFaixa} />
+                          <span className="mt-0.5 block max-w-[11rem] truncate text-[10px] font-normal text-gray-500 dark:text-dark-text-secondary">
+                            {resumoFaixas(c.naFaixa.faixas)}
+                          </span>
+                        </button>
+                      )}
+                    </td>
                   </tr>
                   {estaAberto && (
                     <tr className="border-b border-gray-200 dark:border-dark-border bg-blue-50/40 dark:bg-blue-900/10">
                       <td />
-                      <td colSpan={7} className="px-3 pb-4 pt-2">
+                      <td colSpan={8} className="px-3 pb-4 pt-2">
                         <div className="mb-2 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                           Por faixa de atraso no dia em que o cliente pagou.
                         </div>
-                        <div className="grid gap-6 md:grid-cols-2">
+                        <div className="grid gap-6 md:grid-cols-2 xl:grid-cols-3">
                           <LadoFaixas
                             titulo="Total dele"
                             total={c.conta}
@@ -576,6 +841,14 @@ const OrigemRecebidoCobradores: React.FC<{
                             semAcordo
                             carregando={semEleCarregando}
                           />
+                          {!naFaixaIndisponivel && (
+                            <BlocoNaFaixa
+                              r={c.naFaixa}
+                              modo={modoFaixa}
+                              carregando={naFaixaCarregando}
+                              nomePorId={nomePorId}
+                            />
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -586,7 +859,7 @@ const OrigemRecebidoCobradores: React.FC<{
             {ordenadas.length === 0 && (
               <tr>
                 <td
-                  colSpan={8}
+                  colSpan={9}
                   className="px-6 py-12 text-center text-sm text-gray-400 dark:text-dark-text-secondary"
                 >
                   Nenhum cobrador encontrado para esse filtro.
@@ -659,6 +932,14 @@ const OrigemRecebidoCobradores: React.FC<{
                       />
                     </>
                   )}
+                </td>
+                <td
+                  className="px-3 py-2.5 text-center border-l-2 border-gray-300 dark:border-dark-border"
+                  title="Cada linha é a faixa daquele cobrador. A soma não é o total da empresa: pagamento em dia ou em loja sem faixa não cai na faixa de ninguém, e no histórico duas faixas podem cobrir o mesmo pagamento."
+                >
+                  <span className="text-[11px] font-semibold text-gray-500 dark:text-dark-text-secondary cursor-help">
+                    não somar
+                  </span>
                 </td>
               </tr>
             </tfoot>

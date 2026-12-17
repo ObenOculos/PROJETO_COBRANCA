@@ -204,3 +204,103 @@ export const contaPorFaixa = (
   });
   return mapa;
 };
+
+// 17/12: "Recebido na faixa dele" (RPC recebido_na_faixa_por_cobrador,
+// migration 20261217000004). Tudo o que a loja baixou no periodo de parcelas
+// pagas com atraso dentro da faixa do cobrador (atraso e lojas), de qualquer
+// cliente -- com ele, com outro cobrador ou sem cobrador. Mesma baixa do ERP
+// do "Recebido" da empresa (sem somar o lancado no app, que tambem baixa).
+// Leitura por linha: faixas de cobradores diferentes podem se sobrepor no
+// historico, entao a soma das linhas nao e o total da empresa.
+
+/** Como escolher a faixa: a de hoje ou a que valia no dia do pagamento. */
+export type ModoFaixa = "hoje" | "dia";
+
+export interface FaixaCobrador {
+  min: number;
+  max: number | null;
+  /** null = todas as lojas. */
+  lojas: string[] | null;
+  /** So no modo "dia": quando valeu dentro do periodo. */
+  de: string | null;
+  ate: string | null;
+}
+
+export interface RecebidoNaFaixa {
+  valor: number;
+  comEle: number;
+  comOutro: number;
+  semCobrador: number;
+  clientes: number;
+  faixas: FaixaCobrador[];
+  /** Cobradores cuja faixa cobre o mesmo pagamento (so no historico). */
+  divididaCom: string[];
+}
+
+export const recebidoNaFaixaDaLinha = (r: {
+  valor: unknown;
+  com_ele: unknown;
+  com_outro: unknown;
+  sem_cobrador: unknown;
+  clientes: unknown;
+  faixas: unknown;
+  dividida_com: unknown;
+}): RecebidoNaFaixa => ({
+  valor: Number(r.valor) || 0,
+  comEle: Number(r.com_ele) || 0,
+  comOutro: Number(r.com_outro) || 0,
+  semCobrador: Number(r.sem_cobrador) || 0,
+  clientes: Number(r.clientes) || 0,
+  faixas: Array.isArray(r.faixas) ? (r.faixas as FaixaCobrador[]) : [],
+  divididaCom: Array.isArray(r.dividida_com)
+    ? (r.dividida_com as string[])
+    : [],
+});
+
+/** "1–180", "1826+" */
+export const rotuloAtraso = (f: Pick<FaixaCobrador, "min" | "max">): string =>
+  f.max === null ? `${f.min}+ dias` : `${f.min}–${f.max} dias`;
+
+/** As faixas distintas do cobrador, em ordem, numa linha curta: "1–180 ·
+ * 366–730 dias". A mesma faixa em lojas ou periodos diferentes aparece uma
+ * vez (o detalhe fica em `detalheFaixas`). */
+export const resumoFaixas = (faixas: FaixaCobrador[]): string => {
+  const vistos = new Set<string>();
+  const partes: string[] = [];
+  [...faixas]
+    .sort((a, b) => a.min - b.min || (a.max ?? 1e9) - (b.max ?? 1e9))
+    .forEach((f) => {
+      const t = f.max === null ? `${f.min}+` : `${f.min}–${f.max}`;
+      if (!vistos.has(t)) {
+        vistos.add(t);
+        partes.push(t);
+      }
+    });
+  return partes.length ? `${partes.join(" · ")} dias` : "";
+};
+
+const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+
+/** Uma linha por faixa: "1–180 dias · Focco Brasil · 11/12 a 16/12". */
+export const detalheFaixas = (
+  faixas: FaixaCobrador[],
+  nomeLoja: (l: string) => string = (l) => l,
+): string[] =>
+  [...faixas]
+    .sort(
+      (a, b) =>
+        a.min - b.min || String(a.de ?? "").localeCompare(String(b.de ?? "")),
+    )
+    .map((f) =>
+      [
+        rotuloAtraso(f),
+        f.lojas?.length ? f.lojas.map(nomeLoja).join(", ") : "todas as lojas",
+        f.de && f.ate
+          ? f.de === f.ate
+            ? `só ${ddmm(f.de)}`
+            : `${ddmm(f.de)} a ${ddmm(f.ate)}`
+          : "",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    );

@@ -4115,6 +4115,19 @@ export type Database = {
           valor: number;
         }[];
       };
+      recebido_na_faixa_por_cobrador: {
+        Args: { p_ate: string; p_de: string; p_modo?: string };
+        Returns: {
+          clientes: number;
+          cobrador_id: string;
+          com_ele: number;
+          com_outro: number;
+          dividida_com: string[] | null;
+          faixas: Json;
+          sem_cobrador: number;
+          valor: number;
+        }[];
+      };
       recebido_pagamentos_do_cobrador: {
         Args: { p_ate: string; p_cobrador: string; p_de: string };
         Returns: {

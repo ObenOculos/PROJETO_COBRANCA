@@ -5,8 +5,10 @@ import React, {
 } from "react";
 import {
   addDiasStr,
+  diasEntreStr,
   fimDoMes,
   inicioDoMes,
+  ORIGEM_MAX_DIAS,
 } from "../../filters/periodo";
 import {
   intervaloDaJanela,
@@ -62,6 +64,9 @@ import OrigemRecebidoCobradores, {
 import {
   contaPorFaixa,
   LojaSemCobradorLinha,
+  ModoFaixa,
+  RecebidoNaFaixa,
+  recebidoNaFaixaDaLinha,
   semElePorCobrador,
 } from "../../filters/origemRecebido";
 import { rotuloMes, rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
@@ -412,6 +417,9 @@ const CollectorsSummary: React.FC<{
   // recebido_loja_por_cobrador, uma linha por cobrador x cliente. Por
   // periodo; guardada no cache de tela como as atribuicoes.
   const chaveSemEle = `recebidoLojaPorCobrador|${dateFrom}|${dateTo}`;
+  // 17/12: as RPCs do Origem do recebido recusam mais de 400 dias ("Tudo"
+  // ou mais de 13 meses). Nem chama: a tela pede um periodo menor.
+  const periodoLongo = diasEntreStr(dateFrom, dateTo) > ORIGEM_MAX_DIAS;
   const [semEleEstado, setSemEleEstado] = useState<{
     chave: string;
     linhas: LojaSemCobradorLinha[] | null;
@@ -426,7 +434,7 @@ const CollectorsSummary: React.FC<{
     const guardado = lerCacheTela<LojaSemCobradorLinha[]>(chaveSemEle);
     setSemEleEstado({ chave: chaveSemEle, linhas: guardado?.valor ?? null, erro: null });
     // So a aba Por cobrador usa (tabela e cards); nas outras nao busca.
-    if (aba !== "cobrador" || guardado?.fresco) return;
+    if (aba !== "cobrador" || guardado?.fresco || periodoLongo) return;
     buscarComCacheTela(chaveSemEle, async () => {
       const { data, error } = await supabase.rpc("recebido_loja_por_cobrador", {
         p_de: dateFrom,
@@ -471,7 +479,7 @@ const CollectorsSummary: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, [chaveSemEle, dateFrom, dateTo, aba]);
+  }, [chaveSemEle, dateFrom, dateTo, aba, periodoLongo]);
   const semEleAtual = semEleEstado.chave === chaveSemEle ? semEleEstado : null;
   const semEleMapa = useMemo(
     () => (semEleAtual?.linhas ? semElePorCobrador(semEleAtual.linhas) : null),
@@ -493,7 +501,7 @@ const CollectorsSummary: React.FC<{
     let cancelado = false;
     const guardado = lerCacheTela<LinhaFaixa[]>(chaveFaixas);
     setFaixasEstado({ chave: chaveFaixas, linhas: guardado?.valor ?? null });
-    if (aba !== "cobrador" || guardado?.fresco) return;
+    if (aba !== "cobrador" || guardado?.fresco || periodoLongo) return;
     buscarComCacheTela(chaveFaixas, async () => {
       const { data, error } = await supabase.rpc(
         "recebido_faixas_por_cobrador",
@@ -519,7 +527,7 @@ const CollectorsSummary: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, [chaveFaixas, dateFrom, dateTo, aba]);
+  }, [chaveFaixas, dateFrom, dateTo, aba, periodoLongo]);
   const faixasLinhas =
     faixasEstado.chave === chaveFaixas ? faixasEstado.linhas : null;
   const contaFaixasMapa = useMemo(
@@ -608,6 +616,68 @@ const CollectorsSummary: React.FC<{
   useEffect(() => {
     localStorage.setItem("resumoCobradorOrigem", verOrigem ? "1" : "0");
   }, [verOrigem]);
+  // 17/12: "Recebido na faixa dele" (RPC recebido_na_faixa_por_cobrador):
+  // tudo o que entrou na faixa do cobrador, de qualquer cliente. So a tabela
+  // Origem do recebido usa; a faixa pode ser a de hoje ou a do dia.
+  const [modoFaixa, setModoFaixa] = useState<ModoFaixa>("hoje");
+  const chaveNaFaixa = `recebidoNaFaixa|${modoFaixa}|${dateFrom}|${dateTo}`;
+  const [naFaixaEstado, setNaFaixaEstado] = useState<{
+    chave: string;
+    mapa: Map<string, RecebidoNaFaixa> | null;
+    erro: string | null;
+  }>({ chave: "", mapa: null, erro: null });
+  useEffect(() => {
+    if (aba !== "cobrador" || !verOrigem || periodoLongo) return;
+    let cancelado = false;
+    const paraMapa = (linhas: [string, RecebidoNaFaixa][]) => new Map(linhas);
+    const guardado =
+      lerCacheTela<[string, RecebidoNaFaixa][]>(chaveNaFaixa);
+    setNaFaixaEstado({
+      chave: chaveNaFaixa,
+      mapa: guardado?.valor ? paraMapa(guardado.valor) : null,
+      erro: null,
+    });
+    if (guardado?.fresco) return;
+    buscarComCacheTela(chaveNaFaixa, async () => {
+      const { data, error } = await supabase.rpc(
+        "recebido_na_faixa_por_cobrador",
+        { p_de: dateFrom, p_ate: dateTo, p_modo: modoFaixa },
+      );
+      if (error) throw error;
+      return (data || []).map(
+        (r): [string, RecebidoNaFaixa] => [
+          r.cobrador_id,
+          recebidoNaFaixaDaLinha(r),
+        ],
+      );
+    })
+      .then((linhas) => {
+        if (!cancelado)
+          setNaFaixaEstado({
+            chave: chaveNaFaixa,
+            mapa: paraMapa(linhas),
+            erro: null,
+          });
+      })
+      .catch((error) => {
+        console.error("Erro ao buscar o recebido na faixa:", error);
+        if (!cancelado)
+          setNaFaixaEstado({
+            chave: chaveNaFaixa,
+            mapa: null,
+            erro: error?.message ?? "erro desconhecido",
+          });
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [chaveNaFaixa, dateFrom, dateTo, modoFaixa, aba, verOrigem, periodoLongo]);
+  const naFaixaAtual =
+    naFaixaEstado.chave === chaveNaFaixa ? naFaixaEstado : null;
+  const nomePorIdOrigem = useMemo(
+    () => new Map(users.map((u) => [u.id, u.name])),
+    [users],
+  );
   // "Visao geral" e sempre colapsavel, em qualquer contexto (1 cobrador ou
   // vários) — o botao no cabecalho funciona igual nos dois casos. Só o
   // VALOR PADRAO muda: comeca fechada quando sobra 1 só (ver efeito abaixo,
@@ -1868,6 +1938,12 @@ const CollectorsSummary: React.FC<{
               semEle={semEleMapa}
               contaFaixas={contaFaixasMapa}
               erro={semEleAtual?.erro ?? null}
+              periodoLongo={periodoLongo}
+              naFaixa={naFaixaAtual?.mapa ?? null}
+              naFaixaErro={naFaixaAtual?.erro ?? null}
+              modoFaixa={modoFaixa}
+              onModoFaixa={setModoFaixa}
+              nomePorId={nomePorIdOrigem}
               carregando={!atribuicoesProntas || !acordoPagosProntos}
               de={dateFrom}
               ate={dateTo}

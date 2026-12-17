@@ -115,3 +115,16 @@ export const presetDoPeriodo = (
     const p = periodoDoPreset(k, hoje);
     return p.de === de && p.ate === ate;
   }) ?? null;
+
+/** Dias corridos de `de` ate `ate` (datas YYYY-MM-DD; 0 = mesmo dia). */
+export const diasEntreStr = (de: string, ate: string): number => {
+  const [y1, m1, d1] = de.split("-").map(Number);
+  const [y2, m2, d2] = ate.split("-").map(Number);
+  return Math.round(
+    (Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86_400_000,
+  );
+};
+
+/** Teto das RPCs do "Origem do recebido" (recebido_*_por_cobrador): acima
+ * disso o banco recusa ("Periodo longo demais"). Mesmo numero das funcoes. */
+export const ORIGEM_MAX_DIAS = 400;
