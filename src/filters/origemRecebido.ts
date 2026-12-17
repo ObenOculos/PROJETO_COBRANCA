@@ -304,3 +304,72 @@ export const detalheFaixas = (
         .filter(Boolean)
         .join(" · "),
     );
+
+// Historico ano a ano ("Tudo", 17/12): cada ano vem calculado a parte e as
+// partes se juntam aqui. Valores somam; cliente que pagou em dois anos conta
+// uma vez (por documento).
+
+export const juntarSemEle = (
+  partes: Map<string, SemEleCobrador>[],
+): Map<string, SemEleCobrador> => {
+  const mapa = new Map<string, SemEleCobrador>();
+  partes.forEach((parte) =>
+    parte.forEach((c, id) => {
+      const atual = mapa.get(id) ?? {
+        valor: 0,
+        clientes: 0,
+        porFaixa: {},
+        linhas: [],
+      };
+      atual.valor = round2(atual.valor + c.valor);
+      Object.entries(c.porFaixa).forEach(([k, v]) =>
+        somarFaixa(atual.porFaixa, Number(k), v),
+      );
+      atual.linhas.push(...c.linhas);
+      mapa.set(id, atual);
+    }),
+  );
+  mapa.forEach((c) => {
+    c.clientes = new Set(c.linhas.map((l) => l.documento)).size;
+    c.linhas.sort((a, b) => b.semEle - a.semEle);
+  });
+  return mapa;
+};
+
+export const juntarNaFaixa = (
+  partes: Map<string, RecebidoNaFaixa>[],
+): Map<string, RecebidoNaFaixa> => {
+  const mapa = new Map<string, RecebidoNaFaixa>();
+  const vistas = new Map<string, Set<string>>();
+  partes.forEach((parte) =>
+    parte.forEach((r, id) => {
+      const atual = mapa.get(id) ?? {
+        valor: 0,
+        comEle: 0,
+        comOutro: 0,
+        semCobrador: 0,
+        // Nao exibido: por ano o mesmo cliente pode repetir.
+        clientes: 0,
+        faixas: [],
+        divididaCom: [],
+      };
+      atual.valor = round2(atual.valor + r.valor);
+      atual.comEle = round2(atual.comEle + r.comEle);
+      atual.comOutro = round2(atual.comOutro + r.comOutro);
+      atual.semCobrador = round2(atual.semCobrador + r.semCobrador);
+      atual.clientes += r.clientes;
+      const ja = vistas.get(id) ?? new Set<string>();
+      r.faixas.forEach((f) => {
+        const k = JSON.stringify([f.min, f.max, f.lojas, f.de, f.ate]);
+        if (!ja.has(k)) {
+          ja.add(k);
+          atual.faixas.push(f);
+        }
+      });
+      vistas.set(id, ja);
+      atual.divididaCom = [...new Set([...atual.divididaCom, ...r.divididaCom])];
+      mapa.set(id, atual);
+    }),
+  );
+  return mapa;
+};

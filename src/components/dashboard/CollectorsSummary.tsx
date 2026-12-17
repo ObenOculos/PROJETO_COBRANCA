@@ -66,9 +66,21 @@ import {
   LojaSemCobradorLinha,
   ModoFaixa,
   RecebidoNaFaixa,
-  recebidoNaFaixaDaLinha,
   semElePorCobrador,
 } from "../../filters/origemRecebido";
+import {
+  buscarFaixas,
+  buscarHistoricoPorAno,
+  buscarNaFaixa,
+  buscarSemEle,
+  chaveFaixas as chaveFaixasDe,
+  chaveNaFaixa as chaveNaFaixaDe,
+  chaveSemEle as chaveSemEleDe,
+  HistoricoOrigem,
+  LinhaFaixa,
+  pedacosPorAno,
+  periodoDoHistorico,
+} from "../../services/origemRecebido";
 import { rotuloMes, rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
   resumoEmpresa,
@@ -416,9 +428,10 @@ const CollectorsSummary: React.FC<{
   // (dono no inicio do dia do pagamento) sem registro dele -- RPC
   // recebido_loja_por_cobrador, uma linha por cobrador x cliente. Por
   // periodo; guardada no cache de tela como as atribuicoes.
-  const chaveSemEle = `recebidoLojaPorCobrador|${dateFrom}|${dateTo}`;
+  const chaveSemEle = chaveSemEleDe(dateFrom, dateTo);
   // 17/12: as RPCs do Origem do recebido recusam mais de 400 dias ("Tudo"
-  // ou mais de 13 meses). Nem chama: a tela pede um periodo menor.
+  // ou mais de 13 meses). Aqui nao chama: o historico vai ano a ano, depois
+  // que o gestor confirma (ver "historico" abaixo).
   const periodoLongo = diasEntreStr(dateFrom, dateTo) > ORIGEM_MAX_DIAS;
   const [semEleEstado, setSemEleEstado] = useState<{
     chave: string;
@@ -435,35 +448,7 @@ const CollectorsSummary: React.FC<{
     setSemEleEstado({ chave: chaveSemEle, linhas: guardado?.valor ?? null, erro: null });
     // So a aba Por cobrador usa (tabela e cards); nas outras nao busca.
     if (aba !== "cobrador" || guardado?.fresco || periodoLongo) return;
-    buscarComCacheTela(chaveSemEle, async () => {
-      const { data, error } = await supabase.rpc("recebido_loja_por_cobrador", {
-        p_de: dateFrom,
-        p_ate: dateTo,
-      });
-      if (error) throw error;
-      return (data || []).map(
-        (r): LojaSemCobradorLinha => ({
-          cobradorId: r.cobrador_id,
-          documento: r.documento ?? "",
-          cliente: r.cliente ?? "",
-          lojas: r.lojas ?? "",
-          baseValor: Number(r.base_valor) || 0,
-          baseParcelas: Number(r.base_parcelas) || 0,
-          baseEmDia: Number(r.base_em_dia) || 0,
-          ultimaBaixa: String(r.ultima_baixa ?? "").slice(0, 10),
-          appValor: Number(r.app_valor) || 0,
-          atribuidoValor: Number(r.atribuido_valor) || 0,
-          baseJanela: Number(r.base_janela) || 0,
-          appJanela: Number(r.app_janela) || 0,
-          baseFaixas: {
-            1: Number(r.base_f1) || 0,
-            2: Number(r.base_f2) || 0,
-            3: Number(r.base_f3) || 0,
-            4: Number(r.base_f4) || 0,
-          },
-        }),
-      );
-    })
+    buscarSemEle(dateFrom, dateTo)
       .then((linhas) => {
         if (!cancelado) setSemEleEstado({ chave: chaveSemEle, linhas, erro: null });
       })
@@ -481,15 +466,14 @@ const CollectorsSummary: React.FC<{
     };
   }, [chaveSemEle, dateFrom, dateTo, aba, periodoLongo]);
   const semEleAtual = semEleEstado.chave === chaveSemEle ? semEleEstado : null;
-  const semEleMapa = useMemo(
+  const semEleMapaPeriodo = useMemo(
     () => (semEleAtual?.linhas ? semElePorCobrador(semEleAtual.linhas) : null),
     [semEleAtual?.linhas],
   );
   // Item 145 (16/12): o que conta para cada cobrador por faixa de atraso do
   // cliente no dia do pagamento (RPC recebido_faixas_por_cobrador). Base do
   // "Passou por ele" (so atrasados) e da expansao.
-  type LinhaFaixa = { cobradorId: string; faixa: number; valor: number };
-  const chaveFaixas = `recebidoFaixasPorCobrador|${dateFrom}|${dateTo}`;
+  const chaveFaixas = chaveFaixasDe(dateFrom, dateTo);
   const [faixasEstado, setFaixasEstado] = useState<{
     chave: string;
     linhas: LinhaFaixa[] | null;
@@ -502,20 +486,7 @@ const CollectorsSummary: React.FC<{
     const guardado = lerCacheTela<LinhaFaixa[]>(chaveFaixas);
     setFaixasEstado({ chave: chaveFaixas, linhas: guardado?.valor ?? null });
     if (aba !== "cobrador" || guardado?.fresco || periodoLongo) return;
-    buscarComCacheTela(chaveFaixas, async () => {
-      const { data, error } = await supabase.rpc(
-        "recebido_faixas_por_cobrador",
-        { p_de: dateFrom, p_ate: dateTo },
-      );
-      if (error) throw error;
-      return (data || []).map(
-        (r): LinhaFaixa => ({
-          cobradorId: r.cobrador_id,
-          faixa: Number(r.faixa),
-          valor: Number(r.valor) || 0,
-        }),
-      );
-    })
+    buscarFaixas(dateFrom, dateTo)
       .then((linhas) => {
         if (!cancelado) setFaixasEstado({ chave: chaveFaixas, linhas });
       })
@@ -530,7 +501,7 @@ const CollectorsSummary: React.FC<{
   }, [chaveFaixas, dateFrom, dateTo, aba, periodoLongo]);
   const faixasLinhas =
     faixasEstado.chave === chaveFaixas ? faixasEstado.linhas : null;
-  const contaFaixasMapa = useMemo(
+  const contaFaixasMapaPeriodo = useMemo(
     () => (faixasLinhas ? contaPorFaixa(faixasLinhas) : null),
     [faixasLinhas],
   );
@@ -620,7 +591,7 @@ const CollectorsSummary: React.FC<{
   // tudo o que entrou na faixa do cobrador, de qualquer cliente. So a tabela
   // Origem do recebido usa; a faixa pode ser a de hoje ou a do dia.
   const [modoFaixa, setModoFaixa] = useState<ModoFaixa>("hoje");
-  const chaveNaFaixa = `recebidoNaFaixa|${modoFaixa}|${dateFrom}|${dateTo}`;
+  const chaveNaFaixa = chaveNaFaixaDe(dateFrom, dateTo, modoFaixa);
   const [naFaixaEstado, setNaFaixaEstado] = useState<{
     chave: string;
     mapa: Map<string, RecebidoNaFaixa> | null;
@@ -638,19 +609,7 @@ const CollectorsSummary: React.FC<{
       erro: null,
     });
     if (guardado?.fresco) return;
-    buscarComCacheTela(chaveNaFaixa, async () => {
-      const { data, error } = await supabase.rpc(
-        "recebido_na_faixa_por_cobrador",
-        { p_de: dateFrom, p_ate: dateTo, p_modo: modoFaixa },
-      );
-      if (error) throw error;
-      return (data || []).map(
-        (r): [string, RecebidoNaFaixa] => [
-          r.cobrador_id,
-          recebidoNaFaixaDaLinha(r),
-        ],
-      );
-    })
+    buscarNaFaixa(dateFrom, dateTo, modoFaixa)
       .then((linhas) => {
         if (!cancelado)
           setNaFaixaEstado({
@@ -674,6 +633,116 @@ const CollectorsSummary: React.FC<{
   }, [chaveNaFaixa, dateFrom, dateTo, modoFaixa, aba, verOrigem, periodoLongo]);
   const naFaixaAtual =
     naFaixaEstado.chave === chaveNaFaixa ? naFaixaEstado : null;
+
+  // 17/12: "Tudo" ou mais de 13 meses. As RPCs aceitam ate 400 dias, entao o
+  // historico e consultado ano a ano (services/origemRecebido), so depois
+  // que o gestor confirma (pode levar uns segundos). A decisao vale para o
+  // periodo; mudar a faixa (hoje/dia) com o periodo ja confirmado busca
+  // direto. Os anos ja consultados ficam no cache de tela.
+  const chavePeriodoLongo = `${dateFrom}|${dateTo}`;
+  const [decisaoHistorico, setDecisaoHistorico] = useState<
+    Record<string, "sim" | "nao">
+  >({});
+  const decisaoAtual = decisaoHistorico[chavePeriodoLongo];
+  const decidirHistorico = (d: "sim" | "nao") =>
+    setDecisaoHistorico((prev) => ({ ...prev, [chavePeriodoLongo]: d }));
+  const [tentativaHistorico, setTentativaHistorico] = useState(0);
+  const chaveHistorico = `${chavePeriodoLongo}|${modoFaixa}`;
+  const [historico, setHistorico] = useState<{
+    chave: string;
+    status: "carregando" | "pronto" | "erro" | "vazio";
+    feitos: number;
+    total: number;
+    anoAtual: number | null;
+    de: string | null;
+    dados: HistoricoOrigem | null;
+    erro: string | null;
+  } | null>(null);
+  const buscarHistoricoAgora =
+    periodoLongo && aba === "cobrador" && verOrigem && decisaoAtual === "sim";
+  useEffect(() => {
+    if (!buscarHistoricoAgora) return;
+    let cancelado = false;
+    const base = {
+      chave: chaveHistorico,
+      feitos: 0,
+      total: 0,
+      anoAtual: null,
+      de: null,
+      dados: null,
+      erro: null,
+    };
+    setHistorico({ ...base, status: "carregando" });
+    (async () => {
+      const periodo = await periodoDoHistorico(dateFrom, dateTo);
+      if (cancelado) return;
+      if (!periodo) {
+        setHistorico({ ...base, status: "vazio" });
+        return;
+      }
+      const pedacos = pedacosPorAno(periodo.de, periodo.ate);
+      const dados = await buscarHistoricoPorAno(
+        pedacos,
+        modoFaixa,
+        (feitos, atual) => {
+          if (!cancelado)
+            setHistorico({
+              ...base,
+              status: "carregando",
+              feitos,
+              total: pedacos.length,
+              anoAtual: atual?.ano ?? null,
+              de: periodo.de,
+            });
+        },
+        () => cancelado,
+      );
+      if (cancelado || !dados) return;
+      setHistorico({
+        ...base,
+        status: "pronto",
+        feitos: pedacos.length,
+        total: pedacos.length,
+        de: periodo.de,
+        dados,
+      });
+    })().catch((error) => {
+      console.error("Erro ao buscar o histórico do recebido:", error);
+      if (!cancelado)
+        setHistorico((h) => ({
+          ...(h ?? base),
+          chave: chaveHistorico,
+          status: "erro",
+          dados: null,
+          erro: error?.message ?? "erro desconhecido",
+        }));
+    });
+    return () => {
+      cancelado = true;
+    };
+  }, [
+    buscarHistoricoAgora,
+    chaveHistorico,
+    dateFrom,
+    dateTo,
+    modoFaixa,
+    tentativaHistorico,
+  ]);
+  const historicoAtual =
+    periodoLongo && historico?.chave === chaveHistorico ? historico : null;
+  const historicoDados =
+    historicoAtual?.status === "pronto" ? historicoAtual.dados : null;
+  // Daqui para baixo, o periodo normal ou o historico juntado.
+  const semEleMapa = periodoLongo
+    ? (historicoDados?.semEle ?? null)
+    : semEleMapaPeriodo;
+  const contaFaixasHistorico = useMemo(
+    () => (historicoDados ? contaPorFaixa(historicoDados.faixas) : null),
+    [historicoDados],
+  );
+  const contaFaixasMapa = periodoLongo
+    ? contaFaixasHistorico
+    : contaFaixasMapaPeriodo;
   const nomePorIdOrigem = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
     [users],
@@ -1939,8 +2008,28 @@ const CollectorsSummary: React.FC<{
               contaFaixas={contaFaixasMapa}
               erro={semEleAtual?.erro ?? null}
               periodoLongo={periodoLongo}
-              naFaixa={naFaixaAtual?.mapa ?? null}
-              naFaixaErro={naFaixaAtual?.erro ?? null}
+              historico={
+                periodoLongo
+                  ? {
+                      decisao: decisaoAtual ?? null,
+                      status: historicoAtual?.status ?? null,
+                      feitos: historicoAtual?.feitos ?? 0,
+                      total: historicoAtual?.total ?? 0,
+                      anoAtual: historicoAtual?.anoAtual ?? null,
+                      de: historicoAtual?.de ?? null,
+                      erro: historicoAtual?.erro ?? null,
+                      onDecidir: decidirHistorico,
+                      onTentarDeNovo: () =>
+                        setTentativaHistorico((t) => t + 1),
+                    }
+                  : null
+              }
+              naFaixa={
+                periodoLongo
+                  ? (historicoDados?.naFaixa ?? null)
+                  : (naFaixaAtual?.mapa ?? null)
+              }
+              naFaixaErro={periodoLongo ? null : (naFaixaAtual?.erro ?? null)}
               modoFaixa={modoFaixa}
               onModoFaixa={setModoFaixa}
               nomePorId={nomePorIdOrigem}

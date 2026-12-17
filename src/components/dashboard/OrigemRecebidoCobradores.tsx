@@ -1,5 +1,13 @@
 import React, { Fragment, useMemo, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, Info } from "lucide-react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  History,
+  Info,
+  Loader2,
+} from "lucide-react";
+import { ModalAlerta } from "./SimulacaoNaoMudam";
 import SortTh from "../common/SortTh";
 import { formatCurrency, formatValorCurto } from "../../utils/formatters";
 import { USER_TYPE_LABELS } from "../../config/profiles";
@@ -19,7 +27,6 @@ import {
   somaAtrasado,
 } from "../../filters/origemRecebido";
 import { nomeCurtoLoja } from "../../config/lojas";
-import { ORIGEM_MAX_DIAS } from "../../filters/periodo";
 import { FAIXA_ACORDO, FAIXA_OUTROS } from "../../filters/metasCobranca";
 
 // Item 145: "De onde veio o recebido", uma linha por cobrador.
@@ -31,6 +38,140 @@ import { FAIXA_ACORDO, FAIXA_OUTROS } from "../../filters/metasCobranca";
 // do cobrador, os dois lados por faixa de atraso no dia do pagamento (nao no
 // inicio do periodo, como nas metas). "Passou por ele" conta so dinheiro de cliente
 // atrasado (decisao do usuario: em dia nao e trabalho de cobranca).
+
+/** "Tudo" / mais de 13 meses: historico consultado ano a ano. */
+export interface HistoricoOrigemTela {
+  /** null = ainda nao perguntou (abre o modal). */
+  decisao: "sim" | "nao" | null;
+  status: "carregando" | "pronto" | "erro" | "vazio" | null;
+  feitos: number;
+  total: number;
+  anoAtual: number | null;
+  /** Primeiro dia consultado (YYYY-MM-DD). */
+  de: string | null;
+  erro: string | null;
+  onDecidir: (d: "sim" | "nao") => void;
+  onTentarDeNovo: () => void;
+}
+
+const dataBr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`;
+
+/** Aviso/andamento do historico, no lugar do aviso de periodo longo. */
+const AvisoHistorico: React.FC<{ h: HistoricoOrigemTela; modo: ModoFaixa }> = ({
+  h,
+  modo,
+}) => {
+  if (h.decisao === null) {
+    return (
+      <ModalAlerta
+        titulo="Consultar o histórico inteiro?"
+        confirmar="Consultar"
+        onConfirmar={() => h.onDecidir("sim")}
+        onFechar={() => h.onDecidir("nao")}
+      >
+        <div className="space-y-2 text-sm text-gray-700 dark:text-dark-text">
+          <p>
+            Esse período é grande. Para não travar, o sistema consulta{" "}
+            <strong>um ano de cada vez</strong> e mostra tudo junto no fim.
+          </p>
+          <p>
+            Pode levar <strong>de 15 a 30 segundos</strong>. Você acompanha
+            o andamento e pode cancelar quando quiser.
+          </p>
+          <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+            Vale para Pagou na loja sem ele, % cobrado por ele e Recebido na
+            faixa dele. As outras colunas já aparecem normalmente.
+          </p>
+        </div>
+      </ModalAlerta>
+    );
+  }
+  if (h.decisao === "nao") {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <span className="flex-1">
+          Período longo: <strong>Pagou na loja sem ele</strong>,{" "}
+          <strong>% cobrado por ele</strong> e{" "}
+          <strong>Recebido na faixa dele</strong> precisam de uma consulta
+          ano a ano (15 a 30 segundos).
+        </span>
+        <button
+          type="button"
+          onClick={() => h.onDecidir("sim")}
+          className="rounded-md bg-amber-600 px-2.5 py-1 font-semibold text-white hover:bg-amber-700"
+        >
+          Consultar histórico
+        </button>
+      </div>
+    );
+  }
+  if (h.status === "erro") {
+    return (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 px-3 py-2 text-xs text-red-700 dark:text-red-300">
+        <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+        <span className="flex-1">
+          A consulta parou
+          {h.anoAtual ? ` em ${h.anoAtual}` : ""}: {h.erro}. Os anos que já
+          vieram estão guardados.
+        </span>
+        <button
+          type="button"
+          onClick={h.onTentarDeNovo}
+          className="rounded-md bg-red-600 px-2.5 py-1 font-semibold text-white hover:bg-red-700"
+        >
+          Tentar de novo
+        </button>
+      </div>
+    );
+  }
+  if (h.status === "vazio") {
+    return (
+      <div className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-2 text-xs text-gray-500">
+        Nenhum recebimento no período.
+      </div>
+    );
+  }
+  if (h.status === "pronto") {
+    return (
+      <div className="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
+        <History className="h-3.5 w-3.5" />
+        Histórico completo
+        {h.de ? ` desde ${dataBr(h.de)}` : ""}, consultado ano a ano.
+        {modo === "dia" &&
+          " Em “Como era no dia”, antes de existir faixa cadastrada o dinheiro não conta para ninguém."}
+      </div>
+    );
+  }
+  // Carregando (inclusive antes do primeiro ano responder).
+  const pct = h.total > 0 ? (h.feitos / h.total) * 100 : 0;
+  return (
+    <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 px-3 py-2 text-xs text-blue-800 dark:text-blue-300">
+      <div className="flex items-center gap-2">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
+        <span className="flex-1 font-semibold">
+          Carregando o histórico
+          {h.anoAtual
+            ? `… ${h.anoAtual} (${Math.min(h.feitos + 1, h.total)} de ${h.total})`
+            : "…"}
+        </span>
+        <button
+          type="button"
+          onClick={() => h.onDecidir("nao")}
+          className="rounded-md px-2 py-0.5 font-semibold text-blue-700 hover:bg-blue-100 dark:text-blue-300 dark:hover:bg-blue-900/40"
+        >
+          Cancelar
+        </button>
+      </div>
+      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-blue-100 dark:bg-blue-900/40">
+        <div
+          className="h-full rounded-full bg-blue-600 transition-all duration-500"
+          style={{ width: `${Math.max(pct, 4)}%` }}
+        />
+      </div>
+    </div>
+  );
+};
 
 export interface OrigemCobradorLinha {
   id: string;
@@ -337,8 +478,9 @@ const OrigemRecebidoCobradores: React.FC<{
   /** Periodo (YYYY-MM-DD), para a lista de pagamentos. */
   de: string;
   ate: string;
-  /** Periodo acima do teto das RPCs (ex.: "Tudo"): nada foi buscado. */
+  /** Periodo acima do teto das RPCs (ex.: "Tudo"): vai ano a ano. */
   periodoLongo?: boolean;
+  historico?: HistoricoOrigemTela | null;
   /** Recebido na faixa de cada cobrador (null = carregando). */
   naFaixa: Map<string, RecebidoNaFaixa> | null;
   naFaixaErro?: string | null;
@@ -354,15 +496,23 @@ const OrigemRecebidoCobradores: React.FC<{
   de,
   ate,
   periodoLongo = false,
+  historico = null,
   naFaixa,
   naFaixaErro = null,
   modoFaixa,
   onModoFaixa,
   nomePorId,
 }) => {
-  // Periodo longo: as colunas que dependem do banco ficam em "—" com aviso
+  // Periodo longo: enquanto o historico nao chega, as colunas que dependem do
+  // banco ficam em "…" (carregando) ou "—" (nao consultado), com aviso
   // proprio (nao e falha).
-  const erro = periodoLongo ? "periodo" : erroRpc;
+  const historicoCarregando =
+    periodoLongo &&
+    historico?.decisao === "sim" &&
+    (historico.status === null || historico.status === "carregando");
+  const bloqueado =
+    periodoLongo && !historicoCarregando && historico?.status !== "pronto";
+  const erro = bloqueado ? "periodo" : periodoLongo ? null : erroRpc;
   const [lista, setLista] = useState<{
     id: string;
     nome: string;
@@ -381,8 +531,8 @@ const OrigemRecebidoCobradores: React.FC<{
   const alternar = (id: string) => setAberto((a) => (a === id ? null : id));
 
   const semEleCarregando = semEle === null && !erro;
-  const faixasCarregando = contaFaixas === null && !periodoLongo;
-  const naFaixaIndisponivel = periodoLongo || !!naFaixaErro;
+  const faixasCarregando = contaFaixas === null && !bloqueado;
+  const naFaixaIndisponivel = bloqueado || !!naFaixaErro;
   const naFaixaCarregando = naFaixa === null && !naFaixaIndisponivel;
   /** O % precisa das duas faixas (conta e sem ele). */
   const pctCarregando = semEleCarregando || faixasCarregando;
@@ -541,17 +691,8 @@ const OrigemRecebidoCobradores: React.FC<{
         </div>
       )}
 
-      {periodoLongo && (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-900/20 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>
-            Período longo demais para{" "}
-            <strong>Pagou na loja sem ele</strong>,{" "}
-            <strong>% cobrado por ele</strong> e{" "}
-            <strong>Recebido na faixa dele</strong>. Escolha um período de
-            até 13 meses ({ORIGEM_MAX_DIAS} dias).
-          </span>
-        </div>
+      {periodoLongo && historico && (
+        <AvisoHistorico h={historico} modo={modoFaixa} />
       )}
 
       {erro && !periodoLongo && (
@@ -821,9 +962,9 @@ const OrigemRecebidoCobradores: React.FC<{
                     <tr className="border-b border-gray-200 dark:border-dark-border bg-blue-50/40 dark:bg-blue-900/10">
                       <td />
                       <td colSpan={8} className="px-3 pb-4 pt-2">
-                        {periodoLongo ? (
+                        {bloqueado ? (
                           <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                            Escolha um período de até 13 meses para ver por
+                            Consulte o histórico (aviso acima) para ver por
                             faixa de atraso.
                           </div>
                         ) : (
