@@ -1482,7 +1482,7 @@ export const CollectionTable = React.forwardRef<
                                 )}
                                 {perda > 0.01 && (
                                   <span
-                                    title="Baixado no Caixa Geral do Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
+                                    title="Baixado no Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
                                     className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 dark:bg-amber-900/20 text-amber-800 dark:text-amber-400 border border-amber-300"
                                   >
                                     Perda {formatCurrency(perda)}

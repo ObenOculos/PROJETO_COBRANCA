@@ -25,7 +25,8 @@ Baixa "dinheiro" na conta CAIXA GERAL (2026-11-30) e conta de acerto, nao
 dinheiro: as classificadas como perda/renegociado em
 ciclone_baixas_classificadas seguem a mesma regra. Ver CONTA_CAIXA_GERAL.
 Acordo refeito na outra empresa (2026-12-04) e reconhecido sozinho -- ver
-QUERY_RENEGOCIADO_OUTRA_EMPRESA.
+QUERY_RENEGOCIADO_OUTRA_EMPRESA. Forma PERCAS / PREJUIZO (99, 2026-12-18) e
+perda, nao dinheiro -- ver FORMA_PERDA.
 
 Pagamento do app nunca regride (2026-11-18, caso real cliente Ciclone
 100116): o cobrador pode registrar um pagamento no app antes do Ciclone ter a
@@ -230,6 +231,20 @@ FORMA_DESCONTO = 14
 # 20261130000005): perda -> desconto; renegociado -> como a forma 100.
 # Baixa nao classificada segue como recebido.
 CONTA_CAIXA_GERAL = "110101000001"
+# Forma PERCAS / PREJUIZO (2026-12-18, item 63 / pergunta 7 ao financeiro):
+# baixa de divida que a empresa deu como perdida (contas "PROVISAO PARA
+# PERDAS" 330103000014 e "( - ) PERDIDAS" 110205000001; observacoes do tipo
+# "autorizado pelo diretor baixa como prejuizo", "Correios perdeu
+# mercadoria"). Ate aqui contava como recebido: 14 baixas ativas, R$ 44,7 mil,
+# parte na carteira de cobradores. Agora vale como a perda do CAIXA GERAL:
+# vai para `desconto` e `valor_perda` (etiqueta "Baixado como perda"; a
+# inadimplencia conta como nao paga). Diferente do CAIXA GERAL, nao precisa
+# de classificacao: toda baixa 99 e perda por padrao. A classificacao manual
+# em ciclone_baixas_classificadas vale tambem aqui e manda mais:
+# "renegociado" (perda usada como atalho de acordo refeito na outra empresa,
+# como a baixa 1-7501 de 14/12) ou "dinheiro" (se um dia for dinheiro de
+# verdade).
+FORMA_PERDA = 99
 # Acordo refeito na outra empresa (2026-12-04, item 116 do PROGRESSO): a
 # Focco 01 nao gera mais titulos, e a StormSystem orientou o financeiro a
 # (1) baixar o original na Focco 01 em DINHEIRO no CAIXA GERAL, (2) criar na
@@ -338,7 +353,7 @@ WITH avulsos AS (
 formas AS (
     SELECT pgemp_codigo, pgfll_codigo, fncrb_numerobaixa,
            SUM(fnbfp_valor) AS total,
-           bool_or(fnfpt_codigo IN (%(forma_renegociacao)s, %(forma_desconto)s)) AS sem_dinheiro,
+           bool_or(fnfpt_codigo IN (%(forma_renegociacao)s, %(forma_desconto)s, %(forma_perda)s)) AS sem_dinheiro,
            bool_and(fnfpt_codigo = %(forma_dinheiro)s
                     AND ctplc_codigoexpandido = %(conta_caixa_geral)s) AS caixa_geral
     FROM fn_crbaixaformapagamento
@@ -416,6 +431,9 @@ WITH f AS (
             WHERE bfp.fnfpt_codigo NOT IN (%(forma_renegociacao)s, %(forma_desconto)s)
               AND NOT (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
                        AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(sem_dinheiro)s::text[]))
+              -- PERCAS so e dinheiro se classificada a mao como dinheiro.
+              AND NOT (bfp.fnfpt_codigo = %(forma_perda)s
+                       AND NOT (bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_dinheiro)s::text[])))
         ), 0) AS dinheiro,
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (WHERE bfp.fnfpt_codigo = %(forma_cheque)s), 0) AS cheque
     FROM fn_crbaixa b
@@ -472,19 +490,27 @@ WITH formas_por_baixa AS (
         -- a parte no CAIXA GERAL vale como a forma equivalente.
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
             WHERE bfp.fnfpt_codigo = %(forma_renegociacao)s
-               OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+               OR ((bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                    OR bfp.fnfpt_codigo = %(forma_perda)s)
                    AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_renegociado)s::text[]))
         ), 0) AS renegociacao,
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
             WHERE bfp.fnfpt_codigo = %(forma_desconto)s
                OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
                    AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
+               OR (bfp.fnfpt_codigo = %(forma_perda)s
+                   AND NOT (bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa
+                            = ANY(%(baixas_renegociado)s::text[] || %(baixas_dinheiro)s::text[])))
         ), 0) AS desconto,
-        -- So a perda do CAIXA GERAL (ja dentro de `desconto`): vira
-        -- BANCO_DADOS.valor_perda, a etiqueta "Baixado como perda" na tela.
+        -- A perda (CAIXA GERAL classificada ou forma PERCAS), ja dentro de
+        -- `desconto`: vira BANCO_DADOS.valor_perda, a etiqueta "Baixado como
+        -- perda" na tela.
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
-            WHERE bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
-              AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[])
+            WHERE (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                   AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
+               OR (bfp.fnfpt_codigo = %(forma_perda)s
+                   AND NOT (bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa
+                            = ANY(%(baixas_renegociado)s::text[] || %(baixas_dinheiro)s::text[])))
         ), 0) AS perda,
         -- Cheque pre-datado (item 139): o financeiro baixa um a um na data do
         -- cheque. Ate essa data nao e dinheiro: vai para valor_em_cheque.
@@ -811,6 +837,7 @@ def marcar_entradas_outra_empresa(conn, linhas_erp: list[dict], baixas_classific
             "tipos": list(TIPOS_ENTRADA_AVULSA),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
+            "forma_perda": FORMA_PERDA,
             "forma_dinheiro": FORMA_DINHEIRO,
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
         })
@@ -839,8 +866,10 @@ def extrair_titulos(conn, baixas_classificadas: dict, cheque_corte: date, limit:
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "forma_perda": FORMA_PERDA,
             "baixas_perda": baixas_classificadas["perda"],
             "baixas_renegociado": baixas_classificadas["renegociado"],
+            "baixas_dinheiro": baixas_classificadas["dinheiro"],
             "forma_cheque": FORMA_CHEQUE,
             # Baixa em cheque com data depois desta = cheque a compensar.
             "cheque_corte": cheque_corte,
@@ -879,6 +908,8 @@ def anexar_partes(conn, linhas_erp: list[dict], baixas_classificadas: dict, devo
             "forma_cheque": FORMA_CHEQUE,
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
             "sem_dinheiro": baixas_classificadas["perda"] + baixas_classificadas["renegociado"],
+            "forma_perda": FORMA_PERDA,
+            "baixas_dinheiro": baixas_classificadas["dinheiro"],
             "cheque_desde": CHEQUE_INDIVIDUAL_DESDE,
             "devolvidos": sorted(devolvidos),
         })
@@ -1564,6 +1595,14 @@ def proteger_e_filtrar_alteradas(
                 for col in COLUNAS_PROTEGIDAS:
                     if col in linha_final:
                         linha_final[col] = atual.get(col)
+                # valor_perda e parte do desconto: com o desconto do app
+                # mantido, a perda nao pode passar dele (caso 18/12: parcela
+                # com entrada de acordo lancada no app e baixa PERCAS no
+                # Ciclone ficava com recebido cheio E perda cheia).
+                if linha_final.get("valor_perda") is not None:
+                    teto = como_decimal(linha_final.get("desconto"))
+                    if como_decimal(linha_final["valor_perda"]) > teto:
+                        linha_final["valor_perda"] = float(teto) if teto > 0 else None
         if atual is None or any(
             _normalizar(linha_final[c]) != _normalizar(atual.get(c)) for c in colunas
         ):
@@ -1742,7 +1781,7 @@ def main() -> None:
     )
     perdas = [t.banco_dados["valor_perda"] for t in transformadas if t.banco_dados.get("valor_perda")]
     logger.info(
-        "Baixado como perda (Caixa Geral): %d titulos, %.2f", len(perdas), sum(perdas)
+        "Baixado como perda (Caixa Geral + PERCAS): %d titulos, %.2f", len(perdas), sum(perdas)
     )
     cheques = [t.banco_dados["valor_em_cheque"] for t in transformadas if t.banco_dados.get("valor_em_cheque")]
     logger.info("Em cheque, a compensar: %d titulos, %.2f", len(cheques), sum(cheques))

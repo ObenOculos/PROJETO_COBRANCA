@@ -252,7 +252,7 @@ const StatusBadge: React.FC<{
 const perdaDaParcela = valorPerda;
 
 const TEXTO_PERDA =
-  "Baixado no Caixa Geral do Ciclone como perda: o título saiu da cobrança, mas o dinheiro não entrou.";
+  "Baixado no Ciclone como perda: o título saiu da cobrança, mas o dinheiro não entrou.";
 
 const EtiquetaPerda: React.FC<{ valor?: number }> = ({ valor }) => (
   <span

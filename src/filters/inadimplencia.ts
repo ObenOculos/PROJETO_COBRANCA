@@ -23,8 +23,8 @@
 //   carteira (Vencido x A vencer, composicaoCarteira) nao muda: o titulo
 //   saiu da cobranca. Mesma regra nas RPCs (migration 20261201000001).
 // - Cancelados/agrupados/renegociados ja chegam fora (isForaDaCobranca).
-// - Pendente (item 63): a forma PERCAS (99) do Ciclone ainda conta como
-//   recebida; quando entrar, cai em valor_perda e vale a mesma regra.
+// - A forma PERCAS / PREJUIZO (99) do Ciclone tambem cai em valor_perda
+//   desde 18/12/2026 (item 63): mesma regra da perda do Caixa Geral.
 
 import { Collection } from "../types";
 import { calculateOverdueDays } from "../utils/formatters";

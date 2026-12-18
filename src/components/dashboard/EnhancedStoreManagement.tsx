@@ -827,7 +827,7 @@ const EnhancedStoreManagement: React.FC = () => {
                       {store.perdaAmount > 0.01 && (
                         <div
                           className="flex items-center justify-between gap-1.5 min-w-0"
-                          title="Baixado no Caixa Geral do Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
+                          title="Baixado no Ciclone como perda: saiu da cobrança, mas o dinheiro não entrou"
                         >
                           <span className="flex items-center gap-1 min-w-0 text-gray-500 dark:text-dark-text-secondary">
                             <span className="h-1.5 w-1.5 rounded-full shrink-0 bg-amber-500" />
