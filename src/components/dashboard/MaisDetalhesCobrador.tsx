@@ -31,8 +31,8 @@ export const MaisDetalhesCobrador: React.FC<{
     aria-expanded={aberto}
     title={
       aberto
-        ? "Esconder Recuperação, Previsão, Capacidade e Carteira automática"
-        : "Ver Recuperação, Previsão, Capacidade e Carteira automática"
+        ? "Esconder Metas contra o atraso, Recuperação, Previsão, Capacidade e Carteira automática"
+        : "Ver Metas contra o atraso, Recuperação, Previsão, Capacidade e Carteira automática"
     }
     className="flex w-full items-center gap-3 rounded-xl border border-gray-200 bg-white px-3 py-2 text-left text-xs hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-400 dark:border-dark-border dark:bg-dark-bg-secondary dark:hover:bg-dark-bg"
   >

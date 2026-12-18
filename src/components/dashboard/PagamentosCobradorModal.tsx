@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import * as XLSX from "xlsx";
-import { Download, Search, X } from "lucide-react";
+import { Download, Loader2, Search, X } from "lucide-react";
 import { supabase } from "../../lib/supabase";
 import SortTh from "../common/SortTh";
 import {
+  formatCpfCnpj,
   formatCurrency,
   formatDate,
   formatValorCurto,
 } from "../../utils/formatters";
+import { useFichaCliente } from "../../hooks/useFichaCliente";
 import {
   COR_FAIXA_RECEBIMENTO,
   DICA_FAIXA_RECEBIMENTO,
@@ -144,13 +146,16 @@ const PagamentosCobradorModal: React.FC<{
   const [chave, setChave] = useState<Chave>("valor");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
 
+  // Clique no nome abre a Ficha do cliente (pelo CPF/CNPJ).
+  const fichaCliente = useFichaCliente({ incluirQuitados: true });
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !fichaCliente.ficha) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onClose, fichaCliente.ficha]);
 
   useEffect(() => {
     let cancelado = false;
@@ -448,6 +453,10 @@ const PagamentosCobradorModal: React.FC<{
   const pctCob =
     totalGeral > 0 ? (Math.max(totalCobranca, 0) / totalGeral) * 100 : 0;
 
+  // Ficha aberta: a lista some (um modal por vez) e volta ao fechar, com os
+  // filtros como estavam.
+  if (fichaCliente.ficha) return fichaCliente.ficha;
+
   return createPortal(
     <div
       role="dialog"
@@ -738,14 +747,41 @@ const PagamentosCobradorModal: React.FC<{
                           className="border-b border-gray-100 dark:border-dark-border even:bg-gray-50 dark:even:bg-dark-bg"
                         >
                           <td className="px-3 py-2">
-                            <div className="font-semibold text-gray-900 dark:text-dark-text">
-                              {p.cliente}
-                            </div>
-                            {p.loja && (
+                            {p.documento ? (
+                              <button
+                                type="button"
+                                onClick={() => fichaCliente.abrir(p.documento)}
+                                disabled={!!fichaCliente.pendente}
+                                className="text-left font-semibold text-blue-700 hover:underline disabled:opacity-60 dark:text-blue-400"
+                                title="Abrir a ficha do cliente"
+                              >
+                                {p.cliente}
+                                {fichaCliente.pendente === p.documento && (
+                                  <Loader2 className="ml-1 inline h-3 w-3 animate-spin text-gray-400" />
+                                )}
+                              </button>
+                            ) : (
+                              <div className="font-semibold text-gray-900 dark:text-dark-text">
+                                {p.cliente}
+                              </div>
+                            )}
+                            {(p.documento || p.loja) && (
                               <div className="text-[11px] text-gray-400">
+                                {p.documento && (
+                                  <span className="tabular-nums">
+                                    {formatCpfCnpj(p.documento)}
+                                  </span>
+                                )}
+                                {p.documento && p.loja && " · "}
                                 {p.loja}
                               </div>
                             )}
+                            {fichaCliente.falhou === p.documento &&
+                              p.documento && (
+                                <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                                  Não foi possível abrir a ficha.
+                                </div>
+                              )}
                           </td>
                           <td className="px-3 py-2 whitespace-nowrap tabular-nums text-gray-700 dark:text-dark-text">
                             {formatDate(p.dia)}

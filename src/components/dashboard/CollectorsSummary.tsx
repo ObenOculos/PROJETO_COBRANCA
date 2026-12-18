@@ -1730,8 +1730,9 @@ const CollectorsSummary: React.FC<{
 
   const [expandedVaoSair, setExpandedVaoSair] = useState<string | null>(null);
 
-  // Card de cada cobrador: 4 cards a vista, o resto atras de "Mais detalhes"
-  // (17/12). Os avisos dos cards escondidos aparecem na barra fechada.
+  // Card de cada cobrador: 3 cards a vista (Carteira, Recebido, Clientes), o
+  // resto atras de "Mais detalhes" (17/12; Metas contra o atraso tambem foi
+  // para dentro). Os avisos dos cards escondidos aparecem na barra fechada.
   const detalhes = useDetalhesAbertos();
   const avisosEscondidos = (
     id: string,
@@ -2221,23 +2222,6 @@ const CollectorsSummary: React.FC<{
                         ehExterno(row.type),
                       )}
                     />
-                    {metasAtraso.dados &&
-                      equipeRefMetas &&
-                      (() => {
-                        const n = numerosDe(metasAtraso.dados, row.id);
-                        return temMetasAtraso(n) ? (
-                          <div className="sm:col-span-2">
-                            <CardMetasAtraso
-                              cobrador={n}
-                              equipeRef={equipeRefMetas}
-                              mes={rotuloMes(`${mesMeta}-01`)}
-                              mesMeta={mesMeta}
-                              hoje={today}
-                              inad={row.resumo.inadimplencia}
-                            />
-                          </div>
-                        ) : null;
-                      })()}
                     <div className="sm:col-span-2">
                       <CardClientes
                         r={row.resumo}
@@ -2271,6 +2255,23 @@ const CollectorsSummary: React.FC<{
                     </div>
                     {detalhes.abertos.has(row.id) && (
                       <>
+                    {metasAtraso.dados &&
+                      equipeRefMetas &&
+                      (() => {
+                        const n = numerosDe(metasAtraso.dados, row.id);
+                        return temMetasAtraso(n) ? (
+                          <div className="sm:col-span-2">
+                            <CardMetasAtraso
+                              cobrador={n}
+                              equipeRef={equipeRefMetas}
+                              mes={rotuloMes(`${mesMeta}-01`)}
+                              mesMeta={mesMeta}
+                              hoje={today}
+                              inad={row.resumo.inadimplencia}
+                            />
+                          </div>
+                        ) : null;
+                      })()}
                     <CardRecuperacao r={row.resumo} />
                     <CardPrevisao r={row.resumo} />
                     <div className="sm:col-span-2">
