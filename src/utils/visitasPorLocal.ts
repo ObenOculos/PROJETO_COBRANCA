@@ -70,9 +70,18 @@ export interface LocalDoDia {
   chave: string;
   nome: string;
   clientes: number;
+  /** Soma do vencido dos clientes do lugar (cada cliente uma vez); 0
+   * quando a visita nao traz `vencido`. */
+  vencido: number;
 }
 
-type VisitaComLocal = { clientDocument: string; local: LocalVisita };
+/** `vencido`: divida vencida de hoje do cliente (18/12, soma por
+ * cidade/bairro nas pilulas da agenda). */
+type VisitaComLocal = {
+  clientDocument: string;
+  local: LocalVisita;
+  vencido?: number;
+};
 
 /** Clientes (distintos) por lugar, do que tem mais para o que tem menos. */
 const contarClientes = (
@@ -80,19 +89,33 @@ const contarClientes = (
   lugar: (local: LocalVisita) => string,
   semNome: string,
 ): LocalDoDia[] => {
-  const porLugar = new Map<string, { nome: string; docs: Set<string> }>();
-  visitas.forEach(({ clientDocument, local }) => {
+  const porLugar = new Map<
+    string,
+    { nome: string; docs: Set<string>; vencido: number }
+  >();
+  visitas.forEach(({ clientDocument, local, vencido }) => {
     const chave = chaveMunicipio(lugar(local));
-    const atual = porLugar.get(chave);
-    if (atual) atual.docs.add(clientDocument);
-    else
-      porLugar.set(chave, {
+    let atual = porLugar.get(chave);
+    if (!atual) {
+      atual = {
         nome: chave ? lugar(local).trim() : semNome,
-        docs: new Set([clientDocument]),
-      });
+        docs: new Set(),
+        vencido: 0,
+      };
+      porLugar.set(chave, atual);
+    }
+    // Cliente com duas visitas no mesmo lugar: a divida conta uma vez so.
+    if (atual.docs.has(clientDocument)) return;
+    atual.docs.add(clientDocument);
+    atual.vencido += vencido ?? 0;
   });
   return [...porLugar]
-    .map(([chave, { nome, docs }]) => ({ chave, nome, clientes: docs.size }))
+    .map(([chave, { nome, docs, vencido }]) => ({
+      chave,
+      nome,
+      clientes: docs.size,
+      vencido: Math.round(vencido * 100) / 100,
+    }))
     .sort(
       (a, b) => b.clientes - a.clientes || a.nome.localeCompare(b.nome, "pt-BR"),
     );

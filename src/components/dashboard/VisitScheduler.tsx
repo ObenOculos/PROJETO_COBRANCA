@@ -57,6 +57,7 @@ import {
   hasOpenBalance,
 } from "../../filters/clientStatus";
 import { SaldoAberto } from "../common/SaldoAberto";
+import { encargoCliente } from "../../filters/encargos";
 import { documentoCombina } from "../../filters/documento";
 import {
   VISIT_OUTCOMES,
@@ -974,6 +975,15 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           // Saldo de hoje; null = cliente fora da memoria (quitado, outra
           // carteira), ai vale o valor congelado no agendamento.
           saldo,
+          // Soma por cidade/bairro nas pilulas (18/12).
+          vencido: saldo?.vencido ?? 0,
+          // Multa e juros de hoje sobre o vencido (18/12: o card mostrava so
+          // o vencido e o cobrador cobrava sem os juros). Mesma conta da
+          // Minha Carteira (filters/encargos).
+          encargo:
+            group && saldo && saldo.vencido > 0.01
+              ? encargoCliente(group, acordoAtivoOverdueMap)
+              : null,
           parcelasVencidas: group
             ? clientOverdueInstallmentCount(group, acordoAtivoOverdueMap)
             : 0,
@@ -2693,11 +2703,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             setCurrentPage(1);
                           }}
                           aria-pressed={ativa}
-                          title={
+                          title={`${c.clientes} ${c.clientes === 1 ? "cliente" : "clientes"} em ${c.nome}, ${formatCurrency(c.vencido)} vencido (sem juros). ${
                             ativa
-                              ? "Mostrar todas as cidades"
-                              : `Ver só ${c.nome}`
-                          }
+                              ? "Toque para mostrar todas as cidades."
+                              : `Toque para ver só ${c.nome}.`
+                          }`}
                           className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-sm transition-colors ${
                             ativa
                               ? "bg-blue-600 border-blue-600 text-white"
@@ -2707,6 +2717,18 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           <span className="font-bold">{c.clientes}</span>
                           <span aria-hidden="true">·</span>
                           <span>{c.nome}</span>
+                          {/* Divida vencida da cidade (18/12) */}
+                          {c.vencido > 0.01 && (
+                            <span
+                              className={`font-semibold whitespace-nowrap ${
+                                ativa
+                                  ? "text-white"
+                                  : "text-red-600 dark:text-red-400"
+                              }`}
+                            >
+                              {formatCurrency(c.vencido, false)}
+                            </span>
+                          )}
                           {ativa && <X className="h-4 w-4" />}
                         </button>
                       );
@@ -2732,11 +2754,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             setCurrentPage(1);
                           }}
                           aria-pressed={ativo}
-                          title={
+                          title={`${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"} em ${b.nome}, ${formatCurrency(b.vencido)} vencido (sem juros). ${
                             ativo
-                              ? "Mostrar todos os bairros"
-                              : `Ver só ${b.nome}`
-                          }
+                              ? "Toque para mostrar todos os bairros."
+                              : `Toque para ver só ${b.nome}.`
+                          }`}
                           className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-colors ${
                             ativo
                               ? "bg-blue-100 text-blue-800 font-semibold"
@@ -2746,6 +2768,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           <span className="font-semibold">{b.clientes}</span>
                           <span aria-hidden="true">·</span>
                           <span>{b.nome}</span>
+                          {b.vencido > 0.01 && (
+                            <span className="font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
+                              {formatCurrency(b.vencido, false)}
+                            </span>
+                          )}
                           {ativo && <X className="h-3 w-3" />}
                         </button>
                       );
@@ -2947,10 +2974,46 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                     : "Valor no agendamento"}
                                 </p>
                                 {visit.saldo && visit.valorAberto > 0.01 ? (
-                                  <SaldoAberto
-                                    saldo={visit.saldo}
-                                    variante="linhas"
-                                  />
+                                  <>
+                                    <SaldoAberto
+                                      saldo={visit.saldo}
+                                      variante="linhas"
+                                    />
+                                    {/* Juros de hoje (18/12): o valor a
+                                        cobrar em destaque e a conta embaixo. */}
+                                    {visit.encargo &&
+                                      visit.encargo.encargo > 0.009 && (
+                                        <div
+                                          className="mt-1 rounded-md bg-amber-50 px-1.5 py-1 dark:bg-amber-900/20"
+                                          title={`Vencido ${formatCurrency(visit.saldo.vencido)} + multa ${formatCurrency(visit.encargo.multa)} + juros ${formatCurrency(visit.encargo.juros)} (até hoje). Cobre o total de hoje, não só o vencido.`}
+                                        >
+                                          <div className="text-sm font-bold text-amber-800 dark:text-amber-300 whitespace-nowrap">
+                                            {formatCurrency(
+                                              visit.saldo.vencido +
+                                                visit.encargo.encargo,
+                                            )}{" "}
+                                            <span className="text-xs font-semibold">
+                                              hoje
+                                            </span>
+                                          </div>
+                                          <div className="text-[11px] leading-tight text-amber-700 dark:text-amber-400">
+                                            + juros e multa{" "}
+                                            {formatCurrency(
+                                              visit.encargo.encargo,
+                                            )}
+                                          </div>
+                                        </div>
+                                      )}
+                                    {visit.encargo?.conferirNoErp && (
+                                      <span
+                                        className="mt-1 inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-bold text-amber-800"
+                                        title="O percentual de juros cadastrado no Ciclone parece errado. Confira o valor no Ciclone antes de cobrar."
+                                      >
+                                        <AlertTriangle className="h-3 w-3" />
+                                        Conferir juros
+                                      </span>
+                                    )}
+                                  </>
                                 ) : (
                                   <p className="text-sm font-medium text-gray-800">
                                     {visit.saldo

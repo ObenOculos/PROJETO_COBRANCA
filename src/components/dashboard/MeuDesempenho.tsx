@@ -1002,7 +1002,9 @@ const MeuDesempenho: React.FC<Props> = ({
                           de: agNoPeriodo.de,
                           ate: agNoPeriodo.ate,
                         }),
-                      hint: `Vencido dos ${fmtNum(agNoPeriodo.clientes)} clientes com ligação ou WhatsApp marcado de ${fmtDiaBr(agNoPeriodo.de)} a ${fmtDiaBr(agNoPeriodo.ate)}. Não soma na previsão. Clique para ver a lista.`,
+                      hint: externo
+                        ? `Vencido dos ${fmtNum(agNoPeriodo.clientes)} clientes com visita marcada de ${fmtDiaBr(agNoPeriodo.de)} a ${fmtDiaBr(agNoPeriodo.ate)}. Não soma na previsão. Clique para abrir a agenda.`
+                        : `Vencido dos ${fmtNum(agNoPeriodo.clientes)} clientes com ligação ou WhatsApp marcado de ${fmtDiaBr(agNoPeriodo.de)} a ${fmtDiaBr(agNoPeriodo.ate)}. Não soma na previsão. Clique para ver a lista.`,
                     },
                   ]
                 : []),

@@ -3903,6 +3903,33 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
       semAtendimento: semVisita,
     };
   }, [isWalletCollector, myVisits, openClientGroups, acordoAtivoOverdueMap]);
+  // Agendados do externo no periodo da Previsao (18/12: o card nao mostrava
+  // as visitas marcadas dele -- so o interno recebia `agendados`). Visita
+  // aberta de hoje em diante (as atrasadas ficam em "Atrasados" na agenda);
+  // vencido do cliente pela mesma conta da carteira. Nao soma na previsao.
+  const agendadosExterno = React.useCallback(
+    (de: string, ate: string) => {
+      const hojeStr = todayLocalStr();
+      const desde = de > hojeStr ? de : hojeStr;
+      const docs = new Set<string>();
+      myVisits.forEach((v) => {
+        // So "agendada", como o card Minha agenda (RPC agenda_periodo) e o
+        // "Sem visita marcada": pedido de cancelamento nao conta como marcada.
+        if (!v.clientDocument || v.status !== "agendada") return;
+        if (v.scheduledDate < desde || v.scheduledDate > ate) return;
+        docs.add(v.clientDocument);
+      });
+      let clientes = 0,
+        vencido = 0;
+      openClientGroups.forEach((g) => {
+        if (!docs.has(g.document)) return;
+        clientes++;
+        vencido += clientBalanceSplit(g, acordoAtivoOverdueMap).vencido;
+      });
+      return { clientes, vencido, de: desde, ate };
+    },
+    [myVisits, openClientGroups, acordoAtivoOverdueMap],
+  );
   const metaExterno = useMemo(
     () => metaDoMes(monthlyGoals, user?.id, todayLocalStr().slice(0, 7)),
     [monthlyGoals, user?.id],
@@ -3918,6 +3945,14 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
       }),
     );
   }, []);
+  // Clique em "Agendados" no painel do externo: abre a agenda de visitas.
+  const irParaAgendaExterno = React.useCallback(
+    (filtro: FiltroDesempenho) => {
+      if (filtro === "agendados" && onTabChange) onTabChange("visits");
+      else irParaListaExterno();
+    },
+    [onTabChange, irParaListaExterno],
+  );
 
   // Calcular métricas gamificadas
   const { metrics: periodMetrics, goals } = useMemo(
@@ -4552,7 +4587,8 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
                 metaMes={metaExterno?.payments_goal ?? 0}
                 versaoRegistros={versaoRegistros}
                 carteira={carteiraExterno}
-                onFiltrar={irParaListaExterno}
+                onFiltrar={irParaAgendaExterno}
+                agendados={agendadosExterno}
                 externo={{
                   visitasMes: periodMetrics.monthly.visits,
                   metaVisitasMes: metaExterno?.visits_goal ?? 0,
