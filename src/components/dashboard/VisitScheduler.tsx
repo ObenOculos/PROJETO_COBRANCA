@@ -3547,14 +3547,16 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                 larga numa linha, Remarcar e Cancelar so com
                                 icone. Cobrador: o Remarcar foi para dentro do
                                 "Encontrei" (Reagendar presencial, 2a rodada
-                                de 21/12); fica Encontrei, Nao encontrei e o
-                                Cancelar estreito, numa linha. */}
+                                de 21/12); fica Encontrei e Nao encontrei; no
+                                celular o Cancelar desce para uma linha
+                                inteira com o texto, na tela larga fica so o
+                                icone ao lado. */}
                             {visit.status === "agendada" && (
                               <div
                                 className={
                                   user?.type === "manager"
                                     ? "grid grid-cols-2 gap-2 md:flex md:items-stretch"
-                                    : "flex items-stretch gap-2"
+                                    : "flex flex-wrap md:flex-nowrap items-stretch gap-2"
                                 }
                               >
                                 <button
@@ -3593,13 +3595,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                   className={`px-2 py-3 text-base font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2 ${
                                     user?.type === "manager"
                                       ? "md:flex-none md:w-12"
-                                      : "flex-none w-12"
+                                      : "basis-full md:basis-auto md:flex-none md:w-12"
                                   }`}
                                 >
                                   <Ban className="h-5 w-5" />
-                                  {user?.type === "manager" && (
-                                    <span className="md:hidden">Cancelar</span>
-                                  )}
+                                  <span className="md:hidden">
+                                    {user?.type === "manager" ? "Cancelar" : "Cancelar visita"}
+                                  </span>
                                 </button>
                               </div>
                             )}
@@ -3845,7 +3847,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           selectedVisitForCancellation &&
           createPortal(
             <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full mx-4 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full min-w-0 mx-4 max-h-[90vh] flex flex-col">
                 <div className="px-4 lg:px-6 py-3 border-b border-gray-200 flex-shrink-0">
                   <h3 className="text-base font-semibold text-gray-900 flex items-center">
                     <Ban className="h-5 w-5 mr-2 text-red-600" />
@@ -3927,7 +3929,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   <button
                     onClick={handleConfirmCancellation}
                     disabled={!cancellationReason.trim()}
-                    className="flex-[2] px-3 py-2.5 bg-red-600 text-white font-semibold rounded-2xl hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
+                    className="flex-[2] basis-0 min-w-0 px-3 py-2.5 bg-red-600 text-white font-semibold rounded-2xl hover:bg-red-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
                   >
                     {cancellationReason.trim()
                       ? "Pedir cancelamento"
@@ -3944,7 +3946,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           selectedVisitForReschedule &&
           createPortal(
             <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full mx-4 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full min-w-0 mx-4 max-h-[90vh] flex flex-col">
                 {/* Cabecalho no padrao do Encontrei/Nao encontrei (21/12):
                     titulo curto + cliente; vindo do "Nao encontrei", e o
                     segundo passo dele (laranja). */}
@@ -4255,7 +4257,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       (remarcaComoLigacao &&
                         (remarcaPorLimite || !navigator.onLine))
                     }
-                    className={`flex-[2] px-3 py-2.5 text-white font-semibold rounded-2xl disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center ${
+                    className={`flex-[2] basis-0 min-w-0 px-3 py-2.5 text-white font-semibold rounded-2xl disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center ${
                       remarcarDoNaoEncontrei
                         ? "bg-orange-500 hover:bg-orange-600"
                         : remarcarDoEncontrei
@@ -4310,7 +4312,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           selectedVisitForCompletion &&
           createPortal(
             <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full mx-4 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full min-w-0 mx-4 max-h-[90vh] flex flex-col">
                 <div className="px-4 lg:px-6 py-3 border-b border-gray-200 flex-shrink-0">
                   <h3 className="text-base font-semibold text-gray-900 flex items-center">
                     <CheckCircle className="h-5 w-5 mr-2 text-green-600" />
@@ -4615,7 +4617,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             (!outroDataVolta || !navigator.onLine)) ||
                           salvandoLigacao
                         }
-                        className={`flex-[2] px-3 py-2.5 text-white font-semibold rounded-2xl disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate ${
+                        className={`flex-[2] basis-0 min-w-0 px-3 py-2.5 text-white font-semibold rounded-2xl disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate ${
                           outroDestino === "retirar"
                             ? "bg-red-600 hover:bg-red-700"
                             : "bg-green-600 hover:bg-green-700"
@@ -4655,7 +4657,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           }
                         }}
                         disabled={!desfechoEscolhido}
-                        className="flex-[2] px-3 py-2.5 bg-green-600 text-white font-semibold rounded-2xl hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
+                        className="flex-[2] basis-0 min-w-0 px-3 py-2.5 bg-green-600 text-white font-semibold rounded-2xl hover:bg-green-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
                       >
                         {desfechoEscolhido
                           ? `Confirmar: ${desfechoEscolhido.botao ?? desfechoEscolhido.label}`
@@ -4676,7 +4678,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
           selectedVisitForNotFound &&
           createPortal(
             <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full mx-4 max-h-[90vh] flex flex-col">
+              <div className="bg-white rounded-2xl shadow-xl max-w-md w-full min-w-0 mx-4 max-h-[90vh] flex flex-col">
                 <div className="px-4 lg:px-6 py-3 border-b border-gray-200 flex-shrink-0">
                   <h3 className="text-base font-semibold text-gray-900 flex items-center">
                     <X className="h-5 w-5 mr-2 text-orange-600" />
@@ -4752,7 +4754,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         }
                       }}
                       disabled={!naoEncontreiConfirmar}
-                      className="flex-[2] px-3 py-2.5 bg-orange-500 text-white font-semibold rounded-2xl hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
+                      className="flex-[2] basis-0 min-w-0 px-3 py-2.5 bg-orange-500 text-white font-semibold rounded-2xl hover:bg-orange-600 disabled:opacity-40 disabled:cursor-not-allowed transition-colors truncate"
                     >
                       {!naoEncontreiConfirmar
                         ? "Escolha uma opção"
