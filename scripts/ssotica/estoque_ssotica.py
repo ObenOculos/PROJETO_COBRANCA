@@ -15,11 +15,20 @@ Os arquivos ficam em saida/estoque/ com o nome que a SSÓtica dá
 não renomear. De cada loja fica só o par mais novo; se a loja falhar, o par
 anterior é mantido e o painel mostra a data dele.
 
+Movimento por mês (21/12/2026, pedido do Fábio para o ChatGPT): a mesma exportação com o
+período de UM mês dá, produto a produto, as unidades vendidas e compradas naquele mês. Vai
+para saida/estoque/mensal/<loja>/AAAA-MM.xlsx, que o gateway lê (erp-gateway/
+oticas_movimento.py). Mês fechado é baixado uma vez e não muda mais; o mês corrente é
+baixado de novo toda rodada. A tela respeita as datas enviadas qualquer que seja o nome do
+período (testado: "TUDO" com 01/10 a 31/10 devolve "Vendas entre 01-10-2026 e 31-10-2026").
+O "Estoque Atual" desses arquivos é o do dia do download, não o do fim do mês: não usar.
+
 Só lê a SSÓtica e não grava nada no app de cobrança.
 
 Uso:
     python scripts/ssotica/estoque_ssotica.py                 # todas as lojas
     python scripts/ssotica/estoque_ssotica.py --loja PKrOJP   # uma loja só
+    python scripts/ssotica/estoque_ssotica.py --meses 24      # histórico mensal mais longo
 Log: saida/estoque_ssotica.log
 """
 import argparse
@@ -36,6 +45,10 @@ from cancelados_ssotica import (BASE_URL, SAIDA, LojaBloqueada, SSOtica, _token,
                                 credenciais_ssotica)
 
 DESTINO = SAIDA / "estoque"
+MENSAL = DESTINO / "mensal"
+# Quantos meses para trás o histórico mensal alcança. Os que já estão na pasta não são
+# baixados de novo, então só a primeira rodada paga o preço.
+MESES_PADRAO = 12
 URL = f"{BASE_URL}/estoque/posicao-atual"
 
 # Código da empresa -> como a SSÓtica escreve a loja no nome do arquivo. Serve de
@@ -117,9 +130,49 @@ def baixar_loja(ss: SSOtica, cod: str) -> None:
     log.info("%s: %s", LOJAS[cod], ", ".join(f"{len(c):,} bytes" for c in novos.values()))
 
 
+def _meses(hoje: date, quantos: int) -> list[tuple[date, date]]:
+    """(primeiro dia, último dia) dos `quantos` meses até o corrente, o corrente por último."""
+    saida = []
+    ano, mes = hoje.year, hoje.month
+    for _ in range(quantos):
+        inicio = date(ano, mes, 1)
+        proximo = date(ano + (mes == 12), mes % 12 + 1, 1)
+        saida.append((inicio, min(proximo - timedelta(days=1), hoje)))
+        ano, mes = (ano - 1, 12) if mes == 1 else (ano, mes - 1)
+    return saida[::-1]
+
+
+def baixar_mensal(ss: SSOtica, cod: str, quantos: int) -> None:
+    hoje = date.today()
+    pasta = MENSAL / LOJAS[cod]
+    pasta.mkdir(parents=True, exist_ok=True)
+    baixados = []
+    for inicio, fim in _meses(hoje, quantos):
+        arquivo = pasta / f"{inicio:%Y-%m}.xlsx"
+        fechado = fim.month != hoje.month or fim.year != hoje.year
+        # Mês fechado só é confiável se foi baixado DEPOIS de fechar: um arquivo gravado no
+        # meio do mês tem a venda pela metade. Por isso a marca ".parcial" no corrente.
+        parcial = pasta / f"{inicio:%Y-%m}.parcial"
+        if fechado and arquivo.exists() and not parcial.exists():
+            continue
+        _, conteudo = exportar(ss, cod, "TUDO", inicio, fim)
+        temp = pasta / f"~tmp_{arquivo.name}"
+        temp.write_bytes(conteudo)
+        temp.replace(arquivo)
+        if fechado:
+            parcial.unlink(missing_ok=True)
+        else:
+            parcial.write_text(f"{fim:%Y-%m-%d}", encoding="utf-8")
+        baixados.append(f"{inicio:%m/%y}")
+    log.info("%s mensal: %s", LOJAS[cod], ", ".join(baixados) or "nada novo")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--loja", action="append", choices=list(LOJAS), help="código da empresa (padrão: todas)")
+    ap.add_argument("--meses", type=int, default=MESES_PADRAO,
+                    help=f"meses do histórico mensal (padrão: {MESES_PADRAO})")
+    ap.add_argument("--sem-mensal", action="store_true", help="só a posição atual")
     args = ap.parse_args()
 
     DESTINO.mkdir(parents=True, exist_ok=True)
@@ -134,6 +187,8 @@ def main() -> int:
     for cod in args.loja or list(LOJAS):
         try:
             baixar_loja(ss, cod)
+            if not args.sem_mensal:
+                baixar_mensal(ss, cod, args.meses)
         except LojaBloqueada as e:
             log.warning("%s", e)  # não é defeito do script: a loja está suspensa
         except Exception as e:  # uma loja não derruba as outras
