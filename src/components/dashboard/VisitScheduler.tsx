@@ -2607,16 +2607,238 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     );
   };
 
+  // Duas colunas no computador (21/12/2026): calendario fixo (sticky) a
+  // esquerda com o cabecalho do dia embaixo; ligacoes e visitas a direita.
+  // So na pagina do proprio cobrador (sem onClose) e a partir de xl
+  // (1280 px): o modal do gestor tem max-w-4xl e, com a barra lateral de
+  // 288 px, abaixo de xl a coluna da direita ficaria estreita demais.
+  // Celular nao muda. Dias quadrados (aspect-square): a largura da coluna
+  // sai da altura da tela (clamp 420-640 px), para o calendario ficar perto
+  // da altura inteira sem deformar os dias.
+  const duasColunas = !onClose;
+
+  // Cabecalho do dia (data, ordem, cidades/bairros). Em duas colunas fica
+  // embaixo do calendario (preenche o espaco que sobrava ali); no celular
+  // e abaixo de xl continua em cima das visitas.
+  const cabecalhoDoDia = selectedCalendarDate ? (
+    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm mb-4">
+      <div className="px-4 py-3 flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between w-full gap-3">
+          <div className="flex items-center min-w-0">
+            <div className="min-w-0">
+              <h3 className="text-base font-bold text-gray-900 leading-tight capitalize">
+                {selectedCalendarDate.toLocaleDateString("pt-BR", {
+                  weekday: "short",
+                  day: "2-digit",
+                  month: "2-digit",
+                })}
+              </h3>
+              <p className="text-sm text-gray-500">
+                {activeVisitsCity !== null &&
+                  `${selectedDateVisits.length} de `}
+                {allSelectedDateVisits.length}{" "}
+                {allSelectedDateVisits.length === 1
+                  ? "visita agendada"
+                  : "visitas agendadas"}
+              </p>
+            </div>
+          </div>
+
+          {/* Busca e Filtros */}
+          {allSelectedDateVisits.length > 1 && (
+            <div className="flex-shrink-0">
+              {/* Ordem: controle segmentado (o marcado em branco) */}
+              <div
+                className="flex items-center gap-0.5 rounded-xl bg-gray-100 p-1"
+                role="group"
+                aria-label="Ordenar visitas"
+              >
+                <button
+                  onClick={() => {
+                    setVisitsSortBy("local");
+                    setVisitsSortOrder("asc");
+                    setCurrentPage(1);
+                  }}
+                  className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
+                    visitsSortBy === "local"
+                      ? "bg-white text-blue-700 shadow-sm"
+                      : "text-gray-500 hover:text-gray-800"
+                  }`}
+                  title="Organizar por Cidade, Bairro e Endereço"
+                  aria-label="Organizar por Cidade, Bairro e Endereço"
+                  aria-pressed={visitsSortBy === "local"}
+                >
+                  <Home className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    setVisitsSortBy("name");
+                    setVisitsSortOrder(
+                      visitsSortBy === "name" &&
+                        visitsSortOrder === "asc"
+                        ? "desc"
+                        : "asc",
+                    );
+                  }}
+                  className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
+                    visitsSortBy === "name"
+                      ? "bg-white text-blue-700 shadow-sm"
+                      : "text-gray-500 hover:text-gray-800"
+                  }`}
+                  title="Ordenar por Nome"
+                  aria-label="Ordenar por Nome"
+                  aria-pressed={visitsSortBy === "name"}
+                >
+                  <User className="h-4 w-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    setVisitsSortBy("value");
+                    setVisitsSortOrder(
+                      visitsSortBy === "value" &&
+                        visitsSortOrder === "asc"
+                        ? "desc"
+                        : "asc",
+                    );
+                  }}
+                  className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
+                    visitsSortBy === "value"
+                      ? "bg-white text-blue-700 shadow-sm"
+                      : "text-gray-500 hover:text-gray-800"
+                  }`}
+                  title="Ordenar por Valor"
+                  aria-label="Ordenar por Valor"
+                  aria-pressed={visitsSortBy === "value"}
+                >
+                  <DollarSign className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+    {/* Clientes por cidade: toca para ver só a cidade (as outras
+        somem), toca de novo para voltar a todas */}
+    {selectedDateCities.length > 0 && (
+      <div
+        className="flex flex-wrap gap-2 px-4 py-3 border-t border-gray-100"
+        role="group"
+        aria-label="Filtrar por cidade"
+      >
+        {(activeVisitsCity === null
+          ? selectedDateCities
+          : selectedDateCities.filter(
+              (c) => c.chave === activeVisitsCity,
+            )
+        ).map((c) => {
+          const ativa = c.chave === activeVisitsCity;
+          return (
+            <button
+              key={c.chave}
+              onClick={() => {
+                setVisitsCity(ativa ? null : c.chave);
+                setVisitsNeighborhood(null);
+                setCurrentPage(1);
+              }}
+              aria-pressed={ativa}
+              title={`${c.clientes} ${c.clientes === 1 ? "cliente" : "clientes"} em ${c.nome}, ${formatCurrency(c.vencido)} vencido (sem juros). ${
+                ativa
+                  ? "Toque para mostrar todas as cidades."
+                  : `Toque para ver só ${c.nome}.`
+              }`}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-sm transition-colors ${
+                ativa
+                  ? "bg-blue-600 border-blue-600 text-white"
+                  : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100"
+              }`}
+            >
+              <span className="font-bold">{c.clientes}</span>
+              <span aria-hidden="true">·</span>
+              <span>{c.nome}</span>
+              {/* Divida vencida da cidade (18/12) */}
+              {c.vencido > 0.01 && (
+                <span
+                  className={`font-semibold whitespace-nowrap ${
+                    ativa
+                      ? "text-white"
+                      : "text-red-600 dark:text-red-400"
+                  }`}
+                >
+                  {formatCurrency(c.vencido, false)}
+                </span>
+              )}
+              {ativa && <X className="h-4 w-4" />}
+            </button>
+          );
+        })}
+      </div>
+    )}
+
+    {/* Bairros da cidade escolhida: menores e mais claros que as
+        cidades */}
+    {selectedCityNeighborhoods.length > 1 && (
+      <div
+        className="flex flex-wrap gap-1.5 px-4 pb-3 -mt-1"
+        role="group"
+        aria-label="Filtrar por bairro"
+      >
+        {selectedCityNeighborhoods.map((b) => {
+          const ativo = b.chave === activeVisitsNeighborhood;
+          return (
+            <button
+              key={b.chave}
+              onClick={() => {
+                setVisitsNeighborhood(ativo ? null : b.chave);
+                setCurrentPage(1);
+              }}
+              aria-pressed={ativo}
+              title={`${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"} em ${b.nome}, ${formatCurrency(b.vencido)} vencido (sem juros). ${
+                ativo
+                  ? "Toque para mostrar todos os bairros."
+                  : `Toque para ver só ${b.nome}.`
+              }`}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-colors ${
+                ativo
+                  ? "bg-blue-100 text-blue-800 font-semibold"
+                  : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+              }`}
+            >
+              <span className="font-semibold">{b.clientes}</span>
+              <span aria-hidden="true">·</span>
+              <span>{b.nome}</span>
+              {b.vencido > 0.01 && (
+                <span className="font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
+                  {formatCurrency(b.vencido, false)}
+                </span>
+              )}
+              {ativo && <X className="h-3 w-3" />}
+            </button>
+          );
+        })}
+      </div>
+    )}
+    </div>
+  ) : null;
+
   return (
     <>
       <div className="rounded-2xl">
         {/* Filtro e Listagem */}
         <div className="p-0 lg:p-0">
-          <div className="space-y-6">
+          <div
+            className={
+              duasColunas
+                ? "space-y-6 xl:space-y-0 xl:grid xl:grid-cols-[clamp(420px,calc((100vh_-_27.75rem)_*_1.1667_+_106px),640px)_minmax(0,1fr)] xl:grid-rows-[auto_minmax(0,1fr)] xl:gap-x-6 xl:h-[calc(100vh-8rem)]"
+                : "space-y-6"
+            }
+          >
             {/* Ligacoes do Externo ("Pediu para ligar", 21/12/2026): fora do
                 calendario e do agrupamento por cidade. So Ligar + Registrar. */}
             {ligacoesAgendadas.length > 0 && (
-              <div className="bg-white rounded-2xl shadow-sm border border-indigo-200 overflow-hidden">
+              <div
+                className={`bg-white rounded-2xl shadow-sm border border-indigo-200 overflow-hidden ${duasColunas ? "xl:col-start-2 xl:row-start-1 xl:mb-4 xl:max-h-[35vh] xl:overflow-y-auto minimal-scrollbar" : ""}`}
+              >
                 <div className="px-4 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-indigo-900 flex items-center gap-2">
                     <Phone className="h-4 w-4" />
@@ -2689,8 +2911,21 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
               </div>
             )}
 
+            {/* Coluna esquerda no computador: calendario e, logo abaixo, o
+                cabecalho do dia (cidades/bairros). A coluna tem a altura da
+                tela; os dias encolhem (sempre quadrados) quando o cabecalho
+                cresce com os bairros, em vez de abrir rolagem. */}
+            <div
+              className={
+                duasColunas
+                  ? "xl:col-start-1 xl:row-start-1 xl:row-span-2 xl:min-h-0 xl:flex xl:flex-col xl:overflow-y-auto minimal-scrollbar"
+                  : ""
+              }
+            >
             {/* Calendário de Visitas */}
-            <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
+            <div
+              className={`bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden ${duasColunas ? "xl:flex-1 xl:min-h-0 xl:flex xl:flex-col" : ""}`}
+            >
               <div className="relative p-2 sm:p-4 bg-gray-50 border-b">
                 {onClose && (
                   <div className="flex justify-end">
@@ -2704,7 +2939,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   </div>
                 )}
               </div>
-              <div className="p-2 sm:p-4">
+              <div
+                className={`p-2 sm:p-4 ${duasColunas ? "xl:flex-1 xl:min-h-0 xl:flex xl:flex-col" : ""}`}
+              >
                 {/* Celular: titulo e atrasadas em cima, mes na linha de baixo */}
                 <div className="flex flex-wrap items-center justify-between gap-y-2 mb-4">
                   <div className="flex-1 min-w-0">
@@ -2839,8 +3076,20 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   )}
                 </div>
 
-                {/* Grade do Calendário */}
-                <div className="grid grid-cols-7 gap-2 sm:gap-2 md:gap-3">
+                {/* Grade do Calendário. Em duas colunas: a caixa ocupa a
+                    altura que sobra e a grade usa a maior largura em que 6
+                    semanas de dias quadrados cabem (cabecalho 24 px + gaps 12
+                    px: altura = 6 dias + 96 px). */}
+                <div
+                  className={
+                    duasColunas
+                      ? "xl:flex-1 xl:min-h-[220px] xl:[container-type:size] xl:flex xl:justify-center"
+                      : ""
+                  }
+                >
+                <div
+                  className={`grid grid-cols-7 gap-2 sm:gap-2 md:gap-3 ${duasColunas ? "xl:w-[min(100cqw,calc((100cqh_-_96px)_*_7_/_6_+_72px))] xl:self-start" : ""}`}
+                >
                   {/* Cabeçalho dos dias da semana */}
                   {weekDays.map((day) => (
                     <div
@@ -2862,7 +3111,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     // Dias vazios no início
                     for (let i = 0; i < startingDayOfWeek; i++) {
                       days.push(
-                        <div key={`empty-${i}`} className="h-10 sm:h-12" />,
+                        <div key={`empty-${i}`} className={`h-10 sm:h-12 ${duasColunas ? "xl:h-auto xl:aspect-square" : ""}`} />,
                       );
                     }
 
@@ -2908,7 +3157,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           key={day}
                           onClick={() => selectDate(date)}
                           className={`
-                          h-10 sm:h-12 md:h-16 rounded-lg flex flex-col items-center justify-center
+                          h-10 sm:h-12 md:h-16 ${duasColunas ? "xl:h-auto xl:aspect-square" : ""} rounded-lg flex flex-col items-center justify-center
                           relative transition-all duration-200 transform hover:scale-105
                           ${
                             isSelected
@@ -2939,6 +3188,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     return days;
                   })()}
                 </div>
+                </div>
 
                 {/* Legenda */}
                 <div className="mt-4 flex flex-wrap items-center justify-center gap-x-2 sm:gap-x-4 gap-y-1 sm:gap-y-2 text-xs text-gray-600">
@@ -2961,216 +3211,40 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 </div>
               </div>
             </div>
+            {duasColunas && cabecalhoDoDia && (
+              <div className="hidden xl:block mt-4 flex-none [&>div]:mb-0">
+                {cabecalhoDoDia}
+              </div>
+            )}
+            </div>
 
             {/* Visitas do dia selecionado */}
+            <div
+              className={
+                duasColunas
+                  ? "xl:col-start-2 xl:row-start-2 min-w-0 xl:min-h-0 xl:flex xl:flex-col"
+                  : ""
+              }
+            >
             {selectedCalendarDate ? (
-              <div>
+              <div
+                className={
+                  duasColunas ? "xl:flex-1 xl:min-h-0 xl:flex xl:flex-col" : ""
+                }
+              >
                 {/* Cabecalho do dia (21/12): um card branco no padrao dos
                     cards de visita -- dia, ordem e filtros de cidade/bairro
                     juntos (antes: faixa com degrade + chips soltos). */}
-                <div className="bg-white rounded-2xl border border-gray-200 shadow-sm mb-4">
-                  <div className="px-4 py-3 flex items-center justify-between gap-3">
-                    <div className="flex items-center justify-between w-full gap-3">
-                      <div className="flex items-center min-w-0">
-                        <div className="min-w-0">
-                          <h3 className="text-base font-bold text-gray-900 leading-tight capitalize">
-                            {selectedCalendarDate.toLocaleDateString("pt-BR", {
-                              weekday: "short",
-                              day: "2-digit",
-                              month: "2-digit",
-                            })}
-                          </h3>
-                          <p className="text-sm text-gray-500">
-                            {activeVisitsCity !== null &&
-                              `${selectedDateVisits.length} de `}
-                            {allSelectedDateVisits.length}{" "}
-                            {allSelectedDateVisits.length === 1
-                              ? "visita agendada"
-                              : "visitas agendadas"}
-                          </p>
-                        </div>
-                      </div>
-
-                      {/* Busca e Filtros */}
-                      {allSelectedDateVisits.length > 1 && (
-                        <div className="flex-shrink-0">
-                          {/* Ordem: controle segmentado (o marcado em branco) */}
-                          <div
-                            className="flex items-center gap-0.5 rounded-xl bg-gray-100 p-1"
-                            role="group"
-                            aria-label="Ordenar visitas"
-                          >
-                            <button
-                              onClick={() => {
-                                setVisitsSortBy("local");
-                                setVisitsSortOrder("asc");
-                                setCurrentPage(1);
-                              }}
-                              className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
-                                visitsSortBy === "local"
-                                  ? "bg-white text-blue-700 shadow-sm"
-                                  : "text-gray-500 hover:text-gray-800"
-                              }`}
-                              title="Organizar por Cidade, Bairro e Endereço"
-                              aria-label="Organizar por Cidade, Bairro e Endereço"
-                              aria-pressed={visitsSortBy === "local"}
-                            >
-                              <Home className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => {
-                                setVisitsSortBy("name");
-                                setVisitsSortOrder(
-                                  visitsSortBy === "name" &&
-                                    visitsSortOrder === "asc"
-                                    ? "desc"
-                                    : "asc",
-                                );
-                              }}
-                              className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
-                                visitsSortBy === "name"
-                                  ? "bg-white text-blue-700 shadow-sm"
-                                  : "text-gray-500 hover:text-gray-800"
-                              }`}
-                              title="Ordenar por Nome"
-                              aria-label="Ordenar por Nome"
-                              aria-pressed={visitsSortBy === "name"}
-                            >
-                              <User className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => {
-                                setVisitsSortBy("value");
-                                setVisitsSortOrder(
-                                  visitsSortBy === "value" &&
-                                    visitsSortOrder === "asc"
-                                    ? "desc"
-                                    : "asc",
-                                );
-                              }}
-                              className={`flex items-center justify-center px-3 py-1.5 rounded-lg transition-colors ${
-                                visitsSortBy === "value"
-                                  ? "bg-white text-blue-700 shadow-sm"
-                                  : "text-gray-500 hover:text-gray-800"
-                              }`}
-                              title="Ordenar por Valor"
-                              aria-label="Ordenar por Valor"
-                              aria-pressed={visitsSortBy === "value"}
-                            >
-                              <DollarSign className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                {/* Clientes por cidade: toca para ver só a cidade (as outras
-                    somem), toca de novo para voltar a todas */}
-                {selectedDateCities.length > 0 && (
-                  <div
-                    className="flex flex-wrap gap-2 px-4 py-3 border-t border-gray-100"
-                    role="group"
-                    aria-label="Filtrar por cidade"
-                  >
-                    {(activeVisitsCity === null
-                      ? selectedDateCities
-                      : selectedDateCities.filter(
-                          (c) => c.chave === activeVisitsCity,
-                        )
-                    ).map((c) => {
-                      const ativa = c.chave === activeVisitsCity;
-                      return (
-                        <button
-                          key={c.chave}
-                          onClick={() => {
-                            setVisitsCity(ativa ? null : c.chave);
-                            setVisitsNeighborhood(null);
-                            setCurrentPage(1);
-                          }}
-                          aria-pressed={ativa}
-                          title={`${c.clientes} ${c.clientes === 1 ? "cliente" : "clientes"} em ${c.nome}, ${formatCurrency(c.vencido)} vencido (sem juros). ${
-                            ativa
-                              ? "Toque para mostrar todas as cidades."
-                              : `Toque para ver só ${c.nome}.`
-                          }`}
-                          className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-full border text-sm transition-colors ${
-                            ativa
-                              ? "bg-blue-600 border-blue-600 text-white"
-                              : "bg-gray-50 border-gray-200 text-gray-700 hover:bg-gray-100"
-                          }`}
-                        >
-                          <span className="font-bold">{c.clientes}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{c.nome}</span>
-                          {/* Divida vencida da cidade (18/12) */}
-                          {c.vencido > 0.01 && (
-                            <span
-                              className={`font-semibold whitespace-nowrap ${
-                                ativa
-                                  ? "text-white"
-                                  : "text-red-600 dark:text-red-400"
-                              }`}
-                            >
-                              {formatCurrency(c.vencido, false)}
-                            </span>
-                          )}
-                          {ativa && <X className="h-4 w-4" />}
-                        </button>
-                      );
-                    })}
-                  </div>
+                {duasColunas ? (
+                  <div className="xl:hidden">{cabecalhoDoDia}</div>
+                ) : (
+                  cabecalhoDoDia
                 )}
-
-                {/* Bairros da cidade escolhida: menores e mais claros que as
-                    cidades */}
-                {selectedCityNeighborhoods.length > 1 && (
-                  <div
-                    className="flex flex-wrap gap-1.5 px-4 pb-3 -mt-1"
-                    role="group"
-                    aria-label="Filtrar por bairro"
-                  >
-                    {selectedCityNeighborhoods.map((b) => {
-                      const ativo = b.chave === activeVisitsNeighborhood;
-                      return (
-                        <button
-                          key={b.chave}
-                          onClick={() => {
-                            setVisitsNeighborhood(ativo ? null : b.chave);
-                            setCurrentPage(1);
-                          }}
-                          aria-pressed={ativo}
-                          title={`${b.clientes} ${b.clientes === 1 ? "cliente" : "clientes"} em ${b.nome}, ${formatCurrency(b.vencido)} vencido (sem juros). ${
-                            ativo
-                              ? "Toque para mostrar todos os bairros."
-                              : `Toque para ver só ${b.nome}.`
-                          }`}
-                          className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-colors ${
-                            ativo
-                              ? "bg-blue-100 text-blue-800 font-semibold"
-                              : "bg-gray-100 text-gray-600 hover:bg-gray-200"
-                          }`}
-                        >
-                          <span className="font-semibold">{b.clientes}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>{b.nome}</span>
-                          {b.vencido > 0.01 && (
-                            <span className="font-semibold whitespace-nowrap text-red-600 dark:text-red-400">
-                              {formatCurrency(b.vencido, false)}
-                            </span>
-                          )}
-                          {ativo && <X className="h-3 w-3" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                </div>
 
                 {/* Paginacao (21/12): mesmo desenho do cabecalho do dia --
                     card branco, setas grandes para o dedo. */}
                 {selectedDateVisits.length > visitsPerPage && (
-                  <div className="flex items-center justify-between gap-2 mb-4 bg-white rounded-2xl border border-gray-200 shadow-sm p-1.5 w-full max-w-xs mx-auto">
+                  <div className="flex items-center justify-between gap-2 mb-4 bg-white rounded-2xl border border-gray-200 shadow-sm p-1.5 w-full max-w-xs mx-auto flex-none">
                     <button
                       onClick={() =>
                         setCurrentPage(Math.max(1, currentPage - 1))
@@ -3215,7 +3289,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     </p>
                   </div>
                 ) : (
-                  <div className="space-y-3">
+                  // key: trocar de pagina volta a lista para o topo
+                  <div
+                    key={currentPage}
+                    className={`space-y-3 ${duasColunas ? "xl:flex-1 xl:min-h-0 xl:overflow-y-auto minimal-scrollbar xl:pr-1 xl:pb-1" : ""}`}
+                  >
                     {isLoadingClients && (
                       <div className="flex justify-center items-center py-4">
                         <div className="animate-spin h-6 w-6 border-2 border-blue-600 border-t-transparent rounded-full"></div>
@@ -3305,22 +3383,28 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                                     return null;
                                   })()}
                                 </div>
-                                {displayApelido && (
-                                  <p className="text-sm text-gray-500 mt-1">
-                                    ({displayApelido})
-                                  </p>
-                                )}
-                                {/* Abaixo do nome (21/12): diz de cara o
-                                    tamanho do atraso do cliente. */}
-                                {visit.parcelasVencidas > 0 && (
-                                  <span className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-red-700">
-                                    <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
-                                    {visit.parcelasVencidas}{" "}
-                                    {visit.parcelasVencidas === 1
-                                      ? "parcela"
-                                      : "parcelas"}{" "}
-                                    em atraso
-                                  </span>
+                                {/* Abaixo do nome (21/12): apelido e, ao
+                                    lado dele, o tamanho do atraso do cliente
+                                    (quebra para baixo se nao couber). */}
+                                {(displayApelido ||
+                                  visit.parcelasVencidas > 0) && (
+                                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
+                                    {displayApelido && (
+                                      <p className="text-sm text-gray-500">
+                                        ({displayApelido})
+                                      </p>
+                                    )}
+                                    {visit.parcelasVencidas > 0 && (
+                                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-red-700">
+                                        <AlertTriangle className="h-3.5 w-3.5 flex-shrink-0" />
+                                        {visit.parcelasVencidas}{" "}
+                                        {visit.parcelasVencidas === 1
+                                          ? "parcela"
+                                          : "parcelas"}{" "}
+                                        em atraso
+                                      </span>
+                                    )}
+                                  </div>
                                 )}
                               </div>
                               <span
@@ -3542,6 +3626,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 </p>
               </div>
             )}
+            </div>
 
           </div>
         </div>
