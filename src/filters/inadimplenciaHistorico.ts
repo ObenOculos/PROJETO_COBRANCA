@@ -228,3 +228,25 @@ export const somarMeses = (ym: string, n: number): string => {
   const total = a * 12 + (m - 1) + n;
   return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
 };
+
+/** Datas do "mesmo dia nos ultimos meses" (posicao na data, 21/12): o dia
+ * `dia` de cada um dos ultimos `meses` meses, da mais antiga para a mais
+ * nova. Mes curto: o ultimo dia do mes (dia 31 em novembro = 30/11). So
+ * datas ate hoje -- se o dia ainda nao chegou neste mes, a serie termina no
+ * mes passado, para todas as fotos ficarem no mesmo corte. */
+export const datasMesmoDia = (
+  dia: number,
+  hoje: string,
+  meses: number,
+): string[] => {
+  const d = Math.min(Math.max(Math.trunc(dia) || 1, 1), 31);
+  const noMes = (ym: string): string => {
+    const fim = fimDoMes(`${ym}-01`);
+    return Number(fim.slice(8)) < d ? fim : `${ym}-${String(d).padStart(2, "0")}`;
+  };
+  let ym = hoje.slice(0, 7);
+  if (noMes(ym) > hoje) ym = somarMeses(ym, -1);
+  const datas: string[] = [];
+  for (let i = meses - 1; i >= 0; i--) datas.push(noMes(somarMeses(ym, -i)));
+  return datas;
+};

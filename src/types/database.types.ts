@@ -3143,6 +3143,24 @@ export type Database = {
           recuperado_mes: number;
         }[];
       };
+      inadimplencia_posicao: {
+        Args: { p_dias: string[]; p_lojas?: string[]; p_agrupar?: string };
+        Returns: {
+          dia: string;
+          chave: string | null;
+          fonte: string;
+          venceu: number;
+          nao_pago: number;
+          atraso_3_30: number;
+          atraso_31_60: number;
+          atraso_61_90: number;
+          atraso_91_180: number;
+          atraso_181_365: number;
+          atraso_365_mais: number;
+          atraso_inicio_mes: number;
+          recuperado_mes: number;
+        }[];
+      };
       inadimplencia_periodo: {
         Args: { p_de: string; p_ate: string; p_lojas?: string[] };
         Returns: {

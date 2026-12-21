@@ -205,3 +205,28 @@ export function useMesPassadoPorLoja(
     return m;
   }, [dados]);
 }
+
+/** Posicao em dias quaisquer (RPC inadimplencia_posicao, 21/12, pedido do
+ * gestor): cada foto conta so os pagamentos ate aquele dia -- "como
+ * estavamos no dia 20 de cada mes". Sempre reconstruida pelas datas de
+ * pagamento, o mesmo metodo em todos os dias (comparaveis entre si). */
+export function usePosicaoNaData(
+  dias: string[],
+  lojas: string[] | null,
+  ativo = true,
+): { dados: PontoInadimplencia[] | null; erro: boolean } {
+  const chaveDias = [...dias].sort().join(",");
+  return useConsultaCache(
+    `inadimplenciaPosicao|${chaveDias}|${chaveLojas(lojas)}`,
+    async () => {
+      const { data, error } = await supabase.rpc("inadimplencia_posicao", {
+        p_dias: dias,
+        ...(lojas ? { p_lojas: lojas } : {}),
+      });
+      if (error) throw error;
+      return (data ?? []).map(pontoDaRpc);
+    },
+    ativo && dias.length > 0,
+    "Erro ao buscar a posição da inadimplência na data:",
+  );
+}

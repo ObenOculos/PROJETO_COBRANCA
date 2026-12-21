@@ -28,6 +28,7 @@ import { PERIODO_TUDO_DE } from "../../filters/periodo";
 import { METRICA } from "../common/pilulaEstilo";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import AtrasouRecuperou from "./AtrasouRecuperou";
+import PosicaoNaData from "./PosicaoNaData";
 import {
   INADIMPLENCIA_A_PARTIR_DIAS,
   nivelInadimplencia,
@@ -1447,6 +1448,10 @@ const AcompanhamentoInadimplencia: React.FC<{
 
           {/* 5) Atrasou x Recuperou por cobrador no mes (item 117, 05/12). */}
           <AtrasouRecuperou mes={intervalo.fim} nomeDe={nomeCobrador} />
+
+          {/* 6) Mesmo dia nos ultimos meses (21/12, pedido do gestor): a
+              foto no dia X de cada mes, so com os pagamentos ate o dia. */}
+          <PosicaoNaData today={today} lojas={lojasFiltro} />
 
           {/* Resto em "mais graficos": recuperacao e idade do atraso. */}
           {serieGrafico.length > 0 && (

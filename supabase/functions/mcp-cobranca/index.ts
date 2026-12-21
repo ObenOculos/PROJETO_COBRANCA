@@ -4,6 +4,7 @@ import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { z } from 'zod';
 import {
   atrasoPorIdade,
+  FAIXAS_ATRASO,
   INADIMPLENCIA_MES_INICIAL,
   pctInadimplencia,
   pctRecuperacao,
@@ -48,7 +49,9 @@ const BASE_PUBLICA = (Deno.env.get('MCP_BASE_URL') || SUPABASE_URL).replace(/\/$
 const URL_MCP = `${BASE_PUBLICA}/functions/v1/mcp-cobranca`;
 const URL_METADADOS = `${URL_MCP}/oauth-protected-resource`;
 
-const VERSAO = '0.2.0';
+const VERSAO = '0.3.0';
+/** Teto de dias de inadimplencia_posicao (a RPC recusa mais). */
+const MAX_DIAS_POSICAO = 12;
 /** Dias para uma parcela vencida "assentar" (o mesmo prazo da safra da tela). */
 const DIAS_ASSENTAR = 30;
 /** Teto do periodo e do historico: respostas pequenas e o banco leve. */
@@ -323,6 +326,78 @@ async function inadimplenciaMesAMes(
   };
 }
 
+// ── Posicao em dias quaisquer (RPC inadimplencia_posicao, 21/12) ────────────
+
+async function inadimplenciaNaData(
+  db: SupabaseClient,
+  dias: string[],
+  agrupar: 'loja' | 'cobrador' | undefined,
+  lojas?: string[]
+) {
+  const hoje = hojeSP();
+  const pedidos = [...new Set(dias)];
+  if (pedidos.length === 0) throw new ErroPedido('Informe ao menos um dia.');
+  if (pedidos.length > MAX_DIAS_POSICAO)
+    throw new ErroPedido(`No máximo ${MAX_DIAS_POSICAO} dias por consulta.`);
+  const linhas = await rpc<Parameters<typeof pontoDaRpc>[0][]>(db, 'inadimplencia_posicao', {
+    p_dias: pedidos,
+    ...(lojas?.length ? { p_lojas: lojas } : {}),
+    ...(agrupar ? { p_agrupar: agrupar } : {}),
+  });
+  const nomes = agrupar === 'cobrador' ? await nomesCobradores(db) : null;
+  const chaveLegivel = (c: string | null) =>
+    agrupar === 'cobrador'
+      ? c == null
+        ? 'Sem cobrador'
+        : (nomes?.get(c) ?? 'Cobrador desconhecido')
+      : (c ?? 'Sem loja');
+  const posicoes = (linhas ?? []).map(pontoDaRpc).map((p) => {
+    const idade = atrasoPorIdade(p);
+    return {
+      data_efetiva: p.dia,
+      ...(agrupar ? { [agrupar]: chaveLegivel(p.chave) } : {}),
+      origem: p.fonte === 'hoje' ? 'calculada hoje' : 'reconstruída pelas datas de pagamento',
+      venceu_nos_12_meses: reais(p.venceu),
+      sem_pagamento_na_data: reais(p.naoPago),
+      inadimplencia_pct: pct(pctInadimplencia(p)),
+      atraso_por_faixa: Object.fromEntries(
+        FAIXAS_ATRASO.map((f) => [f.rotulo, reais(p.faixas[f.chave])])
+      ),
+      atraso_por_idade: {
+        ate_90_dias: reais(idade.ate90),
+        de_91_a_365_dias: reais(idade.ate365),
+        mais_de_1_ano: reais(idade.maisDeAno),
+      },
+      recuperacao_do_dia_1_ate_a_data: {
+        atraso_no_fim_do_mes_anterior: reais(p.atrasoInicioMes),
+        recuperado: reais(p.recuperadoMes),
+        pct: pct(pctRecuperacao(p)),
+      },
+    };
+  });
+  const futuros = pedidos.filter((d) => d > hoje);
+  return {
+    fonte: 'Cobrança Focco › Inadimplência › Posição na data (função inadimplencia_posicao)',
+    consultado_em: agoraSP(),
+    explicacao:
+      'Fotografia de cada dia pedido considerando SÓ os pagamentos feitos até aquele dia: um título atrasado ' +
+      'na data e pago depois continua atrasado na foto. Inadimplência = do que venceu entre 365 e 3 dias antes ' +
+      'da data, quanto estava sem pagamento na data (atraso a partir de 3 dias). Faixas = todo o atraso por ' +
+      'idade (mais de 1 ano fica fora do % oficial). Recuperação = do atraso que existia no fim do mês ' +
+      'anterior, quanto foi pago do dia 1 até a data. Todas as datas pelo MESMO método, comparáveis entre si.',
+    limite:
+      'Dias passados são reconstruídos pelas datas de pagamento. Parcela paga em parte antes da data e quitada ' +
+      'depois conta como inteira em aberto, então a reconstrução pode ficar um pouco acima da foto real do dia ' +
+      '(em 20/12/2026: 19,3% reconstruído contra 19,4% gravado). Por cobrador = cobrador atual do título.',
+    ...(futuros.length
+      ? { aviso: `Dias no futuro viraram hoje (${hoje}): ${futuros.join(', ')}.` }
+      : {}),
+    agrupado_por: agrupar ?? 'empresa',
+    lojas: lojas?.length ? lojas : 'todas',
+    posicoes,
+  };
+}
+
 // ── Servidor MCP ─────────────────────────────────────────────────────────────
 
 function montarServidor(db: SupabaseClient) {
@@ -345,7 +420,9 @@ function montarServidor(db: SupabaseClient) {
         'período, quanto segue sem pagar; (3) recuperação = do atraso no início do período, ' +
         'quanto foi pago; (4) safra de 30 dias; e o período anterior de mesmo tamanho para ' +
         'comparar. Use para "como está a inadimplência", "melhorou ou piorou", "quanto ' +
-        'recuperamos". Mês atual: de = dia 1, ate = hoje. Os números já vêm calculados: ' +
+        'recuperamos". Mês atual: de = dia 1, ate = hoje. "Segue sem pagar" é o saldo de HOJE: ' +
+        'para a posição histórica de um dia (só pagamentos até ele) use inadimplencia_na_data. ' +
+        'Os números já vêm calculados: ' +
         'repita e cite o período e a fonte; não some nem estime. Se vier aviso_comparacao, siga-o. ' +
         'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese ' +
         'a confirmar no app. Máximo de 400 dias.',
@@ -385,6 +462,39 @@ function montarServidor(db: SupabaseClient) {
     },
     ({ inicio, fim, agrupar, lojas }) =>
       responderTool(() => inadimplenciaMesAMes(db, inicio, fim, agrupar, lojas))
+  );
+
+  server.registerTool(
+    'inadimplencia_na_data',
+    {
+      title: 'Posição da inadimplência em dias escolhidos',
+      description:
+        'Fotografia histórica da inadimplência em dias exatos (ex.: 20/10, 20/11 e 20/12), contando SÓ ' +
+        'os pagamentos feitos até cada dia. Para cada dia: valor vencido nos 12 meses anteriores, quanto ' +
+        'estava sem pagamento naquela data, % de inadimplência (atraso a partir de 3 dias), atraso por ' +
+        'faixa de idade (mais de 1 ano separado), recuperação do dia 1 até a data e a data efetiva. Use ' +
+        'para comparar meses no MESMO corte ("como estávamos no dia 20 de cada mês"), em vez de ' +
+        'inadimplencia (que mede o saldo de hoje) ou inadimplencia_mes_a_mes (fim de mês). Pode vir da ' +
+        'empresa, por loja ou por cobrador. Os números já vêm calculados: repita, cite a data efetiva e o ' +
+        'limite da reconstrução; não some nem estime. ' +
+        `No máximo ${MAX_DIAS_POSICAO} dias por consulta. ` +
+        'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese a confirmar no app.',
+      inputSchema: z.object({
+        dias: z
+          .array(data)
+          .min(1)
+          .max(MAX_DIAS_POSICAO)
+          .describe('Dias da fotografia, AAAA-MM-DD (ex.: ["2026-10-20","2026-11-20","2026-12-20"]).'),
+        agrupar: z
+          .enum(['loja', 'cobrador'])
+          .optional()
+          .describe('Quebra por loja ou por cobrador. Vazio = empresa inteira.'),
+        lojas,
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ dias, agrupar, lojas }) =>
+      responderTool(() => inadimplenciaNaData(db, dias, agrupar, lojas))
   );
 
   return server;
