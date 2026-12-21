@@ -58,6 +58,10 @@ import {
   repartirValorFechado,
   parcelasDeValorFixo,
   MAX_PARCELAS_VALOR_FIXO,
+  MAX_PARCELAS_LISTA,
+  dataLimitePrazo,
+  mesesDoPrazo,
+  parcelasNoPrazo,
 } from "../../filters/acordoCalculo";
 import { ClientGroup } from "../../types";
 import { gerarPixCopiaECola } from "../../utils/pix";
@@ -76,6 +80,12 @@ import {
   pedirDescontoAcordo,
   PedidoDescontoAcordo,
 } from "../../services/pedidosDesconto";
+import {
+  buscarPedidoPrazoAcordo,
+  pedirPrazoAcordo,
+  PedidoPrazoAcordo,
+  prazoLiberadoVigente,
+} from "../../services/pedidosPrazoAcordo";
 import {
   gerarTermoAcordoPdf,
   nomeArquivoTermoAcordo,
@@ -112,6 +122,11 @@ export interface SimulacaoAcordo {
   /** Desconto acima do maximo de quem simula: abre na etapa do desconto,
    * onde se pede a liberacao ao gestor. */
   pedirLiberacao?: boolean;
+  /** Ultima parcela depois do prazo de quem simula (21/12/2026): abre na
+   * etapa das parcelas, onde se pede o prazo ao gestor. */
+  pedirPrazo?: boolean;
+  /** Valor fixo da parcela escolhido na simulacao (21/12/2026). */
+  parcelaFixa?: number;
   /** Parcela 1 = entrada (hoje); valor em reais. */
   parcelas: { numero: number; valor: number; data: string }[];
 }
@@ -227,7 +242,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [error, setError] = useState("");
   const [aVencerPendentes, setAVencerPendentes] = useState<TituloAberto[]>([]);
   const [step, setStep] = useState<Etapa>(
-    simulacao?.pedirLiberacao ? 2 : simulacao?.travada ? 4 : 1,
+    simulacao?.pedirLiberacao
+      ? 2
+      : simulacao?.pedirPrazo
+        ? 3
+        : simulacao?.travada
+          ? 4
+          : 1,
   );
   // Desconto so em multa e juros para todos os perfis (07/12, migration
   // 20261207000005 recusa 'total' em acordo novo) -- exceto o valor fechado
@@ -273,9 +294,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const valorFechado = isGestor ? lerValorDigitado(valorFechadoInput) : 0;
   const modoFechado = valorFechado > 0;
   const descontoBase: DescontoBase = modoFechado ? "fechado" : "encargos";
-  // Parcela de valor fixo (15/12, so gestor): todas iguais, a ultima com o resto.
-  const [parcelaFixaInput, setParcelaFixaInput] = useState("");
-  const parcelaFixaDigitada = isGestor ? lerValorDigitado(parcelaFixaInput) : 0;
+  // Parcela de valor fixo: todas iguais, a ultima com o resto. Gestor desde
+  // 15/12; todos os cobradores desde 21/12/2026 (o prazo, nao a quantidade,
+  // e o limite deles).
+  const [parcelaFixaInput, setParcelaFixaInput] = useState(() =>
+    simulacao?.parcelaFixa ? simulacao.parcelaFixa.toFixed(2).replace(".", ",") : "",
+  );
+  const parcelaFixaDigitada = lerValorDigitado(parcelaFixaInput);
   const [pedidoLiberacao, setPedidoLiberacao] =
     useState<PedidoDescontoAcordo | null>(null);
   const [motivoLiberacao, setMotivoLiberacao] = useState("");
@@ -302,16 +327,50 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     ? Number.POSITIVE_INFINITY
     : Math.max(descontoMaximoConfig, percentualLiberado ?? 0);
   const pedidoLiberacaoEmAnalise = pedidoLiberacao?.decisao === null;
+
+  // Prazo do acordo (21/12/2026): o limite do cobrador e a ultima parcela
+  // ate hoje + N meses (max_parcelas da configuracao virou meses). Passou,
+  // pede ao gestor -- mesmo molde da liberacao de desconto acima.
+  const [pedidoPrazo, setPedidoPrazo] = useState<PedidoPrazoAcordo | null>(null);
+  const [pedirPrazoAberto, setPedirPrazoAberto] = useState(false);
+  const [motivoPrazo, setMotivoPrazo] = useState("");
+  const [enviandoPrazo, setEnviandoPrazo] = useState(false);
+  const [erroPrazo, setErroPrazo] = useState("");
+  const [prazoEnviado, setPrazoEnviado] = useState<number | null>(null);
+  useEffect(() => {
+    if (isGestor) return;
+    let cancelado = false;
+    buscarPedidoPrazoAcordo(client.document)
+      .then((p) => {
+        if (!cancelado) setPedidoPrazo(p);
+      })
+      .catch((e) => {
+        // Sem a migration aplicada o modal segue com o prazo da configuracao.
+        console.error("Erro ao carregar liberação de prazo:", e);
+      });
+    return () => {
+      cancelado = true;
+    };
+  }, [isGestor, client.document]);
+  const mesesLiberados = prazoLiberadoVigente(pedidoPrazo);
+  const pedidoPrazoEmAnalise = pedidoPrazo?.decisao === null;
+  // Algum pedido ao gestor acabou de ser enviado: o modal mostra so o aviso.
+  const pedidoEnviado = liberacaoEnviada != null || prazoEnviado != null;
   const diasEntreParcelasPadrao = acordoConfiguracaoPadrao?.diasEntreParcelas ?? 30;
   // Acrescimo de parcelamento e limite de parcelas (07/12): padrao do gestor.
   // Valor fechado ou parcela fixa do gestor (15/12): o valor que ele define e
   // o que o cliente paga, sem acrescimo de parcelamento por cima.
-  const gestorDefineValor = modoFechado || parcelaFixaDigitada > 0;
+  // Parcela fixa do cobrador (21/12) segue com o acrescimo: o banco so isenta
+  // o gestor (v_sem_acrescimo no criar_acordo).
+  const gestorDefineValor = modoFechado || (isGestor && parcelaFixaDigitada > 0);
   const regraAcrescimo = useMemo(() => {
     const r = regraAcrescimoDoPadrao(acordoConfiguracaoPadrao);
     return gestorDefineValor ? { ...r, multaPercentual: 0, jurosPercentualAm: 0 } : r;
   }, [acordoConfiguracaoPadrao, gestorDefineValor]);
-  const maxParcelasCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
+  // Prazo maximo em MESES (21/12/2026; a coluna max_parcelas mudou de
+  // sentido -- ver migration 20261221000005). Liberacao do gestor estende.
+  const prazoMesesCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
+  const prazoMeses = Math.max(prazoMesesCfg, mesesLiberados ?? 0);
   const [formaPagamentoParcelas, setFormaPagamentoParcelas] = useState(
     FORMAS_PAGAMENTO_PARCELAS[0],
   );
@@ -479,6 +538,48 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     }
   };
 
+  // Pedido de prazo ao gestor (21/12/2026): o retrato do que foi montado
+  // (meses, ultima parcela, quantidade, valor) vai junto para ele decidir.
+  const enviarPedidoPrazo = async () => {
+    setErroPrazo("");
+    if (!motivoPrazo.trim()) {
+      setErroPrazo("Explique ao gestor por que o prazo maior.");
+      return;
+    }
+    if (!ultimaParcela?.data || mesesPedido < 1) {
+      setErroPrazo("Monte as parcelas antes de pedir.");
+      return;
+    }
+    setEnviandoPrazo(true);
+    try {
+      await pedirPrazoAcordo({
+        documento: client.document,
+        meses: mesesPedido,
+        ultimaParcela: ultimaParcela.data,
+        numeroParcelas: nDemais,
+        valorNegociado: totalComAcrescimo,
+        motivo: motivoPrazo,
+      });
+      setPedidoPrazo({
+        id: "",
+        decisao: null,
+        meses_pedido: mesesPedido,
+        meses_aprovado: null,
+        valido_ate: null,
+        resposta: null,
+        usado: false,
+        created_at: new Date().toISOString(),
+      });
+      setPedirPrazoAberto(false);
+      setError("");
+      setPrazoEnviado(mesesPedido);
+    } catch (e) {
+      setErroPrazo(e instanceof Error ? e.message : "Falha ao enviar o pedido.");
+    } finally {
+      setEnviandoPrazo(false);
+    }
+  };
+
   // Datas das parcelas (01/12, igual a simulacao): Diario/Semanal/
   // Quinzenal/Mensal + data da 1a das DEMAIS (a entrada e hoje, via Pix).
   // Comeca no que veio da simulacao ou no "Dias entre parcelas" do padrao.
@@ -504,9 +605,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // dividir. Em todo caso, entrada + soma das demais == total negociado.
   const entradaParteIgual = (n: number) =>
     dividirEmParcelas(totalNegociado, n + 1)[0] ?? 0;
+  // Entrada comeca vazia (usuario, 21/12/2026, igual a simulacao): e o campo
+  // que se digita. Vinda da simulacao, ja vem com o valor de la.
   const [valorEntradaInput, setValorEntradaInput] = useState<string>(() => {
-    const v = simulacao?.parcelas[0]?.valor ?? entradaParteIgual(numeroParcelas);
-    return v.toFixed(2).replace(".", ",");
+    const v = simulacao?.parcelas[0]?.valor;
+    return v != null ? v.toFixed(2).replace(".", ",") : "";
   });
   const valorEntrada = lerValorDigitado(valorEntradaInput);
   // Parcela fixa do gestor (15/12): a quantidade sai da conta; acima do teto
@@ -609,6 +712,30 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     setDataPrimeiraParcela(primeira);
     redatar(primeira, per);
   };
+  // "Limpar alteracoes" da etapa 3 (21/12/2026, usuario): volta ao padrao
+  // -- entrada vazia, sem valor fixo, frequencia e 1a data do padrao, 2
+  // parcelas. Titulos e encargos (etapas 1 e 2) ficam como estao.
+  const periodicidadePadrao = periodicidadeDoIntervalo(diasEntreParcelasPadrao);
+  const etapa3Alterada =
+    valorEntradaInput.trim() !== "" ||
+    parcelaFixaInput.trim() !== "" ||
+    periodicidade !== periodicidadePadrao ||
+    dataEditada ||
+    numeroParcelas !== 2 ||
+    parcelasDirty;
+  const limparEtapa3 = () => {
+    const primeira = primeiraDataSugerida(hoje, periodicidadePadrao);
+    setValorEntradaInput("");
+    setParcelaFixaInput("");
+    setPeriodicidade(periodicidadePadrao);
+    setDataPrimeiraParcela(primeira);
+    setDataEditada(false);
+    setNumeroParcelas(2);
+    setParcelas(montarParcelasComEntrada(0, 2, primeira, periodicidadePadrao));
+    setParcelasDirty(false);
+    setRecalcNotice(false);
+    setError("");
+  };
   const escolherPrimeiraData = (d: string) => {
     if (!d) return;
     setDataPrimeiraParcela(d);
@@ -621,15 +748,22 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // 07/12); lista com rolagem propria. O numero que
   // ja estava (ex.: veio da simulacao) entra mesmo fora da faixa.
   const restoPlanos = Math.max(totalNegociado - valorEntrada, 0);
+  // Prazo (21/12/2026): os planos vao ate onde a ultima parcela cabe no
+  // prazo (12 meses = 12 mensais, ~26 quinzenais, ~52 semanais...).
+  const dataLimite = dataLimitePrazo(hoje, prazoMeses);
   const maxPlanos = Math.max(
     1,
-    Math.min(maxParcelasCfg, Math.floor(restoPlanos / PARCELA_MINIMA)),
+    Math.min(
+      MAX_PARCELAS_LISTA,
+      Math.floor(restoPlanos / PARCELA_MINIMA),
+      parcelasNoPrazo(dataPrimeiraParcela, periodicidade, dataLimite),
+    ),
   );
   const planos = useMemo(() => {
     const ns = Array.from({ length: maxPlanos }, (_, k) => k + 1);
-    // Gestor (08/12): a quantidade que ele escolheu a mao entra mesmo acima
-    // do limite do padrao e da parcela minima.
-    if (numeroParcelas > maxPlanos && (numeroParcelas <= maxParcelasCfg || isGestor)) ns.push(numeroParcelas);
+    // A quantidade que ja estava (simulacao, gestor a mao) entra mesmo fora
+    // da faixa; passando do prazo, o cobrador pede ao gestor.
+    if (numeroParcelas > maxPlanos && (numeroParcelas <= MAX_PARCELAS_LISTA || isGestor)) ns.push(numeroParcelas);
     return ns.map((n) => {
       const valores = dividirEmParcelas(restoPlanos, n);
       const ac = aplicarAcrescimo(
@@ -650,7 +784,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         ultima: dataDaParcela(dataPrimeiraParcela, n - 1, periodicidade),
       };
     });
-  }, [maxPlanos, maxParcelasCfg, isGestor, numeroParcelas, restoPlanos, dataPrimeiraParcela, periodicidade, hoje, regraAcrescimo]);
+  }, [maxPlanos, isGestor, numeroParcelas, restoPlanos, dataPrimeiraParcela, periodicidade, hoje, regraAcrescimo]);
   const planoMarcadoRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (step === 3) planoMarcadoRef.current?.scrollIntoView({ block: "nearest" });
@@ -753,6 +887,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const valoresDemais = parcelasFinais.slice(1).map((p) => p.valor);
   const nDemais = valoresDemais.length;
   const ultimaParcela = parcelas[parcelas.length - 1];
+  // Ultima parcela depois do prazo (cobrador): pede ao gestor. O banco
+  // confere de novo no criar_acordo.
+  const prazoExcede =
+    !isGestor && !!ultimaParcela?.data && nDemais > 0 && ultimaParcela.data > dataLimite;
+  const mesesPedido = ultimaParcela?.data ? mesesDoPrazo(hoje, ultimaParcela.data) : 0;
   const textoProposta = useMemo(() => {
     if (nDemais === 0) return "";
     const iguais = valoresDemais.every((v) => Math.abs(v - valoresDemais[0]) < 0.005);
@@ -1018,16 +1157,30 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       setError("Monte ao menos uma parcela.");
       return;
     }
+    // Entrada e a parcela 1 e o banco recusa parcela sem valor (21/12/2026:
+    // apagar a entrada dava a mensagem generica abaixo).
+    if (!(valorEntrada > 0)) {
+      setError("Digite a entrada de hoje (Pix): o acordo começa com ela.");
+      return;
+    }
+    if (valorEntrada >= totalNegociado) {
+      setError(
+        `A entrada (${formatCurrency(valorEntrada)}) precisa ser menor que o total (${formatCurrency(totalNegociado)}). Para quitar tudo de uma vez, use Receber pagamento.`,
+      );
+      return;
+    }
     for (const p of parcelas) {
       if (!p.data || !(parseFloat(p.valor) > 0)) {
-        setError("Toda parcela precisa de valor positivo e data.");
+        setError(
+          `A parcela ${p.numero} está ${!p.data ? "sem data" : "sem valor"}. Abra "Ver e editar" e corrija.`,
+        );
         return;
       }
     }
-    // O limite do padrao vale so para os cobradores (08/12; o banco confere).
-    if (!isGestor && parcelas.length - 1 > maxParcelasCfg) {
+    // Prazo (21/12/2026): vale so para os cobradores; o banco confere.
+    if (prazoExcede) {
       setError(
-        `O acordo vai até ${maxParcelasCfg} parcelas, fora a entrada. Hoje são ${parcelas.length - 1}.`,
+        `A última parcela (${formatDate(ultimaParcela.data)}) passa do prazo de ${prazoMeses} meses (até ${formatDate(dataLimite)}). Aumente o valor da parcela, mude a frequência ou peça o prazo ao gestor.`,
       );
       return;
     }
@@ -1050,6 +1203,34 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   /** Valida a etapa 4 (forma de pagamento/testemunhas) e avanca pra
    * confirmacao da entrada -- ou pede confirmacao de titulos a vencer
    * antes, igual o fluxo anterior fazia no submit final. */
+  /** O que falta para o Continuar da etapa (21/12/2026, usuario: o botao fica
+   * cinza enquanto falta algo). null = pode seguir. Os handlers seguem
+   * conferindo e dizem o que fazer. */
+  const faltaParaContinuar = (ignorarPrazo = false): string | null => {
+    if (step === 2) {
+      if (valorFechadoAcimaDivida) return "O valor fechado passa da dívida com multa e juros.";
+      if (descontoExcede) return "O desconto passa do máximo permitido.";
+      return null;
+    }
+    if (step === 3) {
+      if (parcelas.length === 0) return "Monte ao menos uma parcela.";
+      if (!(valorEntrada > 0)) return "Digite a entrada de hoje.";
+      if (valorEntrada >= totalNegociado) return "A entrada precisa ser menor que o total.";
+      if (parcelas.some((p) => !p.data || !(parseFloat(p.valor) > 0)))
+        return "Alguma parcela está sem valor ou sem data.";
+      if (parcelaFixaExcede) return "O valor de cada parcela dá parcelas demais.";
+      if (!totalBate) return "A soma das parcelas não bate com o total.";
+      if (prazoExcede && !ignorarPrazo)
+        return "A última parcela passa do prazo: aguarde a resposta do gestor.";
+      return null;
+    }
+    if (step === 4 && !formaPagamentoParcelas) return "Escolha a forma de pagamento das parcelas.";
+    return null;
+  };
+  const faltaContinuar = faltaParaContinuar();
+  // Pedir prazo ao gestor: o resto do plano precisa estar completo (entrada).
+  const faltaParaPedirPrazo = faltaParaContinuar(true);
+
   const handleAvancarPagamento = () => {
     setError("");
 
@@ -1332,17 +1513,29 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               </p>
             </div>
           )}
+          {prazoEnviado != null && (
+            <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 rounded-xl space-y-1">
+              <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                Pedido de prazo de {prazoEnviado} meses enviado ao gestor
+              </p>
+              <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                Quando ele aprovar, abra o acordo deste cliente de novo: o
+                prazo liberado já vem disponível (vale 3 dias).
+              </p>
+            </div>
+          )}
 
           {/* Erro desce do topo (toast, 03/12): nao empurra o formulario. */}
-          <AvisoTopo mensagem={liberacaoEnviada == null ? error : ""} onFechar={() => setError("")} />
+          <AvisoTopo mensagem={!pedidoEnviado ? error : ""} onFechar={() => setError("")} />
 
-          {liberacaoEnviada == null && (step === 1 || step === 4) && (
+          {!pedidoEnviado && (step === 1 || step === 4) && (
             <AvisoOutroAcordo
               quantidade={outrosAcordos.acordos.length}
               vendas={outrosAcordos.vendasEmAcordo}
             />
           )}
-          {liberacaoEnviada == null && step === 1 && (
+          {!pedidoEnviado && step === 1 && (
             <div className="space-y-2">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1497,7 +1690,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             </div>
           )}
 
-          {liberacaoEnviada == null && step === 2 && (
+          {!pedidoEnviado && step === 2 && (
             <div className="space-y-5 sm:space-y-0 sm:grid sm:grid-cols-2 sm:gap-5 sm:items-stretch">
               {/* 2 colunas no computador (03/12): esquerda = a conta (valor,
                   multa e juros, desconto, total); direita = o que o cobrador
@@ -1728,7 +1921,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             </div>
           )}
 
-          {liberacaoEnviada == null && step === 3 && (
+          {!pedidoEnviado && step === 3 && (
             <div className="space-y-5 sm:space-y-0 sm:grid sm:grid-cols-2 sm:gap-5 sm:items-start">
               {/* 2 colunas no computador (usuario, 01/12) */}
               <div className="space-y-5">
@@ -1774,6 +1967,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   />
                 </div>
                 {totalNegociado > 0 &&
+                valorEntradaInput.trim() !== "" &&
                 !(valorEntrada > 0 && valorEntrada < totalNegociado) ? (
                   <p className="mt-1 text-xs text-red-600">
                     A entrada precisa ser maior que zero e menor que o total.
@@ -1831,8 +2025,20 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               </div>
               {/* Como paga o resto: periodicidade + planos com rolagem */}
               <div>
-                <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                  Como paga o resto
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                    Como paga o resto
+                  </div>
+                  {etapa3Alterada && (
+                    <button
+                      type="button"
+                      onClick={limparEtapa3}
+                      title="Volta entrada, frequência, data e parcelas ao padrão"
+                      className="text-xs font-medium text-gray-500 hover:text-indigo-600 underline dark:text-dark-text-secondary"
+                    >
+                      Limpar alterações
+                    </button>
+                  )}
                 </div>
                 <div className="mt-1.5 grid grid-cols-4 gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg-tertiary p-1">
                   {PERIODICIDADES.map((p) => (
@@ -1850,9 +2056,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     </button>
                   ))}
                 </div>
-                {/* Parcela de valor fixo (15/12, gestor): todas iguais, a
-                    ultima com o resto -- no lugar da lista de planos. */}
-                {isGestor && (
+                {/* Parcela de valor fixo: todas iguais, a ultima com o resto
+                    -- no lugar da lista de planos. Gestor (15/12) e todos os
+                    cobradores (21/12/2026). */}
+                {(
                   <div className="mt-2">
                     <div className="flex items-baseline justify-between gap-2">
                       <label
@@ -1909,6 +2116,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                           <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
                             {n} parcela{n > 1 ? "s" : ""} · última em {formatDate(ultimaParcela?.data ?? null)}
                           </span>
+                          {/* Aviso, nao trava (decisao do usuario, 21/12). */}
+                          {quebrada && iguais > 0 && (
+                            <span className="mt-1 block text-xs font-medium text-amber-700 dark:text-amber-400">
+                              A última parcela fica menor ({formatCurrency(ultima)}): é o que sobra da divisão.
+                            </span>
+                          )}
                         </>
                       );
                     })()}
@@ -1958,19 +2171,22 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </ListaRolavel>
                 </div>
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · até {maxParcelasCfg} parcelas.
+                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · prazo de até {prazoMeses} meses (última até {formatDate(dataLimite)}).
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
-                {isGestor && (
-                  <div className="mt-1.5">
-                    <OutraQuantidadeParcelas
-                      atual={numeroParcelas}
-                      limitePadrao={maxParcelasCfg}
-                      onEscolher={setNumeroParcelas}
-                    />
-                  </div>
-                )}
+                {/* Todos escolhem (21/12/2026): o cobrador com a parcela
+                    minima; passou do prazo, pede os meses ao gestor. */}
+                <div className="mt-1.5">
+                  <OutraQuantidadeParcelas
+                    atual={numeroParcelas}
+                    limitePadrao={maxPlanos}
+                    onEscolher={setNumeroParcelas}
+                    gestor={isGestor}
+                    restante={restoPlanos}
+                    parcelaMinima={PARCELA_MINIMA}
+                  />
+                </div>
                 </>
                 )}
                 {acrescimoTotal > 0 && (
@@ -1979,12 +2195,41 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     {formatCurrency(totalComAcrescimo)}
                   </p>
                 )}
+                {/* Prazo (21/12/2026): liberado, em analise ou passou. */}
+                {!isGestor && mesesLiberados != null && (
+                  <div className="mt-2 p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm rounded-xl flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span>
+                      O gestor liberou prazo de até {mesesLiberados} meses para
+                      este cliente (válido até{" "}
+                      {formatDate(pedidoPrazo?.valido_ate ?? null)}).
+                      {pedidoPrazo?.resposta && ` “${pedidoPrazo.resposta}”`}
+                    </span>
+                  </div>
+                )}
+                {prazoExcede && pedidoPrazoEmAnalise && (
+                  <div className="mt-2 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-100 dark:border-amber-900/40 text-amber-800 dark:text-amber-300 text-sm rounded-xl flex items-center gap-2">
+                    <Hourglass className="w-4 h-4 shrink-0" />
+                    <span>
+                      Você já pediu {pedidoPrazo?.meses_pedido} meses ao gestor e
+                      o pedido está em análise. Quando ele aprovar, abra o
+                      acordo de novo.
+                    </span>
+                  </div>
+                )}
+                {prazoExcede && !pedidoPrazoEmAnalise && (
+                  <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">
+                    A última parcela ({formatDate(ultimaParcela?.data ?? null)})
+                    passa do prazo de {prazoMeses} meses. Aumente o valor, mude a
+                    frequência ou peça {mesesPedido} meses ao gestor.
+                  </p>
+                )}
               </div>
 
             </div>
           )}
 
-          {liberacaoEnviada == null && step === 4 && (
+          {!pedidoEnviado && step === 4 && (
             <>
               <div className="space-y-1.5">
                 <label className="text-xs font-bold text-gray-400">
@@ -2041,7 +2286,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             </>
           )}
 
-          {liberacaoEnviada == null && step === 5 && (
+          {!pedidoEnviado && step === 5 && (
             <div className="space-y-4">
               <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
                 A entrada de <strong>{formatCurrency(valorEntrada)}</strong> precisa
@@ -2162,7 +2407,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5 relative z-10 bg-white dark:bg-dark-bg shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)]">
           {/* Resumo nas etapas (01/12, como na simulacao). Na 2 nao: o total
               ja esta na caixa da conta, em destaque (03/12). */}
-          {liberacaoEnviada == null && step !== 2 && (
+          {!pedidoEnviado && step !== 2 && (
             <div className="flex items-center justify-between gap-3 text-sm text-gray-800 dark:text-dark-text">
               <div className="min-w-0">
                 {step === 1 ? (
@@ -2178,6 +2423,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       {formatCurrency(saldoSelecionado)}
                     </strong>
                   </>
+                ) : step === 3 && !(valorEntrada > 0) ? (
+                  <span className="text-gray-500">
+                    Digite a entrada de hoje para ver o plano.
+                  </span>
                 ) : nDemais === 0 ? (
                   <>
                     Total do acordo{" "}
@@ -2220,7 +2469,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             </div>
           )}
           <div className="flex gap-3">
-          {liberacaoEnviada != null ? (
+          {pedidoEnviado ? (
             <button
               type="button"
               onClick={onClose}
@@ -2241,7 +2490,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 type="button"
                 onClick={handleContinuar}
                 disabled={selecionados.size === 0}
-                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50"
+                title={selecionados.size === 0 ? "Marque ao menos uma parcela" : undefined}
+                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
               >
                 Continuar
               </button>
@@ -2270,6 +2520,21 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   <Send className="w-4 h-4" />
                   Pedir {descontoDigitado}% ao gestor
                 </button>
+              ) : step === 3 && prazoExcede && !pedidoPrazoEmAnalise ? (
+                // Prazo acima do limite (21/12/2026): mesmo padrao do desconto.
+                <button
+                  type="button"
+                  onClick={() => setPedirPrazoAberto(true)}
+                  disabled={faltaParaPedirPrazo != null}
+                  title={
+                    faltaParaPedirPrazo ??
+                    `A última parcela passa de ${prazoMeses} meses. O gestor pode liberar.`
+                  }
+                  className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all flex items-center justify-center gap-2 disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
+                >
+                  <Send className="w-4 h-4" />
+                  Pedir {mesesPedido} meses ao gestor
+                </button>
               ) : (
               <button
                 type="button"
@@ -2280,8 +2545,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       ? handleAvancarParcelas
                       : handleAvancarPagamento
                 }
-                disabled={step === 3 && parcelas.length === 0}
-                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50"
+                disabled={faltaContinuar != null}
+                title={faltaContinuar ?? undefined}
+                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed dark:disabled:bg-gray-700 dark:disabled:text-gray-400"
               >
                 Continuar
               </button>
@@ -2304,7 +2570,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   !entradaConfirmada ||
                   creditoEntradaPendente
                 }
-                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:opacity-50 flex items-center justify-center gap-2"
+                className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all disabled:bg-gray-300 disabled:text-gray-500 disabled:shadow-none disabled:cursor-not-allowed dark:disabled:bg-gray-700 dark:disabled:text-gray-400 flex items-center justify-center gap-2"
               >
                 {loading ? (
                   <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
@@ -2321,7 +2587,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         </div>
           {/* Pedir liberacao de desconto: janela por cima do modal (03/12). */}
           {pedirLiberacaoAberto &&
-            liberacaoEnviada == null &&
+            !pedidoEnviado &&
             step === 2 &&
             !isGestor &&
             descontoExcede &&
@@ -2391,6 +2657,82 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   >
                     <Send className="w-4 h-4" />
                     {enviandoLiberacao ? "Enviando…" : "Enviar pedido ao gestor"}
+                  </button>
+                </div>
+              </div>
+            </JanelaSobreModal>
+          )}
+          {/* Pedir prazo ao gestor (21/12/2026): mesma janela do desconto. */}
+          {pedirPrazoAberto &&
+            !pedidoEnviado &&
+            step === 3 &&
+            prazoExcede &&
+            !pedidoPrazoEmAnalise && (
+            <JanelaSobreModal tituloId="pedir-prazo-titulo">
+              <div className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl dark:bg-dark-bg-secondary">
+                <div className="flex items-start justify-between gap-3">
+                  <h3
+                    id="pedir-prazo-titulo"
+                    className="text-base font-semibold text-gray-900 dark:text-dark-text"
+                  >
+                    Pedir prazo de {mesesPedido} meses ao gestor
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={() => setPedirPrazoAberto(false)}
+                    aria-label="Fechar"
+                    className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-600 dark:hover:bg-dark-bg-tertiary"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                  {nDemais} parcela{nDemais > 1 ? "s" : ""}{" "}
+                  {nDemais > 1 ? PERIODICIDADE_PLURAL[periodicidade] : ""}, a
+                  última em{" "}
+                  <strong className="text-gray-900 dark:text-dark-text">
+                    {formatDate(ultimaParcela?.data ?? null)}
+                  </strong>{" "}
+                  · total {formatCurrency(totalComAcrescimo)}. O seu limite é de{" "}
+                  {prazoMesesCfg} meses.
+                </p>
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O gestor aprova este prazo ou um menor; a liberação vale 3
+                  dias.
+                </p>
+                {pedidoPrazo?.decisao === "recusado" && (
+                  <p className="text-xs text-red-600 dark:text-red-400">
+                    Último pedido ({pedidoPrazo.meses_pedido} meses) recusado: “
+                    {pedidoPrazo.resposta}”
+                  </p>
+                )}
+                <textarea
+                  value={motivoPrazo}
+                  onChange={(e) => setMotivoPrazo(e.target.value)}
+                  rows={3}
+                  autoFocus
+                  placeholder="Por que este prazo? (ex.: cliente só consegue pagar R$ 113 por mês)"
+                  className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm dark:bg-dark-bg dark:border-dark-border dark:text-dark-text"
+                />
+                {erroPrazo && (
+                  <p className="text-xs text-red-600 dark:text-red-400">{erroPrazo}</p>
+                )}
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setPedirPrazoAberto(false)}
+                    className="px-4 py-2.5 rounded-xl border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void enviarPedidoPrazo()}
+                    disabled={enviandoPrazo}
+                    className="flex-1 px-4 py-2.5 bg-indigo-600 text-white text-sm font-semibold rounded-xl hover:bg-indigo-700 disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <Send className="w-4 h-4" />
+                    {enviandoPrazo ? "Enviando…" : "Enviar pedido ao gestor"}
                   </button>
                 </div>
               </div>

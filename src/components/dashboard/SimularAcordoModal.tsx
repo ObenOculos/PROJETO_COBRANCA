@@ -46,11 +46,20 @@ import {
   primeiraDataSugerida,
   titulosAbertosDoCliente,
   vendasDosTitulos,
+  MAX_PARCELAS_LISTA,
+  dataLimitePrazo,
+  parcelasNoPrazo,
+  parcelasDeValorFixo,
+  MAX_PARCELAS_VALOR_FIXO,
 } from "../../filters/acordoCalculo";
 import {
   buscarPedidoDescontoAcordo,
   liberacaoAcordoVigente,
 } from "../../services/pedidosDesconto";
+import {
+  buscarPedidoPrazoAcordo,
+  prazoLiberadoVigente,
+} from "../../services/pedidosPrazoAcordo";
 import type { SimulacaoAcordo } from "./AcordoModal";
 import SeletorData from "../common/SeletorData";
 import EnviarPdfWhatsApp, { BaixarPdf } from "../common/EnviarPdfWhatsApp";
@@ -100,14 +109,30 @@ const SimularAcordoModal: React.FC<{
   // Desconto so em multa e juros para todos (07/12).
   const descontoBase: DescontoBase = "encargos";
   // Acrescimo de parcelamento e limite de parcelas (07/12): do padrao do gestor.
-  const regraAcrescimo = useMemo(
+  const regraPadrao = useMemo(
     () => regraAcrescimoDoPadrao(acordoConfiguracaoPadrao),
     [acordoConfiguracaoPadrao],
   );
-  const maxParcelasCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
-  // So o externo fecha direto na forma de pagamento; os demais (interno
-  // etc.) seguem as etapas de sempre a partir da 1a, ja preenchidas.
-  const fluxoCompleto = !externo;
+  // Prazo maximo em MESES (21/12/2026: max_parcelas mudou de sentido); a
+  // liberacao do gestor para este cliente estende (mesma regra do Fazer acordo).
+  const prazoMesesCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
+  const [mesesLiberados, setMesesLiberados] = useState<number | null>(null);
+  useEffect(() => {
+    if (isGestor) return;
+    let cancelado = false;
+    buscarPedidoPrazoAcordo(client.document)
+      .then((p) => {
+        if (!cancelado) setMesesLiberados(prazoLiberadoVigente(p));
+      })
+      .catch((e) => console.error("Erro ao carregar liberação de prazo:", e));
+    return () => {
+      cancelado = true;
+    };
+  }, [isGestor, client.document]);
+  const prazoMeses = Math.max(prazoMesesCfg, mesesLiberados ?? 0);
+  // "Seguir para o acordo" abre as etapas de sempre a partir da 1a, ja
+  // preenchidas, para todos os perfis (21/12/2026: antes o externo fechava
+  // direto na forma de pagamento).
 
   // Acordo por venda (17/12): titulo ja em outro acordo ativo nao entra.
   const outrosAcordos = useAcordosAtivosDoCliente(client);
@@ -230,18 +255,43 @@ const SimularAcordoModal: React.FC<{
       : lerValor(entradaInput);
   const entradaInvalida = !(entrada > 0) || entrada >= conta.total;
 
+  // Valor fixo da parcela (21/12/2026, mesmo campo do Fazer acordo): todas
+  // iguais, a ultima com o que sobra. No lugar da lista de planos.
+  const [parcelaFixaInput, setParcelaFixaInput] = useState("");
+  const parcelaFixaDigitada = lerValor(parcelaFixaInput);
+  const restoFixo = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
+  const valoresParcelaFixa = parcelasDeValorFixo(restoFixo, parcelaFixaDigitada);
+  const parcelaFixaExcede = valoresParcelaFixa.length > MAX_PARCELAS_VALOR_FIXO;
+  const parcelaFixa = parcelaFixaExcede ? 0 : parcelaFixaDigitada;
+  // Gestor que fixa o valor: sem acrescimo de parcelamento (igual ao Fazer
+  // acordo e ao criar_acordo); cobrador segue com o acrescimo.
+  const regraAcrescimo = useMemo(
+    () =>
+      isGestor && parcelaFixa > 0
+        ? { ...regraPadrao, multaPercentual: 0, jurosPercentualAm: 0 }
+        : regraPadrao,
+    [regraPadrao, isGestor, parcelaFixa],
+  );
+
   // Planos prontos: todos com parcela de pelo menos
   // PARCELA_MINIMA (decisao 01/12: "16x R$ 8,51" nao serve), no maximo o
   // limite do gestor (24 fora a entrada, 07/12).
   // A lista mostra 4 e o marcado; "ver mais" abre todos.
   const restoPlanos = Math.max(conta.total - (entradaInvalida ? 0 : entrada), 0);
+  // Prazo (21/12/2026): os planos vao ate onde a ultima parcela cabe no
+  // prazo do gestor (meses), qualquer que seja a frequencia.
+  const dataLimite = dataLimitePrazo(hoje, prazoMeses);
   const maxPlanos = Math.max(
     1,
-    Math.min(maxParcelasCfg, Math.floor(restoPlanos / PARCELA_MINIMA)),
+    Math.min(
+      MAX_PARCELAS_LISTA,
+      Math.floor(restoPlanos / PARCELA_MINIMA),
+      parcelasNoPrazo(primeiraData, periodicidade, dataLimite),
+    ),
   );
   const planos = useMemo(() => {
     const ns = Array.from({ length: maxPlanos }, (_, i) => i + 1);
-    if (isGestor && nManual !== null && nManual > maxPlanos) ns.push(nManual);
+    if (nManual !== null && nManual > maxPlanos) ns.push(nManual);
     return ns.map((n) => {
       const valores = dividirEmParcelas(restoPlanos, n);
       // Acrescimo do plano (plano longo: todas as parcelas), so para mostrar.
@@ -264,11 +314,11 @@ const SimularAcordoModal: React.FC<{
         ultima: dataDaParcela(primeiraData, n - 1, periodicidade),
       };
     });
-  }, [maxPlanos, isGestor, nManual, restoPlanos, primeiraData, periodicidade, hoje, regraAcrescimo]);
+  }, [maxPlanos, nManual, restoPlanos, primeiraData, periodicidade, hoje, regraAcrescimo]);
   // Plano marcado acima do possivel (entrada maior, desconto): cai no maior.
   useEffect(() => {
-    if (nParcelas > maxPlanos && !(isGestor && nParcelas === nManual)) setNParcelas(maxPlanos);
-  }, [nParcelas, maxPlanos, isGestor, nManual]);
+    if (nParcelas > maxPlanos && nParcelas !== nManual) setNParcelas(maxPlanos);
+  }, [nParcelas, maxPlanos, nManual]);
   // Acordo por venda (17/12): com mais de uma venda a lista ja abre, cada
   // venda em bloco proprio com o circulo que marca a venda inteira.
   const vendas = useMemo(() => vendasDosTitulos(titulosDaLoja), [titulosDaLoja]);
@@ -304,9 +354,10 @@ const SimularAcordoModal: React.FC<{
             periodicidade,
             primeiraData,
             hoje,
+            valorFixo: parcelaFixa,
           })
         : [],
-    [conta.total, entrada, entradaInvalida, nParcelas, periodicidade, primeiraData, hoje],
+    [conta.total, entrada, entradaInvalida, nParcelas, periodicidade, primeiraData, hoje, parcelaFixa],
   );
   // O que o cliente paga: base + acrescimo de parcelamento (07/12). O
   // cronograma acima (base) e o que segue para o Fazer acordo.
@@ -323,6 +374,12 @@ const SimularAcordoModal: React.FC<{
   const totalComAcrescimo = Math.round((conta.total + acrescimoTotal) * 100) / 100;
   const demais = cronogramaFinal.filter((p) => !p.entrada);
   const valoresDemais = Array.from(new Set(demais.map((p) => p.valor)));
+  // Quantas parcelas o cronograma tem de fato (com valor fixo, sai da conta).
+  const nDemais = demais.length;
+  // Prazo (21/12/2026): passou, o Fazer acordo abre nas parcelas para pedir
+  // ao gestor. Aqui so avisa.
+  const ultimaDemais = demais[nDemais - 1];
+  const prazoExcede = !isGestor && !!ultimaDemais && ultimaDemais.data > dataLimite;
 
   const textoCliente = useMemo(() => {
     if (cronograma.length === 0) return "";
@@ -334,12 +391,12 @@ const SimularAcordoModal: React.FC<{
         ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais).`
         : "",
       `Entrada hoje: ${formatCurrency(entrada)}`,
-      `+ ${nParcelas > 1 ? `${nParcelas} parcelas ${PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(demais[0]?.valor ?? 0)}${valoresDemais.length > 1 ? ` (a última de ${formatCurrency(ultima.valor)})` : ""}`,
-      `1ª parcela em ${formatDate(primeiraData)}${ultima && nParcelas > 1 ? `, última em ${formatDate(ultima.data)}` : ""}.`,
+      `+ ${nDemais > 1 ? `${nDemais} parcelas ${PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(demais[0]?.valor ?? 0)}${valoresDemais.length > 1 ? ` (a última de ${formatCurrency(ultima.valor)})` : ""}`,
+      `1ª parcela em ${formatDate(primeiraData)}${ultima && nDemais > 1 ? `, última em ${formatDate(ultima.data)}` : ""}.`,
       `Valores válidos para hoje (${formatDate(hoje)}).`,
     ];
     return linhas.filter(Boolean).join("\n");
-  }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nParcelas, periodicidade, primeiraData, hoje, acrescimoTotal, totalComAcrescimo, regraAcrescimo.aPartirParcela]);
+  }, [cronograma, demais, valoresDemais, client.client, conta, entrada, nDemais, periodicidade, primeiraData, hoje, acrescimoTotal, totalComAcrescimo, regraAcrescimo.aPartirParcela]);
 
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
   // PDF da proposta (padrao 07/12: Simulacao, Extrato e Acordo) -- o mesmo
@@ -373,8 +430,11 @@ const SimularAcordoModal: React.FC<{
       // do maximo, abre na etapa do desconto, onde se pede a liberacao.
       // Interno (usuario, 01/12): segue o fluxo antigo inteiro (etapa 1 em
       // diante, ja preenchido) -- confere titulos, multa/juros e entrada.
-      travada: !descontoExcede && !fluxoCompleto,
       pedirLiberacao: descontoExcede,
+      // Prazo acima do limite (21/12/2026): abre nas parcelas, onde se pede
+      // o prazo ao gestor.
+      pedirPrazo: !descontoExcede && prazoExcede,
+      parcelaFixa: parcelaFixa > 0 ? parcelaFixa : undefined,
       parcelas: cronograma.map((p) => ({
         numero: p.numero,
         valor: p.valor,
@@ -705,7 +765,77 @@ const SimularAcordoModal: React.FC<{
               ))}
             </div>
 
+            {/* Valor fixo da parcela (21/12/2026): mesmo campo do Fazer
+                acordo -- todas iguais, a ultima com o que sobra. */}
             {conta.total > 0 && (
+              <div className="mt-2">
+                <div className="flex items-baseline justify-between gap-2">
+                  <label
+                    htmlFor="simular-parcela-fixa"
+                    className="text-xs font-semibold text-gray-700 dark:text-dark-text"
+                  >
+                    Valor de cada parcela (R$)
+                  </label>
+                  {parcelaFixaInput && (
+                    <button
+                      type="button"
+                      onClick={() => setParcelaFixaInput("")}
+                      className="text-xs font-medium text-blue-600 hover:text-blue-700"
+                    >
+                      voltar aos planos
+                    </button>
+                  )}
+                </div>
+                <div className="relative mt-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
+                    R$
+                  </span>
+                  <input
+                    id="simular-parcela-fixa"
+                    type="text"
+                    inputMode="decimal"
+                    autoComplete="off"
+                    placeholder="opcional: ex. 113"
+                    value={parcelaFixaInput}
+                    onChange={(e) => setParcelaFixaInput(e.target.value)}
+                    className={`${inputClass} pl-10 py-2.5 text-base font-semibold tabular-nums`}
+                  />
+                </div>
+                {parcelaFixaExcede && (
+                  <p className="mt-1 text-xs text-red-600">
+                    Daria {valoresParcelaFixa.length} parcelas (máximo {MAX_PARCELAS_VALOR_FIXO}). Aumente o valor.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {conta.total > 0 && parcelaFixa > 0 && !entradaInvalida ? (
+              <div className="mt-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-sm dark:border-blue-900/40 dark:bg-blue-900/20">
+                {(() => {
+                  const n = valoresParcelaFixa.length;
+                  const ultima = valoresParcelaFixa[n - 1] ?? 0;
+                  const quebrada = Math.abs(ultima - parcelaFixa) >= 0.005;
+                  const iguais = quebrada ? n - 1 : n;
+                  return (
+                    <>
+                      <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
+                        {iguais > 0 && `${iguais}× ${formatCurrency(parcelaFixa)}`}
+                        {quebrada && `${iguais > 0 ? " + " : ""}1× ${formatCurrency(ultima)}`}
+                      </strong>
+                      <span className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                        {n} parcela{n > 1 ? "s" : ""} · última em {formatDate(ultimaDemais?.data ?? null)}
+                      </span>
+                      {/* Aviso, nao trava (decisao do usuario, 21/12). */}
+                      {quebrada && iguais > 0 && (
+                        <span className="mt-1 block text-xs font-medium text-amber-700 dark:text-amber-400">
+                          A última parcela fica menor ({formatCurrency(ultima)}): é o que sobra da divisão.
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
+              </div>
+            ) : conta.total > 0 && (
               <div className="mt-2">
                 {/* Todos os planos numa lista com rolagem propria (~4 a
                     vista): ver mais nao muda a altura do modal (01/12). */}
@@ -752,23 +882,33 @@ const SimularAcordoModal: React.FC<{
                   </ListaRolavel>
                 </div>
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · até {maxParcelasCfg} parcelas.
+                  Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · prazo de até {prazoMeses} meses (última até {formatDate(dataLimite)}).
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
-                {isGestor && (
-                  <div className="mt-1.5">
-                    <OutraQuantidadeParcelas
-                      atual={nParcelas}
-                      limitePadrao={maxParcelasCfg}
-                      onEscolher={(n) => {
-                        setNManual(n);
-                        setNParcelas(n);
-                      }}
-                    />
-                  </div>
-                )}
+                {/* Todos escolhem (21/12/2026), igual ao Fazer acordo. */}
+                <div className="mt-1.5">
+                  <OutraQuantidadeParcelas
+                    atual={nParcelas}
+                    limitePadrao={maxPlanos}
+                    onEscolher={(n) => {
+                      setNManual(n);
+                      setNParcelas(n);
+                    }}
+                    gestor={isGestor}
+                    restante={restoPlanos}
+                    parcelaMinima={PARCELA_MINIMA}
+                  />
+                </div>
               </div>
+            )}
+            {/* Prazo (21/12/2026): so avisa; o Fazer acordo pede ao gestor. */}
+            {prazoExcede && (
+              <p className="mt-2 text-xs font-medium text-red-600 dark:text-red-400">
+                A última parcela ({formatDate(ultimaDemais?.data ?? null)}) passa do
+                prazo de {prazoMeses} meses. Ao fechar o acordo, peça o prazo ao
+                gestor (ou aumente o valor, ou mude a frequência).
+              </p>
             )}
           </div>
 
@@ -827,10 +967,10 @@ const SimularAcordoModal: React.FC<{
                   <>
                     <strong className="tabular-nums">{formatCurrency(entrada)}</strong> hoje +{" "}
                     <strong className="tabular-nums">
-                      {nParcelas}× {formatCurrency(demais[0]?.valor ?? 0)}
+                      {nDemais}× {formatCurrency(demais[0]?.valor ?? 0)}
                     </strong>{" "}
                     <span className="text-gray-500">
-                      {nParcelas > 1 ? PLURAL[periodicidade] : ""}
+                      {nDemais > 1 ? PLURAL[periodicidade] : ""}
                     </span>
                     {acrescimoTotal > 0 && (
                       <span className="block text-xs text-amber-700 dark:text-amber-400">
@@ -871,9 +1011,7 @@ const SimularAcordoModal: React.FC<{
                     <Handshake className="h-5 w-5" />
                     {descontoExcede
                       ? "Pedir liberação"
-                      : fluxoCompleto
-                        ? "Seguir para o acordo"
-                        : "Fechar acordo"}
+                      : "Seguir para o acordo"}
                   </button>
                 )}
               </div>

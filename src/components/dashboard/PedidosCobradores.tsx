@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  CalendarClock,
   CheckCircle2,
   Hourglass,
   Inbox,
@@ -56,6 +57,11 @@ import {
   listarPedidosDescontoGestor,
   PedidoDescontoGestor,
 } from "../../services/pedidosDesconto";
+import {
+  decidirPedidoPrazo,
+  listarPedidosPrazoGestor,
+  PedidoPrazoGestor,
+} from "../../services/pedidosPrazoAcordo";
 
 // "Pedidos dos cobradores" (02/12): uma caixa de entrada para os tres pedidos
 // que o cobrador faz ao gestor sobre pagamento -- antes eram tres subabas:
@@ -67,10 +73,13 @@ import {
 // - Desconto (item 71/90): desconto antes do pagamento ou acima do maximo do
 //   acordo; vale 3 dias e o cobrador costuma estar com o cliente, por isso
 //   fica no topo (decidir_pedido_desconto).
+// - Prazo (21/12/2026): acordo com a ultima parcela depois do prazo maximo
+//   (meses) da configuracao; vale 3 dias, como o desconto, e tambem fica no
+//   topo (decidir_pedido_prazo_acordo).
 // O detalhe e a decisao de cada tipo sao os de antes; a lista, os filtros,
 // a Ficha, o lote e o mes vem do kit de Correções.
 
-export type TipoPedido = "credito" | "estorno" | "desconto";
+export type TipoPedido = "credito" | "estorno" | "desconto" | "prazo";
 
 const TIPOS: {
   key: TipoPedido;
@@ -81,7 +90,10 @@ const TIPOS: {
   { key: "credito", label: "Crédito", icon: Store, cor: "text-teal-700 bg-teal-50 dark:text-teal-300 dark:bg-teal-900/30" },
   { key: "estorno", label: "Estorno", icon: RotateCcw, cor: "text-rose-700 bg-rose-50 dark:text-rose-300 dark:bg-rose-900/30" },
   { key: "desconto", label: "Desconto", icon: Percent, cor: "text-indigo-700 bg-indigo-50 dark:text-indigo-300 dark:bg-indigo-900/30" },
+  { key: "prazo", label: "Prazo", icon: CalendarClock, cor: "text-amber-700 bg-amber-50 dark:text-amber-300 dark:bg-amber-900/30" },
 ];
+/** Desconto e prazo valem 3 dias e o cobrador costuma estar com o cliente. */
+const urgente = (t: TipoPedido) => t === "desconto" || t === "prazo";
 const tipoInfo = (t: TipoPedido) => TIPOS.find((x) => x.key === t)!;
 
 /** Credito: um pedido pode ter varias parcelas (mesmo lote). */
@@ -109,6 +121,7 @@ interface Item {
   lote?: Lote;
   correcao?: PedidoCorrecao;
   desconto?: PedidoDescontoGestor;
+  prazo?: PedidoPrazoGestor;
 }
 
 interface PagamentoResumo {
@@ -125,6 +138,8 @@ type Dados = {
   correcoes: PedidoCorrecao[];
   pagamentos: PagamentoResumo[];
   descontos: PedidoDescontoGestor[];
+  /** Ausente no cache de antes de 21/12/2026. */
+  prazos?: PedidoPrazoGestor[];
 };
 
 type Ordem = "espera" | "valor";
@@ -219,6 +234,23 @@ const montarItens = (d: Dados): Item[] => [
       desconto: p,
     }),
   ),
+  ...(d.prazos ?? []).map(
+    (p): Item => ({
+      key: `p:${p.id}`,
+      tipo: "prazo",
+      documento: p.documento,
+      cliente: p.cliente,
+      cobradorId: p.solicitado_por_id,
+      criadoEm: p.created_at,
+      valor: p.valor_negociado,
+      motivo: p.motivo,
+      decisao: p.decisao,
+      decididoEm: p.decidido_em,
+      decididoPor: p.decidido_por_id,
+      resposta: p.resposta,
+      prazo: p,
+    }),
+  ),
 ];
 
 const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
@@ -262,11 +294,16 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
     setErro(null);
     try {
       const { de, ate } = limitesDoMes(mes);
-      const [creditos, painel, correcoes, descontos] = await Promise.all([
+      const [creditos, painel, correcoes, descontos, prazos] = await Promise.all([
         listarAtribuicoesGestor(de, ate),
         carregarPainelAtribuicao(),
         listarPedidosCorrecao({ desde: de, ate }),
         listarPedidosDescontoGestor(de, ate),
+        // Sem a migration 20261221000005 a tela segue sem os pedidos de prazo.
+        listarPedidosPrazoGestor(de, ate).catch((e) => {
+          console.error("Erro ao carregar pedidos de prazo:", e);
+          return [] as PedidoPrazoGestor[];
+        }),
       ]);
       // Pagamento pedido + o estorno gravado (valor efetivamente estornado).
       const ids = Array.from(
@@ -285,7 +322,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         if (error) throw error;
         pagamentos.push(...((data ?? []) as PagamentoResumo[]));
       }
-      const novo: Dados = { creditos, painel, correcoes, pagamentos, descontos };
+      const novo: Dados = { creditos, painel, correcoes, pagamentos, descontos, prazos };
       setDados(novo);
       gravarCacheTela<Dados>(chaveCache(mes), novo);
     } catch (e) {
@@ -293,7 +330,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
       setErro(
         (e as { message?: string } | null)?.message || "Falha ao carregar os pedidos.",
       );
-      setDados({ creditos: [], painel: [], correcoes: [], pagamentos: [], descontos: [] });
+      setDados({ creditos: [], painel: [], correcoes: [], pagamentos: [], descontos: [], prazos: [] });
     }
   }, [mes]);
 
@@ -368,12 +405,13 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         (!cobrador || i.cobradorId === cobrador),
     );
     if (secao === "decididos") return l;
-    // Desconto primeiro: vale 3 dias e o cobrador costuma estar com o cliente.
+    // Desconto e prazo primeiro: valem 3 dias e o cobrador costuma estar com
+    // o cliente.
     const chave = (i: Item) =>
       ordem === "valor" ? i.valor : -new Date(i.criadoEm).getTime();
     return [...l].sort(
       (a, b) =>
-        Number(b.tipo === "desconto") - Number(a.tipo === "desconto") ||
+        Number(urgente(b.tipo)) - Number(urgente(a.tipo)) ||
         chave(b) - chave(a) ||
         a.key.localeCompare(b.key),
     );
@@ -413,6 +451,8 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
       const pag = pagamentos.get(p.sale_payment_id);
       const resta = pag ? disponivel(pag.id, Number(pag.payment_amount)) : p.valor;
       setValorTexto(Math.min(Number(p.valor), resta).toFixed(2).replace(".", ","));
+    } else if (i?.prazo) {
+      setValorTexto(String(i.prazo.meses_pedido));
     } else if (i?.desconto) {
       const p = i.desconto;
       setValorTexto(
@@ -463,6 +503,17 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
           }`
         : `Estorno recusado (${quem}).`;
     }
+    if (i.prazo) {
+      const r = await decidirPedidoPrazo({
+        id: i.prazo.id,
+        aprovar,
+        mesesAprovado: aprovar ? (valorDigitado ?? i.prazo.meses_pedido) : undefined,
+        resposta,
+      });
+      return r.decisao === "aprovado"
+        ? `Prazo de até ${r.meses ?? valorDigitado ?? i.prazo.meses_pedido} meses liberado no acordo (${quem}), válido até ${dataBR(r.valido_ate ?? null)}.`
+        : `Prazo recusado (${quem}).`;
+    }
     const p = i.desconto!;
     const acordo = ehAcordo(p);
     const v =
@@ -505,6 +556,13 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         setErroAcao(
           `Informe um desconto entre R$ 0,01 e menos que ${formatCurrency(p.valor_devido)}.`,
         );
+        return;
+      }
+    }
+    if (aprovar && i.prazo) {
+      valor = lerValor(valorTexto);
+      if (!(Number.isInteger(valor) && valor >= 1 && valor <= i.prazo.meses_pedido)) {
+        setErroAcao(`Informe um número inteiro de meses entre 1 e ${i.prazo.meses_pedido} (o pedido).`);
         return;
       }
     }
@@ -625,6 +683,15 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         </div>
       );
     }
+    if (i.prazo) {
+      const pz = i.prazo;
+      return (
+        <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+          Acordo com {pz.numero_parcelas} {pz.numero_parcelas === 1 ? "parcela" : "parcelas"}, a última em{" "}
+          {formatDate(pz.ultima_parcela)} · total {formatCurrency(pz.valor_negociado)}
+        </div>
+      );
+    }
     const p = i.desconto!;
     return (
       <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
@@ -641,6 +708,13 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
       return (
         <div className="text-sm font-semibold text-rose-700 dark:text-rose-400 whitespace-nowrap">
           − {formatCurrency(i.valor)}
+        </div>
+      );
+    }
+    if (i.prazo) {
+      return (
+        <div className="text-sm font-semibold text-gray-900 dark:text-dark-text whitespace-nowrap">
+          {i.prazo.meses_pedido} meses
         </div>
       );
     }
@@ -672,7 +746,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
   };
 
   const rotuloAprovar = (t: TipoPedido) =>
-    t === "estorno" ? "Estornar" : t === "desconto" ? "Liberar" : "Aprovar";
+    t === "estorno" ? "Estornar" : urgente(t) ? "Liberar" : "Aprovar";
 
   const painelDecisao = (i: Item | null) => {
     const v = lerValor(valorTexto);
@@ -692,7 +766,9 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
               <span className="text-[11px] font-semibold text-gray-600 dark:text-dark-text-secondary">
                 {i.tipo === "estorno"
                   ? "Valor a estornar"
-                  : descontoP && ehAcordo(descontoP)
+                  : i.prazo
+                    ? "Prazo liberado (meses)"
+                    : descontoP && ehAcordo(descontoP)
                     ? "Desconto autorizado (%)"
                     : "Desconto autorizado"}
               </span>
@@ -735,6 +811,12 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
           <div className="text-[11px] text-rose-700 dark:text-rose-400">
             Sai do caixa de {nome(i.cobradorId)}. O estorno é um registro novo;
             o pagamento original fica no histórico.
+          </div>
+        )}
+        {acao === "aprovar" && i?.prazo && v > 0 && v < i.prazo.meses_pedido && (
+          <div className="text-xs text-amber-700 dark:text-amber-400">
+            Menor que o pedido: a última parcela pode ir até {v} meses depois do
+            dia do acordo, e o cobrador precisa refazer as parcelas.
           </div>
         )}
         {acao === "aprovar" && descontoP && ehAcordo(descontoP) && v > 0 &&
@@ -793,6 +875,8 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
     if (i.correcao) {
       const est = i.correcao.estorno_id ? pagamentos.get(i.correcao.estorno_id) : undefined;
       texto = `Estornado ${formatCurrency(est ? Math.abs(Number(est.payment_amount)) : i.valor)}`;
+    } else if (i.prazo) {
+      texto = `Liberado ${i.prazo.meses_aprovado ?? ""} meses até ${dataBR(i.prazo.valido_ate)}`;
     } else if (i.desconto) {
       texto = ehAcordo(i.desconto)
         ? `Liberado ${pctTexto(i.desconto.desconto_percentual_aprovado)} até ${dataBR(i.desconto.valido_ate)}`
@@ -823,7 +907,8 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         </h2>
         <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
           Crédito de pagamento feito na loja, estorno de pagamento registrado
-          errado e liberação de desconto. Desconto fica no topo: vale 3 dias.
+          errado e liberação de desconto ou de prazo do acordo. Desconto e
+          prazo ficam no topo: valem 3 dias.
         </p>
       </div>
 
@@ -1039,7 +1124,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                             </div>
                             <div className="flex lg:flex-col items-center lg:items-end gap-3 lg:gap-0.5 flex-shrink-0 lg:min-w-[9rem]">
                               {valorLinha(i)}
-                              {i.tipo === "desconto" ? (
+                              {urgente(i.tipo) ? (
                                 <div className="text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 whitespace-nowrap">
                                   cobrador esperando · {espera} {espera === 1 ? "dia" : "dias"}
                                 </div>

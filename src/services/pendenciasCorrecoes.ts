@@ -16,7 +16,11 @@ export const avisarPendenciasMudaram = () => {
 
 export const contarPendenciasCorrecoes = async (): Promise<number> => {
   const contar = async (
-    tabela: "pedidos_correcao_pagamento" | "atribuicoes_pagamento" | "pedidos_desconto",
+    tabela:
+      | "pedidos_correcao_pagamento"
+      | "atribuicoes_pagamento"
+      | "pedidos_desconto"
+      | "pedidos_prazo_acordo",
   ) => {
     const { count, error } = await supabase
       .from(tabela)
@@ -29,6 +33,8 @@ export const contarPendenciasCorrecoes = async (): Promise<number> => {
     contar("pedidos_correcao_pagamento"),
     contar("atribuicoes_pagamento"),
     contar("pedidos_desconto"),
+    // Prazo do acordo (21/12/2026); sem a migration, nao conta.
+    contar("pedidos_prazo_acordo").catch(() => 0),
     // Acordo de cobrador ainda nao enviado ao financeiro (01/12).
     contarAcordosSemEnvio().catch(() => 0),
   ]);

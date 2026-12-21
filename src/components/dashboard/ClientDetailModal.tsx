@@ -841,10 +841,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   };
   const mostrarAcordo =
     podeFazerAcordo(userType) && (!!acordoAtivo || hasRealPendingValue);
-  // Acordo (usuario, 01/12): externo comeca direto na simulacao (botoes,
-  // mais liberdade -- clientes antigos). Os demais (interno etc.) escolhem
-  // Simular ou Fazer acordo; o Fazer acordo segue as etapas de sempre.
-  const acordoPelaSimulacao = userType === "collector";
+  // Acordo: todos os perfis escolhem Simular ou Fazer acordo; o Fazer acordo
+  // segue as etapas de sempre (usuario, 21/12/2026: o externo tambem -- antes,
+  // 01/12, ele comecava direto na simulacao).
   const [menuAcordoAberto, setMenuAcordoAberto] = useState(false);
   // Acordo por venda (17/12): o cliente pode ter mais de um acordo ativo e
   // venda fora deles. Cada acordo aparece com as vendas dele; com venda
@@ -878,11 +877,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   // Um acordo so e nada fora dele: abre direto, como sempre.
   const acordoDireto =
     !!acordoAtivo && acordosAtivos.length <= 1 && !temVendaForaDoAcordo;
-  const acordoComMenu =
-    !acordoDireto && (!!acordoAtivo || !acordoPelaSimulacao);
+  const acordoComMenu = !acordoDireto;
   const abrirAcordo = () => {
     if (acordoDireto && acordoAtivo) setAcordoDetalheId(acordoAtivo.id);
-    else if (!acordoAtivo && acordoPelaSimulacao) setIsSimularOpen(true);
     else setMenuAcordoAberto((v) => !v);
   };
   const rotuloAcordoAtivo = (id: string, criadoEm: string) => {
@@ -1421,9 +1418,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                               ? acordosAtivos.length > 1
                                 ? `${acordosAtivos.length} acordos`
                                 : "Acordo"
-                              : acordoPelaSimulacao
-                                ? "Fazer acordo"
-                                : "Acordo"}
+                              : "Acordo"}
                           {acordoComMenu && (
                             <ChevronDown className="h-3.5 w-3.5 text-gray-400" />
                           )}

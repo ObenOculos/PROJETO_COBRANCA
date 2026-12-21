@@ -367,6 +367,7 @@ export type Database = {
           multa_percentual_aplicado: number;
           numero_parcelas: number;
           pedido_desconto_id: string | null;
+          pedido_prazo_id: string | null;
           resolved_at: string | null;
           status: string;
           testemunha1_cpf: string | null;
@@ -398,6 +399,7 @@ export type Database = {
           multa_percentual_aplicado?: number;
           numero_parcelas: number;
           pedido_desconto_id?: string | null;
+          pedido_prazo_id?: string | null;
           resolved_at?: string | null;
           status?: string;
           testemunha1_cpf?: string | null;
@@ -429,6 +431,7 @@ export type Database = {
           multa_percentual_aplicado?: number;
           numero_parcelas?: number;
           pedido_desconto_id?: string | null;
+          pedido_prazo_id?: string | null;
           resolved_at?: string | null;
           status?: string;
           testemunha1_cpf?: string | null;
@@ -2214,6 +2217,63 @@ export type Database = {
           },
         ];
       };
+      pedidos_prazo_acordo: {
+        Row: {
+          cliente: string | null;
+          created_at: string;
+          decidido_em: string | null;
+          decidido_por_id: string | null;
+          decisao: string | null;
+          documento: string;
+          id: string;
+          meses_aprovado: number | null;
+          meses_pedido: number;
+          motivo: string;
+          numero_parcelas: number;
+          resposta: string | null;
+          solicitado_por_id: string;
+          ultima_parcela: string;
+          valido_ate: string | null;
+          valor_negociado: number;
+        };
+        Insert: {
+          cliente?: string | null;
+          created_at?: string;
+          decidido_em?: string | null;
+          decidido_por_id?: string | null;
+          decisao?: string | null;
+          documento: string;
+          id?: string;
+          meses_aprovado?: number | null;
+          meses_pedido: number;
+          motivo: string;
+          numero_parcelas: number;
+          resposta?: string | null;
+          solicitado_por_id: string;
+          ultima_parcela: string;
+          valido_ate?: string | null;
+          valor_negociado: number;
+        };
+        Update: {
+          cliente?: string | null;
+          created_at?: string;
+          decidido_em?: string | null;
+          decidido_por_id?: string | null;
+          decisao?: string | null;
+          documento?: string;
+          id?: string;
+          meses_aprovado?: number | null;
+          meses_pedido?: number;
+          motivo?: string;
+          numero_parcelas?: number;
+          resposta?: string | null;
+          solicitado_por_id?: string;
+          ultima_parcela?: string;
+          valido_ate?: string | null;
+          valor_negociado?: number;
+        };
+        Relationships: [];
+      };
       recebimentos_historico: {
         Row: {
           acordo_pagamento_id: string | null;
@@ -3471,6 +3531,15 @@ export type Database = {
         };
         Returns: Json;
       };
+      decidir_pedido_prazo_acordo: {
+        Args: {
+          p_aprovar: boolean;
+          p_id: string;
+          p_meses_aprovado?: number;
+          p_resposta?: string;
+        };
+        Returns: Json;
+      };
       decidir_venda_cancelada: {
         Args: { p_conferencia_id: string; p_decisao: string; p_motivo: string };
         Returns: {
@@ -4020,6 +4089,21 @@ export type Database = {
           p_motivo: string;
           p_titulos: number[];
           p_valor_bruto: number;
+        };
+        Returns: string;
+      };
+      pedido_prazo_acordo_atual: {
+        Args: { p_documento: string };
+        Returns: Json;
+      };
+      pedir_prazo_acordo: {
+        Args: {
+          p_documento: string;
+          p_meses: number;
+          p_motivo: string;
+          p_numero_parcelas: number;
+          p_ultima_parcela: string;
+          p_valor_negociado: number;
         };
         Returns: string;
       };

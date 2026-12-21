@@ -172,7 +172,7 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
       return;
     }
     if (!Number.isInteger(maxParcelas) || maxParcelas < 1) {
-      setError("O máximo de parcelas precisa ser um número inteiro maior que 0.");
+      setError("O prazo máximo precisa ser um número inteiro de meses maior que 0.");
       return;
     }
 
@@ -312,9 +312,9 @@ const AcordoConfiguracaoPadrao: React.FC = () => {
                 onChange={set("acrescimoAPartirParcela")}
               />
               <CampoNumero
-                label="Máximo de parcelas"
-                unidade="parcelas"
-                dica="Fora a entrada."
+                label="Prazo máximo do acordo"
+                unidade="meses"
+                dica="A última parcela vai até hoje + estes meses, em qualquer frequência. Passou, o cobrador pede ao gestor (21/12/2026: antes era quantidade de parcelas)."
                 step="1"
                 min={1}
                 value={form.maxParcelas}

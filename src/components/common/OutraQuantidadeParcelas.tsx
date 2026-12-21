@@ -4,6 +4,9 @@ import React, { useState } from "react";
 // parcelas a mao na Simulacao e no Acordo. Os planos prontos seguem o limite
 // do padrao (Configuracoes > Acordos) e a parcela minima; esta escolha passa
 // por cima dos dois -- so para o gestor (o criar_acordo confere no banco).
+// 21/12/2026: o cobrador tambem escolhe (o limite dele e o prazo em meses,
+// nao a quantidade), mas com a parcela minima; passou do prazo, o acordo
+// pede os meses ao gestor.
 
 interface Props {
   /** Quantidade marcada hoje (fora a entrada). */
@@ -11,13 +14,28 @@ interface Props {
   /** Limite do padrao, so para o texto. */
   limitePadrao: number;
   onEscolher: (n: number) => void;
+  /** Gestor passa por cima de tudo; os demais respeitam a parcela minima. */
+  gestor?: boolean;
+  /** Valor a dividir (fora a entrada), para conferir a parcela minima. */
+  restante?: number;
+  parcelaMinima?: number;
 }
 
-const OutraQuantidadeParcelas: React.FC<Props> = ({ atual, limitePadrao, onEscolher }) => {
+const OutraQuantidadeParcelas: React.FC<Props> = ({
+  atual,
+  limitePadrao,
+  onEscolher,
+  gestor = true,
+  restante = 0,
+  parcelaMinima = 0,
+}) => {
   const [aberto, setAberto] = useState(false);
   const [valor, setValor] = useState("");
   const n = Number(valor);
-  const valido = Number.isInteger(n) && n >= 1;
+  const inteiro = Number.isInteger(n) && n >= 1;
+  const abaixoDoMinimo =
+    !gestor && inteiro && parcelaMinima > 0 && restante / n < parcelaMinima;
+  const valido = inteiro && !abaixoDoMinimo;
 
   if (!aberto) {
     return (
@@ -29,7 +47,7 @@ const OutraQuantidadeParcelas: React.FC<Props> = ({ atual, limitePadrao, onEscol
         }}
         className="text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
       >
-        Outra quantidade de parcelas (gestor)
+        {gestor ? "Outra quantidade de parcelas (gestor)" : "Outra quantidade de parcelas"}
       </button>
     );
   }
@@ -78,7 +96,11 @@ const OutraQuantidadeParcelas: React.FC<Props> = ({ atual, limitePadrao, onEscol
         Cancelar
       </button>
       <span className="w-full text-[11px] text-gray-500 dark:text-dark-text-secondary">
-        Só o gestor passa do limite de {limitePadrao} parcelas e da parcela mínima.
+        {gestor
+          ? `Só o gestor passa do limite de ${limitePadrao} parcelas e da parcela mínima.`
+          : abaixoDoMinimo
+            ? `Com ${n} parcelas cada uma fica abaixo de R$ ${parcelaMinima.toFixed(2).replace(".", ",")}. Máximo: ${Math.floor(restante / parcelaMinima)}.`
+            : "Se a última parcela passar do prazo, o acordo pede os meses ao gestor."}
       </span>
     </div>
   );

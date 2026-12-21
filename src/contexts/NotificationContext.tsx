@@ -18,11 +18,16 @@ import {
   NotificacaoGerada,
   gerarNotificacoes,
   notificacoesDecisoesDesconto,
+  notificacoesDecisoesPrazo,
 } from "../config/notificationRules";
 import {
   DecisaoDescontoMinha,
   listarMinhasDecisoesDesconto,
 } from "../services/pedidosDesconto";
+import {
+  DecisaoPrazoMinha,
+  listarMinhasDecisoesPrazo,
+} from "../services/pedidosPrazoAcordo";
 import { contarAcordosSemEnvio } from "../services/acordosNovos";
 
 export interface Notification {
@@ -132,11 +137,14 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
   const [decisoesDesconto, setDecisoesDesconto] = useState<
     DecisaoDescontoMinha[]
   >([]);
+  // Decisoes do gestor sobre pedidos de prazo do acordo (21/12/2026).
+  const [decisoesPrazo, setDecisoesPrazo] = useState<DecisaoPrazoMinha[]>([]);
 
   useEffect(() => {
     const userId = user?.id;
     if (!userId || user?.type === "manager") {
       setDecisoesDesconto([]);
+      setDecisoesPrazo([]);
       return;
     }
     let cancelado = false;
@@ -152,6 +160,11 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
         .catch((e) =>
           console.error("Erro ao carregar decisões de desconto:", e),
         );
+      listarMinhasDecisoesPrazo(userId, desde)
+        .then((d) => {
+          if (!cancelado) setDecisoesPrazo(d);
+        })
+        .catch((e) => console.error("Erro ao carregar decisões de prazo:", e));
     };
     carregar();
     const timer = window.setInterval(carregar, 2 * 60 * 1000);
@@ -252,6 +265,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
     const automaticas: Notification[] = [
       ...geradas,
       ...notificacoesDecisoesDesconto(decisoesDesconto),
+      ...notificacoesDecisoesPrazo(decisoesPrazo),
       ...(acordosSemEnvio > 0
         ? [
             {
@@ -284,7 +298,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
           n.targetUserType === user.type,
       )
       .sort((a, b) => b.timestamp.getTime() - a.timestamp.getTime());
-  }, [geradas, decisoesDesconto, acordosSemEnvio, manuais, estado, user]);
+  }, [geradas, decisoesDesconto, decisoesPrazo, acordosSemEnvio, manuais, estado, user]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 

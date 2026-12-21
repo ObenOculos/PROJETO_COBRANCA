@@ -141,6 +141,41 @@ export const dataDaParcela = (
         i * (periodicidade === "diaria" ? 1 : periodicidade === "semanal" ? 7 : 15),
       );
 
+/** Prazo do acordo (21/12/2026): o limite do cobrador e a ultima parcela ate
+ * hoje + N meses (configuracao do gestor), nao uma quantidade de parcelas --
+ * a frequencia so muda as datas. Espelho em SQL: criar_acordo (migration
+ * 20261221000005, `v_hoje + make_interval(months => N)`, que tambem cai no
+ * ultimo dia em mes curto). */
+export const dataLimitePrazo = (hoje: string, meses: number): string =>
+  somarMeses(hoje, meses);
+
+/** Menor prazo em meses que cobre a `ultima` parcela (o que se pede ao
+ * gestor). */
+export const mesesDoPrazo = (hoje: string, ultima: string): number => {
+  let m = 1;
+  while (somarMeses(hoje, m) < ultima && m < 120) m++;
+  return m;
+};
+
+/** Teto de parcelas da lista de planos (diario em 12 meses daria ~365). */
+export const MAX_PARCELAS_LISTA = 120;
+
+/** Quantas parcelas cabem ate `limite` a partir da 1a data, na frequencia. */
+export const parcelasNoPrazo = (
+  primeira: string,
+  periodicidade: Periodicidade,
+  limite: string,
+): number => {
+  let n = 0;
+  while (
+    n < MAX_PARCELAS_LISTA &&
+    dataDaParcela(primeira, n, periodicidade) <= limite
+  ) {
+    n++;
+  }
+  return n;
+};
+
 /** Primeira data sugerida depois da entrada (hoje + 1 intervalo). */
 export const primeiraDataSugerida = (
   hoje: string,
@@ -169,7 +204,9 @@ export interface ParcelaSimulada {
   entrada: boolean;
 }
 
-/** Cronograma: entrada hoje (parcela 1) + n parcelas na periodicidade. */
+/** Cronograma: entrada hoje (parcela 1) + n parcelas na periodicidade.
+ * Com `valorFixo` (21/12/2026), as parcelas tem esse valor e a ultima o que
+ * sobra -- a quantidade sai da conta (parcelasDeValorFixo). */
 export const montarCronograma = (args: {
   total: number;
   entrada: number;
@@ -177,10 +214,15 @@ export const montarCronograma = (args: {
   periodicidade: Periodicidade;
   primeiraData: string;
   hoje: string;
+  valorFixo?: number;
 }): ParcelaSimulada[] => {
-  const { total, entrada, nParcelas, periodicidade, primeiraData, hoje } = args;
+  const { total, entrada, nParcelas, periodicidade, primeiraData, hoje, valorFixo } = args;
   const restante = r2(total - entrada);
-  const demais = dividirEmParcelas(restante, nParcelas).map((valor, i) => ({
+  const valores =
+    valorFixo && valorFixo > 0
+      ? parcelasDeValorFixo(restante, valorFixo)
+      : dividirEmParcelas(restante, nParcelas);
+  const demais = valores.map((valor, i) => ({
     numero: i + 2,
     valor,
     data: dataDaParcela(primeiraData, i, periodicidade),

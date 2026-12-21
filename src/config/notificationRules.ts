@@ -12,6 +12,7 @@ import {
 import { isVisitOpen, isVisitOverdue, todayLocalStr } from "./visitStatus";
 import { isAjusteOuEstorno, valorRecebidoTotal } from "../filters/sales";
 import type { DecisaoDescontoMinha } from "../services/pedidosDesconto";
+import type { DecisaoPrazoMinha } from "../services/pedidosPrazoAcordo";
 
 // ---------------------------------------------------------------------------
 // Regras das notificacoes automaticas
@@ -95,6 +96,27 @@ export const notificacoesDecisoesDesconto = (
           ? `O gestor liberou até ${pctCurto(d.desconto_percentual_aprovado)} de desconto no acordo de ${cliente}, até ${dataCurta(d.valido_ate)}. Toque para abrir a ficha e refazer o acordo.${resposta}`
           : `O gestor liberou ${formatCurrency(d.desconto_aprovado ?? 0)} de desconto para ${cliente}, até ${dataCurta(d.valido_ate)}. Toque para abrir a ficha e receber.${resposta}`
         : `O gestor recusou o pedido de desconto${acordo ? " do acordo" : ""} de ${cliente}.${resposta}`,
+      priority: aprovado ? "high" : "medium",
+      relatedId: `cliente-${d.documento}`,
+      quando: d.decidido_em,
+    };
+  });
+
+/** Decisoes do gestor sobre pedidos de prazo do acordo (21/12/2026). */
+export const notificacoesDecisoesPrazo = (
+  decisoes: DecisaoPrazoMinha[],
+): NotificacaoGerada[] =>
+  decisoes.map((d) => {
+    const cliente = d.cliente ?? d.documento;
+    const aprovado = d.decisao === "aprovado";
+    const resposta = d.resposta ? ` “${d.resposta}”` : "";
+    return {
+      id: `pedido-prazo|${d.id}`,
+      type: "payment",
+      title: aprovado ? "Prazo do acordo liberado" : "Prazo do acordo recusado",
+      message: aprovado
+        ? `O gestor liberou prazo de até ${d.meses_aprovado ?? ""} meses no acordo de ${cliente}, até ${dataCurta(d.valido_ate)}. Toque para abrir a ficha e refazer o acordo.${resposta}`
+        : `O gestor recusou o pedido de prazo do acordo de ${cliente}.${resposta}`,
       priority: aprovado ? "high" : "medium",
       relatedId: `cliente-${d.documento}`,
       quando: d.decidido_em,
