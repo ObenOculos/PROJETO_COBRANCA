@@ -3264,6 +3264,15 @@ export type Database = {
         Args: { p_cobrador: string; p_documento: string };
         Returns: boolean;
       };
+      concluir_visita_pedindo_ligacao: {
+        Args: {
+          p_data_ligacao: string;
+          p_horario?: string;
+          p_notas_ligacao?: string;
+          p_visita_id: string;
+        };
+        Returns: Json;
+      };
       confirmar_senha: {
         Args: { p_finalidade?: string; p_senha: string };
         Returns: boolean;

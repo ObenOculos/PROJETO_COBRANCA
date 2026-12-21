@@ -21,10 +21,15 @@ import {
   User,
   ArrowUpDown,
   Info,
+  Phone,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
-import { ClientGroup, ScheduledVisit } from "../../types";
+import {
+  ClientGroup,
+  ScheduledVisit,
+  ScheduledVisitChannel,
+} from "../../types";
 import {
   formatCurrency,
   formatDate,
@@ -60,16 +65,28 @@ import { SaldoAberto } from "../common/SaldoAberto";
 import { encargoCliente } from "../../filters/encargos";
 import { documentoCombina } from "../../filters/documento";
 import {
+  LIGAR_EM_DIAS,
+  OUTCOME_PEDIU_LIGAR,
+  PRAZO_MAX_LIGACAO_DIAS,
   VISIT_OUTCOMES,
   exactVisitOutcome,
   visitReleaseSituacao,
 } from "../../config/visitOutcomes";
+import LogContactModal from "./LogContactModal";
+
+/** Proximo contato a partir da ligacao do Externo: liga de novo ou, se o
+ * cliente pediu, volta a visita presencial (21/12/2026). */
+const CANAIS_LIGACAO_EXTERNO: readonly ScheduledVisitChannel[] = [
+  "ligacao",
+  "presencial",
+];
 import {
   visitStatusLabel,
   isVisitOverdue,
   isVisitOpen,
   visitOverdueDays,
   todayLocalStr,
+  addDaysLocalStr,
 } from "../../config/visitStatus";
 import {
   buildRescheduleNotes,
@@ -113,6 +130,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     getVisitsByCollector,
     getClientDataForVisit,
     updateVisitStatus,
+    concluirVisitaPedindoLigacao,
     requestVisitCancellation,
     rescheduleVisit,
     refreshData,
@@ -287,6 +305,17 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const [customObservation, setCustomObservation] = useState("");
   const [showCustomObservationInput, setShowCustomObservationInput] =
     useState(false);
+  // "Pediu para ligar" (21/12/2026): segunda tela do modal de conclusao.
+  const [pedindoLigacao, setPedindoLigacao] = useState(false);
+  const [dataLigacao, setDataLigacao] = useState("");
+  const [notasLigacao, setNotasLigacao] = useState("");
+  const [salvandoLigacao, setSalvandoLigacao] = useState(false);
+  const [erroLigacao, setErroLigacao] = useState("");
+  // Ligacao aberta no registro (LogContactModal).
+  const [ligacaoEmRegistro, setLigacaoEmRegistro] = useState<{
+    visit: ScheduledVisit;
+    group: ClientGroup;
+  } | null>(null);
   const [customNotFoundObservation, setCustomNotFoundObservation] =
     useState("");
   const [
@@ -686,7 +715,12 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const allVisits = React.useMemo(() => {
     if (!effectiveCollectorId) return [];
 
-    const visits = getVisitsByCollector(effectiveCollectorId);
+    // So visita presencial: a ligacao do Externo (21/12/2026) fica fora do
+    // calendario, das atrasadas e do agrupamento por cidade -- aparece em
+    // "Ligacoes" (ligacoesAgendadas).
+    const visits = getVisitsByCollector(effectiveCollectorId).filter(
+      (v) => (v.channel ?? "presencial") === "presencial",
+    );
     return [...visits].sort((a, b) => {
       const dateA = new Date(
         `${a.scheduledDate} ${a.scheduledTime || "00:00"}`,
@@ -697,6 +731,26 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       return dateA.getTime() - dateB.getTime();
     });
   }, [effectiveCollectorId, getVisitsByCollector]);
+
+  // Ligacoes agendadas do Externo ("Pediu para ligar"), mais antiga primeiro.
+  // As de hoje e as atrasadas ficam em destaque; as proximas, discretas.
+  const ligacoesAgendadas = useMemo(() => {
+    if (!effectiveCollectorId) return [];
+    return getVisitsByCollector(effectiveCollectorId)
+      .filter((v) => v.channel === "ligacao" && v.status === "agendada")
+      .sort((a, b) =>
+        `${a.scheduledDate} ${a.scheduledTime || ""}`.localeCompare(
+          `${b.scheduledDate} ${b.scheduledTime || ""}`,
+        ),
+      );
+  }, [effectiveCollectorId, getVisitsByCollector]);
+  const hojeStr = todayLocalStr();
+  const ligacoesParaHoje = ligacoesAgendadas.filter(
+    (v) => v.scheduledDate <= hojeStr,
+  );
+  const proximasLigacoes = ligacoesAgendadas.filter(
+    (v) => v.scheduledDate > hojeStr,
+  );
 
   // Visitas atrasadas (regra unica em config/visitStatus). Derivada das
   // visitas, entao quem e reagendado sai da lista sozinho.
@@ -1602,6 +1656,50 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setShowCompletedModal(true);
     setCustomObservation("");
     setShowCustomObservationInput(false);
+    setPedindoLigacao(false);
+    setNotasLigacao("");
+    setErroLigacao("");
+  };
+
+  // "Pediu para ligar": a visita fecha e a ligacao nasce no banco
+  // (concluir_visita_pedindo_ligacao). Fica no modal ate o banco responder
+  // -- erro (prazo, visita ja mexida, sem internet) aparece ali mesmo.
+  const handleConfirmarLigacao = async () => {
+    const visita = selectedVisitForCompletion;
+    if (!visita || !dataLigacao) return;
+    setSalvandoLigacao(true);
+    setErroLigacao("");
+    try {
+      await concluirVisitaPedindoLigacao(visita.id, dataLigacao, notasLigacao);
+      setShowCompletedModal(false);
+      setSelectedVisitForCompletion(null);
+      setPedindoLigacao(false);
+      const [y, m, d] = dataLigacao.split("-");
+      triggerNotification(
+        `Visita concluída. Ligação para ${visita.clientName} agendada para ${d}/${m}/${y}.`,
+        "success",
+      );
+    } catch (error) {
+      console.error("Erro ao agendar ligação:", error);
+      setErroLigacao(
+        (error as { message?: string })?.message ||
+          "Não foi possível agendar a ligação. Tente de novo.",
+      );
+    } finally {
+      setSalvandoLigacao(false);
+    }
+  };
+
+  const handleRegistrarLigacao = (visit: ScheduledVisit) => {
+    const group = groupsByDocument.get(visit.clientDocument);
+    if (!group) {
+      triggerNotification(
+        `${visit.clientName} não tem título em aberto na sua carteira.`,
+        "error",
+      );
+      return;
+    }
+    setLigacaoEmRegistro({ visit, group });
   };
 
   // Função para confirmar conclusão com observação
@@ -2316,6 +2414,82 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
         {/* Filtro e Listagem */}
         <div className="p-0 lg:p-0">
           <div className="space-y-6">
+            {/* Ligacoes do Externo ("Pediu para ligar", 21/12/2026): fora do
+                calendario e do agrupamento por cidade. So Ligar + Registrar. */}
+            {ligacoesAgendadas.length > 0 && (
+              <div className="bg-white rounded-2xl shadow-sm border border-indigo-200 overflow-hidden">
+                <div className="px-4 py-3 bg-indigo-50 border-b border-indigo-100 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-indigo-900 flex items-center gap-2">
+                    <Phone className="h-4 w-4" />
+                    Ligações de hoje
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-xs">
+                      {ligacoesParaHoje.length}
+                    </span>
+                  </h3>
+                  {proximasLigacoes.length > 0 && (
+                    <span className="text-xs text-indigo-700">
+                      +{proximasLigacoes.length}{" "}
+                      {proximasLigacoes.length === 1 ? "próxima" : "próximas"}
+                    </span>
+                  )}
+                </div>
+                <ul className="divide-y divide-gray-100">
+                  {[...ligacoesParaHoje, ...proximasLigacoes].map((lig) => {
+                    const futura = lig.scheduledDate > hojeStr;
+                    const atraso = futura ? 0 : visitOverdueDays(lig);
+                    const [, m, d] = lig.scheduledDate.split("-");
+                    const telefone = groupsByDocument
+                      .get(lig.clientDocument)
+                      ?.phone?.replace(/\D/g, "");
+                    return (
+                      <li
+                        key={lig.id}
+                        className={`px-4 py-3 flex items-center gap-3 ${futura ? "opacity-60" : ""}`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-gray-900 truncate">
+                            {lig.clientName}
+                          </p>
+                          <p
+                            className={`text-xs ${atraso > 0 ? "text-red-600 font-semibold" : "text-gray-500"}`}
+                          >
+                            {futura
+                              ? `${d}/${m}`
+                              : atraso > 0
+                                ? `Atrasada ${atraso} ${atraso === 1 ? "dia" : "dias"}`
+                                : "Hoje"}
+                            {lig.scheduledTime
+                              ? ` · ${lig.scheduledTime.slice(0, 5)}`
+                              : ""}
+                            {lig.notes ? ` · ${lig.notes}` : ""}
+                          </p>
+                        </div>
+                        {telefone && (
+                          <a
+                            href={`tel:${telefone}`}
+                            className="flex-shrink-0 p-2 rounded-full bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                            title="Ligar"
+                            aria-label={`Ligar para ${lig.clientName}`}
+                          >
+                            <Phone className="h-4 w-4" />
+                          </a>
+                        )}
+                        {!futura && (
+                          <button
+                            type="button"
+                            onClick={() => handleRegistrarLigacao(lig)}
+                            className="flex-shrink-0 px-3 py-1.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700"
+                          >
+                            Registrar
+                          </button>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            )}
+
             {/* Calendário de Visitas */}
             <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden">
               <div className="relative p-2 sm:p-4 bg-gray-50 border-b">
@@ -3624,6 +3798,27 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             document.body,
           )}
 
+        {/* Registro da ligacao do Externo: mesmo modal da carteira
+            (registrar_contato fecha ou remarca a ligacao e cria o proximo). */}
+        {ligacaoEmRegistro && (
+          <LogContactModal
+            client={ligacaoEmRegistro.group}
+            linkedVisit={ligacaoEmRegistro.visit}
+            canalUsado="ligacao"
+            canaisProximo={CANAIS_LIGACAO_EXTERNO}
+            emNomeDe={
+              user?.type === "manager"
+                ? ligacaoEmRegistro.visit.collectorId
+                : undefined
+            }
+            onClose={() => setLigacaoEmRegistro(null)}
+            onSuccess={() => {
+              setLigacaoEmRegistro(null);
+              triggerNotification("Ligação registrada.", "success");
+            }}
+          />
+        )}
+
         {/* Modal de Conclusão da Visita com Observações Pré-programadas - Renderizado via Portal */}
         {showCompletedModal &&
           selectedVisitForCompletion &&
@@ -3641,6 +3836,69 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 </div>
 
                 <div className="px-4 lg:px-6 py-4 overflow-y-auto flex-1">
+                  {pedindoLigacao ? (
+                    <div className="space-y-4">
+                      <p className="text-sm text-gray-700 flex items-center gap-2">
+                        <Phone className="h-4 w-4 text-indigo-600" />
+                        Ligar para o cliente em:
+                      </p>
+                      <div className="grid grid-cols-4 gap-2">
+                        {LIGAR_EM_DIAS.map((dias) => {
+                          const data = addDaysLocalStr(todayLocalStr(), dias);
+                          return (
+                            <button
+                              key={dias}
+                              type="button"
+                              onClick={() => setDataLigacao(data)}
+                              className={`px-2 py-3 rounded-2xl border text-sm font-semibold transition-colors ${
+                                dataLigacao === data
+                                  ? "bg-indigo-600 text-white border-indigo-600"
+                                  : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-indigo-50"
+                              }`}
+                            >
+                              {dias} dias
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-gray-500 mb-1">
+                          Ou escolha o dia (até {PRAZO_MAX_LIGACAO_DIAS} dias)
+                        </label>
+                        <SeletorData
+                          campo
+                          valor={dataLigacao}
+                          onChange={setDataLigacao}
+                          min={addDaysLocalStr(todayLocalStr(), 1)}
+                          max={addDaysLocalStr(
+                            todayLocalStr(),
+                            PRAZO_MAX_LIGACAO_DIAS,
+                          )}
+                          ariaLabel="Dia da ligação"
+                        />
+                      </div>
+                      <textarea
+                        value={notasLigacao}
+                        onChange={(e) => setNotasLigacao(e.target.value)}
+                        placeholder="Observação para a ligação (opcional)"
+                        rows={2}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-2xl text-sm focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 resize-none"
+                      />
+                      {!navigator.onLine && (
+                        <p className="text-xs font-semibold text-orange-600">
+                          Sem internet: o pedido de ligação precisa de conexão.
+                          Escolha outra observação ou tente quando o sinal
+                          voltar.
+                        </p>
+                      )}
+                      {erroLigacao && (
+                        <p className="text-xs font-semibold text-red-600">
+                          {erroLigacao}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                  <>
                   <p className="text-sm text-gray-700 mb-4">
                     Selecione uma observação sobre como foi a visita:
                   </p>
@@ -3653,6 +3911,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         onClick={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
+                          if (outcome.key === OUTCOME_PEDIU_LIGAR) {
+                            setDataLigacao(
+                              addDaysLocalStr(todayLocalStr(), LIGAR_EM_DIAS[0]),
+                            );
+                            setErroLigacao("");
+                            setPedindoLigacao(true);
+                            return;
+                          }
                           handleConfirmCompletion(outcome.note);
                         }}
                         className="w-full text-left px-4 py-3 bg-gray-50 hover:bg-green-50 hover:border-green-200 border border-gray-200 rounded-2xl transition-colors text-sm"
@@ -3697,10 +3963,34 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       />
                     </div>
                   )}
+                  </>
+                  )}
                 </div>
 
                 <div className="px-4 lg:px-6 py-4 border-t border-gray-200 flex-shrink-0">
-                  {showCustomObservationInput ? (
+                  {pedindoLigacao ? (
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <button
+                        onClick={() => {
+                          setPedindoLigacao(false);
+                          setErroLigacao("");
+                        }}
+                        disabled={salvandoLigacao}
+                        className="flex-1 px-4 py-2 bg-gray-500 text-white rounded-2xl hover:bg-gray-700 transition-colors disabled:opacity-50"
+                      >
+                        Voltar
+                      </button>
+                      <button
+                        onClick={handleConfirmarLigacao}
+                        disabled={
+                          !dataLigacao || salvandoLigacao || !navigator.onLine
+                        }
+                        className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-2xl hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                      >
+                        {salvandoLigacao ? "Salvando..." : "Agendar ligação"}
+                      </button>
+                    </div>
+                  ) : showCustomObservationInput ? (
                     <div className="flex flex-col sm:flex-row gap-3">
                       <button
                         onClick={() => {

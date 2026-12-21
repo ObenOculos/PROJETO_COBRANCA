@@ -170,8 +170,12 @@ export const isEffectiveLabel = (notes?: string | null): boolean => {
  * comparar `status === "realizada"` sozinho.
  */
 export const countsTowardVisitsGoal = (
-  visit: Pick<ScheduledVisit, "status" | "notes">,
+  visit: Pick<ScheduledVisit, "status" | "notes" | "channel">,
   isWalletCollector: boolean,
 ): boolean =>
   visit.status === "realizada" &&
-  (!isWalletCollector || isEffectiveLabel(visit.notes));
+  (isWalletCollector
+    ? isEffectiveLabel(visit.notes)
+    : // Externo: so visita presencial bate meta. A ligacao dele (21/12,
+      // "Pediu para ligar") e numero a parte (decisao 3 do plano).
+      (visit.channel ?? "presencial") === "presencial");

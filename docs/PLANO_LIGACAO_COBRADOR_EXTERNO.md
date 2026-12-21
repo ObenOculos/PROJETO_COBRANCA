@@ -73,6 +73,41 @@ cobrador interno.
    ligação do nada).
 5. Visita pedida durante a ligação **segue as Datas Programadas**.
 
+## Revisão de 21/12 (antes da Etapa 1)
+
+- **Escada:** `ESCADA_SEM_RETORNO_DIAS` (15/15/30/30) é a espera da Fila de
+  Cobrança do interno e não serve para "me ligue em 3 dias". O que o
+  interno usa na agenda é `reagendar_visita`: "não atendeu" remarca (contador
+  +1, prazo de 60 dias) e a 4ª remarcação vai para o gestor. A ligação do
+  externo herda isso sem mudança.
+- **Conclusão da visita é update direto do front** (`updateVisitStatus`), com
+  fila offline. A RPC nova só funciona online: decidir se "Pediu para ligar"
+  exige internet (recomendado) ou entra na fila offline.
+- **Visita pedida na ligação nascia sem endereço** (`registrar_contato`, passo
+  3): sumiria do agrupamento por cidade e pularia a trava. Corrigido na
+  migration (copia o endereço do agendamento que fecha).
+- **Agendar pelo Roteiro** (`reorganizar_visitas_roteiro`) não olhava o canal:
+  agora pula ligação (`nao_presencial`). O modal ainda deve filtrar na Etapa 4.
+- Telas que contam "realizada" do externo sem olhar o canal (painel, desempenho,
+  Acompanhamento) vão contar a ligação como visita até a Etapa 3/4.
+
+## Andamento
+
+- **Decisão 21/12:** "Pediu para ligar" exige internet (sem fila offline).
+- **Etapa 1:** migration `20261221000001_ligacao_cobrador_externo.sql` escrita
+  (corpos conferidos por diff contra produção). Inclui também: trava em
+  `registrar_contato` para "remarcar ligação → presencial" fora das datas, e
+  `agenda_periodo` sem as ligações do externo. Aplicada com `db push` em 21/12; `check:db` OK.
+- **Etapas 2 e 3 (front, sem commit):** `profiles`, `visitOutcomes`
+  (`pediu_ligar`, 3/5/7/10 dias, teto 30), `countsTowardVisitsGoal` (externo:
+  só presencial); `VisitScheduler` com seção "Ligações de hoje" (Ligar +
+  Registrar pelo `LogContactModal`, canais ligação/presencial) e a 2ª tela do
+  modal de conclusão; calendário/atrasadas só presencial; `CollectorDashboard`
+  com `myVisits` só presencial para o externo. `tsc` ok, lint sem aumento.
+- **Falta (Etapa 4):** `VisitTracking` (filtros), `RotaCobradorModal`/mapa,
+  `AgendarPeloRoteiroModal` (filtrar ligações), selo "aguardando ligação" para
+  o gestor. Testar na tela depois do `db push`.
+
 ## Cuidados
 
 - Ligação ativa ocupa o "um agendamento por cliente": ninguém agenda visita

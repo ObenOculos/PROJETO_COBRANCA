@@ -5193,6 +5193,30 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     }
   };
 
+  // "Pediu para ligar" (21/12/2026, docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md):
+  // a visita fecha e a ligacao nasce no banco, numa transacao. So online:
+  // na fila offline a ligacao podia nascer atrasada ou bater em outro
+  // agendamento do cliente.
+  const concluirVisitaPedindoLigacao = async (
+    visitId: string,
+    dataLigacao: string,
+    notasLigacao?: string,
+  ) => {
+    if (!isOnline) {
+      throw new Error("Sem internet: o pedido de ligação precisa de conexão.");
+    }
+    const { error } = await supabase.rpc("concluir_visita_pedindo_ligacao", {
+      p_visita_id: visitId,
+      p_data_ligacao: dataLigacao,
+      p_notas_ligacao: notasLigacao?.trim() || undefined,
+    });
+    if (error) throw error;
+    // A ligacao nova tem id do banco: rele as visitas em vez de montar a
+    // linha aqui (mesmo caminho do registrar_contato no LogContactModal).
+    invalidateVisits();
+    await fetchScheduledVisits(false);
+  };
+
   const requestVisitCancellation = async (visitId: string, reason: string) => {
     try {
       console.log("Solicitando cancelamento da visita:", visitId, reason);
@@ -5956,6 +5980,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     scheduleVisit,
     updateVisitStatus,
     requestVisitCancellation,
+    concluirVisitaPedindoLigacao,
     cancelScheduledContact,
     approveVisitCancellation,
     rejectVisitCancellation,

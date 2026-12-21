@@ -827,6 +827,14 @@ export interface CollectionContextType {
     notes?: string,
   ) => Promise<void>;
   requestVisitCancellation: (visitId: string, reason: string) => Promise<void>;
+  /** Externo conclui a visita com "Pediu para ligar": visita realizada e
+   * ligacao agendada, numa transacao (RPC concluir_visita_pedindo_ligacao).
+   * So online -- nao entra na fila offline (decisao de 21/12/2026). */
+  concluirVisitaPedindoLigacao: (
+    visitId: string,
+    dataLigacao: string,
+    notasLigacao?: string,
+  ) => Promise<void>;
   /** Cancelamento DIRETO (sem aprovacao), so pra contato ligacao/whatsapp
    * da carteira -- ver cancelScheduledContact em CollectionContext. */
   cancelScheduledContact: (visitId: string, reason: string) => Promise<void>;

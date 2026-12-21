@@ -110,7 +110,9 @@ export const CHANNELS_BY_PROFILE: Record<
   Exclude<UserType, "manager">,
   readonly ScheduledVisitChannel[]
 > = {
-  collector: ["presencial"],
+  // 21/12/2026: ligacao nascida de "Pediu para ligar" na visita
+  // (docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md), vista em "Ligacoes de hoje".
+  collector: ["presencial", "ligacao"],
   internal_collector: ["ligacao", "whatsapp"],
   third_party_collector: ["ligacao", "whatsapp"],
   legal_collector: ["ligacao", "whatsapp"],

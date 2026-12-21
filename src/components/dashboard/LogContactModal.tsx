@@ -76,7 +76,13 @@ interface LogContactModalProps {
   /** "Cliente diz que ja pagou" COM comprovante: depois de salvar o
    * atendimento, quem abriu o modal abre o registro do pagamento. */
   onRegistrarPagamento?: () => void;
+  /** Canais do proximo contato. Padrao: ligacao/whatsapp (carteira). O
+   * Externo (21/12/2026) usa ligacao/presencial: "pediu visita" volta a
+   * presencial e as Datas Programadas valem de novo (o banco confere). */
+  canaisProximo?: readonly ScheduledVisitChannel[];
 }
+
+const CANAIS_CARTEIRA: readonly ScheduledVisitChannel[] = ["ligacao", "whatsapp"];
 
 // Motivo do contato -> tipo/resultado de collection_attempts. Desde
 // 2026-11-18 (3 opcoes) o Atender nao grava mais not_found, refusal nem
@@ -203,6 +209,7 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
   onCancelarAgendamento,
   emNomeDe,
   onRegistrarPagamento,
+  canaisProximo = CANAIS_CARTEIRA,
 }) => {
   const { user } = useAuth();
   // Em nome de quem fica o registro (o gestor pode escolher o cobrador).
@@ -323,6 +330,19 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
   } | null>(null);
   const [obsGestor, setObsGestor] = useState("");
   const [reportando, setReportando] = useState(false);
+
+  // Presencial so como contato NOVO ("com retorno": pediu visita). Na
+  // remarcacao (sem retorno) o agendamento segue ligacao -- e o banco
+  // tambem barra a troca fora das Datas Programadas (registrar_contato).
+  const canaisDisponiveis = useMemo(
+    () => canaisProximo.filter((c) => !(c === "presencial" && ehRemarcacao)),
+    [canaisProximo, ehRemarcacao],
+  );
+  useEffect(() => {
+    if (canaisDisponiveis.length && !canaisDisponiveis.includes(nextChannel)) {
+      setNextChannel(canaisDisponiveis[0]);
+    }
+  }, [canaisDisponiveis, nextChannel]);
 
   // Sugestao do proximo contato, enquanto o cobrador nao mexeu no campo:
   // nao atendeu/mensagem -> amanha; promessa -> dia seguinte ao prometido
@@ -1291,7 +1311,7 @@ const LogContactModal: React.FC<LogContactModalProps> = ({
                         Canal
                       </label>
                       <div className="flex gap-2">
-                        {(["ligacao", "whatsapp"] as ScheduledVisitChannel[]).map(
+                        {canaisDisponiveis.map(
                           (c) => (
                             <button
                               key={c}

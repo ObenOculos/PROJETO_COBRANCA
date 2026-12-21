@@ -79,7 +79,23 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     // duplica numa situacao propria que poderia divergir dela.
     releasesTo: SITUACAO_SPC,
   },
+  {
+    // 21/12/2026: nao e gravado pelo updateVisitStatus. A RPC
+    // concluir_visita_pedindo_ligacao grava este texto (fixo la -- mudou
+    // aqui, mude na migration 20261221000001) e cria a ligacao.
+    key: "pediu_ligar",
+    note: "Visitado, cliente pediu para ligar.",
+    label: "Pediu para ligar",
+  },
 ] as const;
+
+/** Desfecho que agenda uma ligacao (docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md). */
+export const OUTCOME_PEDIU_LIGAR = "pediu_ligar";
+/** Atalhos do "Ligar em". */
+export const LIGAR_EM_DIAS: readonly number[] = [3, 5, 7, 10];
+/** Prazo maximo da ligacao, em dias a partir de hoje (decisao 1 do plano).
+ * Espelho em SQL: concluir_visita_pedindo_ligacao. */
+export const PRAZO_MAX_LIGACAO_DIAS = 30;
 
 /** Chave usada para observacoes digitadas a mao (botao "Outro"). */
 export const OUTCOME_OTHER = "outra";

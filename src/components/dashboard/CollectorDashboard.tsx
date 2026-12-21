@@ -3849,9 +3849,22 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
     () => clientGroups.filter((g) => hasOpenBalance(g.pendingValue)),
     [clientGroups],
   );
-  const myVisits = useMemo(
+  // Todos os agendamentos do cobrador (inclui a ligacao do Externo).
+  const meusAgendamentos = useMemo(
     () => getVisitsByCollector(user?.id || ""),
     [user?.id, getVisitsByCollector],
+  );
+  // Visitas: para o Externo so presencial -- a ligacao dele (21/12/2026,
+  // "Pediu para ligar") nao e visita nem conta nos cards de visitas (decisao
+  // 3 de docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md). Carteira: tudo, como antes.
+  const myVisits = useMemo(
+    () =>
+      user?.type === "collector"
+        ? meusAgendamentos.filter(
+            (v) => (v.channel ?? "presencial") === "presencial",
+          )
+        : meusAgendamentos,
+    [user?.type, meusAgendamentos],
   );
   // Perfis de carteira (sem rota/visitas em campo): Interno, Terceirizado e Jurídico.
   const isWalletCollector =
@@ -3877,8 +3890,10 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
   // como marcada: aparece em "Atrasados" no card Minha agenda).
   const carteiraExterno = useMemo(() => {
     if (isWalletCollector) return null;
+    // Ligacao agendada tambem conta como "marcada": o cliente esta sendo
+    // tratado (e ocupa o unico agendamento ativo dele).
     const comVisita = new Set(
-      myVisits
+      meusAgendamentos
         .filter((v) => v.status === "agendada")
         .map((v) => v.clientDocument),
     );
@@ -3902,7 +3917,7 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
       comAtraso,
       semAtendimento: semVisita,
     };
-  }, [isWalletCollector, myVisits, openClientGroups, acordoAtivoOverdueMap]);
+  }, [isWalletCollector, meusAgendamentos, openClientGroups, acordoAtivoOverdueMap]);
   // Agendados do externo no periodo da Previsao (18/12: o card nao mostrava
   // as visitas marcadas dele -- so o interno recebia `agendados`). Visita
   // aberta de hoje em diante (as atrasadas ficam em "Atrasados" na agenda);
