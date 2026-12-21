@@ -64,13 +64,13 @@ import { encargoCliente } from "../../filters/encargos";
 import { documentoCombina } from "../../filters/documento";
 import {
   ENCONTREI_OUTCOMES,
+  ENCONTREI_REAGENDAR,
   LIGAR_EM_DIAS,
   NAO_ENCONTREI_OPCOES,
   OpcaoNaoEncontrei,
   PRAZO_MAX_LIGACAO_DIAS,
   VisitOutcome,
   exactVisitOutcome,
-  notaVaiPagarOtica,
   notaOutroRetirar,
   visitReleaseSituacao,
 } from "../../config/visitOutcomes";
@@ -307,6 +307,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     visita: ScheduledVisit;
     opcao: OpcaoNaoEncontrei;
   } | null>(null);
+  // Remarcar aberto pelo "Encontrei > Reagendar presencial" (21/12/2026):
+  // motivo fixo (ENCONTREI_REAGENDAR) e o "Voltar" reabre o Encontrei.
+  const [remarcarDoEncontrei, setRemarcarDoEncontrei] =
+    useState<ScheduledVisit | null>(null);
   // Remarcar: visita (padrao) ou ligacao (so quando o cliente pediu).
   const [modoRemarcar, setModoRemarcar] = useState<"visita" | "ligacao">(
     "visita",
@@ -314,10 +318,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   // "Encontrei": opcao tocada, aguardando o "Confirmar" (evita toque errado).
   const [desfechoEscolhido, setDesfechoEscolhido] =
     useState<VisitOutcome | null>(null);
-  // "Encontrei > Vai pagar": onde e quando o cliente paga.
-  const [vaiPagarAberto, setVaiPagarAberto] = useState(false);
-  const [dataPromessa, setDataPromessa] = useState("");
-  const [ondePaga, setOndePaga] = useState<"otica" | "visita" | "">("");
   const [rescheduleDate, setRescheduleDate] = useState("");
   const [rescheduleTime, setRescheduleTime] = useState("");
   // Chave do motivo (config/rescheduleReasons). Obrigatório para reagendar.
@@ -1682,56 +1682,22 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setPedindoLigacao(false);
     setNotasLigacao("");
     setErroLigacao("");
-    setVaiPagarAberto(false);
-    setOndePaga("");
-    setDataPromessa("");
     setDesfechoEscolhido(null);
     setOutroDestino(null);
     setOutroDataVolta("");
   };
 
-  // "Encontrei > Vai pagar". Na otica: a visita fecha com a promessa (vale
-  // offline: e o updateVisitStatus de sempre). Na proxima visita: fecha e
-  // marca a volta no banco (concluir_visita_e_agendar_volta, so online; a
-  // volta segue as Datas Programadas).
-  const handleConfirmarVaiPagar = async () => {
+  // "Encontrei > Reagendar presencial": fecha o Encontrei (um modal por vez)
+  // e abre o Remarcar com o motivo ja marcado. Grava como remarcacao
+  // (reagendar_visita), igual ao botao Remarcar que ficava fora do card.
+  const handleReagendarDoEncontrei = () => {
     const visita = selectedVisitForCompletion;
-    if (!visita || !dataPromessa || !ondePaga) return;
-    setSalvandoLigacao(true);
-    setErroLigacao("");
-    try {
-      if (ondePaga === "otica") {
-        await updateVisitStatus(
-          visita.id,
-          "realizada",
-          notaVaiPagarOtica(dataPromessa),
-        );
-      } else {
-        await concluirVisitaComVolta(
-          visita.id,
-          dataPromessa,
-          visita.scheduledTime?.slice(0, 5),
-        );
-      }
-      setShowCompletedModal(false);
-      setSelectedVisitForCompletion(null);
-      setVaiPagarAberto(false);
-      const [y, m, d] = dataPromessa.split("-");
-      triggerNotification(
-        ondePaga === "otica"
-          ? `Visita concluída. ${visita.clientName} vai pagar na ótica em ${d}/${m}/${y}.`
-          : `Visita concluída. Volta em ${d}/${m}/${y} para receber.`,
-        "success",
-      );
-    } catch (error) {
-      console.error("Erro ao salvar promessa:", error);
-      setErroLigacao(
-        (error as { message?: string })?.message ||
-          "Não foi possível salvar. Tente de novo.",
-      );
-    } finally {
-      setSalvandoLigacao(false);
-    }
+    if (!visita) return;
+    setShowCompletedModal(false);
+    setSelectedVisitForCompletion(null);
+    setDesfechoEscolhido(null);
+    void handleOpenRescheduleModal(visita, ENCONTREI_REAGENDAR.motivo);
+    setRemarcarDoEncontrei(visita);
   };
 
   // "Encontrei > Outro": texto livre + o que fica do cliente.
@@ -2132,6 +2098,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setRescheduleReason(motivo ?? "");
     setModoRemarcar("visita");
     setRemarcarDoNaoEncontrei(null);
+    setRemarcarDoEncontrei(null);
     void recarregarTravas();
 
     // Buscar dados do cliente para obter cidade e bairro
@@ -2175,6 +2142,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setModoRemarcar("visita");
     setIsRescheduling(false);
     setRemarcarDoNaoEncontrei(null);
+    setRemarcarDoEncontrei(null);
   };
 
   // "Voltar" do "Quando voltar?": reabre o "Nao encontrei" com a opcao marcada.
@@ -2185,6 +2153,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     setSelectedVisitForNotFound(origem.visita);
     setNaoEncontreiConfirmar(origem.opcao);
     setShowNotFoundObservationModal(true);
+  };
+
+  // "Voltar" do Reagendar presencial: reabre o "Encontrei".
+  const voltarParaEncontrei = () => {
+    const visita = remarcarDoEncontrei;
+    if (isRescheduling) return;
+    handleCloseRescheduleModal();
+    if (visita) handleMarkAsCompleted(visita);
   };
 
   // Quantas vezes ESTA cobrança já foi empurrada antes (cadeia para trás).
@@ -2232,7 +2208,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
       : null;
   // Ligacao (21/12/2026): so de visita presencial, com motivo em que o
   // cliente pediu. Nao segue as Datas Programadas; o limite de 3 vale.
+  // Vindo do "Encontrei > Reagendar presencial" nao oferece: la o
+  // "Agendamento Ligação" e botao proprio.
   const podeRemarcarComoLigacao =
+    !remarcarDoEncontrei &&
     (selectedVisitForReschedule?.channel ?? "presencial") === "presencial" &&
     MOTIVOS_REMARCAR_COMO_LIGACAO.includes(rescheduleReason);
   const remarcaComoLigacao =
@@ -3564,46 +3543,63 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             )}
 
                             {/* Acoes (21/12/2026): a pergunta e "achou o
-                                cliente?". Celular: grade 2x2, todos com o
-                                mesmo desenho. Tela larga: uma linha, Remarcar
-                                e Cancelar so com icone e estreitos. */}
+                                cliente?". Gestor: celular em grade 2x2, tela
+                                larga numa linha, Remarcar e Cancelar so com
+                                icone. Cobrador: o Remarcar foi para dentro do
+                                "Encontrei" (Reagendar presencial, 2a rodada
+                                de 21/12); fica Encontrei, Nao encontrei e o
+                                Cancelar estreito, numa linha. */}
                             {visit.status === "agendada" && (
-                              <div className="grid grid-cols-2 gap-2 md:flex md:items-stretch">
+                              <div
+                                className={
+                                  user?.type === "manager"
+                                    ? "grid grid-cols-2 gap-2 md:flex md:items-stretch"
+                                    : "flex items-stretch gap-2"
+                                }
+                              >
                                 <button
                                   onClick={() => handleMarkAsCompleted(visit)}
-                                  className="md:flex-1 px-2 py-3 text-base font-bold text-white bg-green-600 rounded-xl hover:bg-green-700 transition-colors flex items-center justify-center gap-2"
+                                  className="flex-1 min-w-0 px-2 py-3 text-base font-bold text-white bg-green-600 rounded-xl hover:bg-green-700 transition-colors flex items-center justify-center gap-2"
                                 >
-                                  <CheckCircle className="h-5 w-5" />
+                                  <CheckCircle className="h-5 w-5 flex-shrink-0" />
                                   Encontrei
                                 </button>
                                 <button
                                   onClick={() => handleMarkAsNotFound(visit)}
-                                  className="md:flex-1 px-2 py-3 text-base font-bold text-white bg-orange-500 rounded-xl hover:bg-orange-600 transition-colors flex items-center justify-center gap-2"
+                                  className="flex-1 min-w-0 px-2 py-3 text-base font-bold text-white bg-orange-500 rounded-xl hover:bg-orange-600 transition-colors flex items-center justify-center gap-2"
                                 >
-                                  <X className="h-5 w-5" />
+                                  <X className="h-5 w-5 flex-shrink-0" />
                                   Não encontrei
                                 </button>
-                                <button
-                                  onClick={() =>
-                                    handleOpenRescheduleModal(visit)
-                                  }
-                                  title="Remarcar"
-                                  aria-label="Remarcar"
-                                  className="md:flex-none md:w-12 px-2 py-3 text-base font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center gap-2"
-                                >
-                                  <RefreshCw className="h-5 w-5" />
-                                  <span className="md:hidden">Remarcar</span>
-                                </button>
+                                {user?.type === "manager" && (
+                                  <button
+                                    onClick={() =>
+                                      handleOpenRescheduleModal(visit)
+                                    }
+                                    title="Remarcar"
+                                    aria-label="Remarcar"
+                                    className="md:flex-none md:w-12 px-2 py-3 text-base font-bold text-blue-700 bg-blue-50 border border-blue-200 rounded-xl hover:bg-blue-100 transition-colors flex items-center justify-center gap-2"
+                                  >
+                                    <RefreshCw className="h-5 w-5" />
+                                    <span className="md:hidden">Remarcar</span>
+                                  </button>
+                                )}
                                 <button
                                   onClick={() =>
                                     handleRequestCancellation(visit)
                                   }
                                   title="Cancelar visita"
                                   aria-label="Cancelar visita"
-                                  className="md:flex-none md:w-12 px-2 py-3 text-base font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2"
+                                  className={`px-2 py-3 text-base font-bold text-red-700 bg-red-50 border border-red-200 rounded-xl hover:bg-red-100 transition-colors flex items-center justify-center gap-2 ${
+                                    user?.type === "manager"
+                                      ? "md:flex-none md:w-12"
+                                      : "flex-none w-12"
+                                  }`}
                                 >
                                   <Ban className="h-5 w-5" />
-                                  <span className="md:hidden">Cancelar</span>
+                                  {user?.type === "manager" && (
+                                    <span className="md:hidden">Cancelar</span>
+                                  )}
                                 </button>
                               </div>
                             )}
@@ -3959,6 +3955,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         <X className="h-5 w-5 mr-2 text-orange-600" />
                         Não encontrei · quando voltar?
                       </>
+                    ) : remarcarDoEncontrei ? (
+                      <>
+                        <CheckCircle className="h-5 w-5 mr-2 text-green-600" />
+                        Encontrei · quando voltar?
+                      </>
                     ) : (
                       <>
                         <RefreshCw className="h-5 w-5 mr-2 text-blue-600" />
@@ -3986,6 +3987,10 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                   {remarcarDoNaoEncontrei ? (
                     <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-orange-50 border border-orange-200 px-3 py-1 text-sm font-semibold text-orange-800">
                       {remarcarDoNaoEncontrei.opcao.label}
+                    </div>
+                  ) : remarcarDoEncontrei ? (
+                    <div className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-green-50 border border-green-200 px-3 py-1 text-sm font-semibold text-green-800">
+                      {ENCONTREI_REAGENDAR.botao}
                     </div>
                   ) : (
                   /* Motivo primeiro: dele depende se pode virar ligacao.
@@ -4229,12 +4234,16 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     onClick={
                       remarcarDoNaoEncontrei
                         ? voltarParaNaoEncontrei
-                        : handleCloseRescheduleModal
+                        : remarcarDoEncontrei
+                          ? voltarParaEncontrei
+                          : handleCloseRescheduleModal
                     }
                     disabled={isRescheduling}
                     className="flex-1 px-4 py-2.5 bg-gray-500 text-white rounded-2xl hover:bg-gray-700 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {remarcarDoNaoEncontrei ? "Voltar" : "Cancelar"}
+                    {remarcarDoNaoEncontrei || remarcarDoEncontrei
+                      ? "Voltar"
+                      : "Cancelar"}
                   </button>
                   <button
                     onClick={handleConfirmReschedule}
@@ -4249,7 +4258,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                     className={`flex-[2] px-3 py-2.5 text-white font-semibold rounded-2xl disabled:opacity-40 disabled:cursor-not-allowed transition-colors flex items-center justify-center ${
                       remarcarDoNaoEncontrei
                         ? "bg-orange-500 hover:bg-orange-600"
-                        : "bg-blue-600 hover:bg-blue-700"
+                        : remarcarDoEncontrei
+                          ? "bg-green-600 hover:bg-green-700"
+                          : "bg-blue-600 hover:bg-blue-700"
                     }`}
                   >
                     {isRescheduling ? (
@@ -4263,7 +4274,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         ? "Marcar ligação"
                         : remarcaVaiAoGestor
                           ? "Pedir ao gestor"
-                          : remarcarDoNaoEncontrei
+                          : remarcarDoNaoEncontrei || remarcarDoEncontrei
                             ? "Marcar a volta"
                             : "Remarcar"}
                   </button>
@@ -4364,78 +4375,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           Sem internet: o pedido de ligação precisa de conexão.
                           Escolha outra observação ou tente quando o sinal
                           voltar.
-                        </p>
-                      )}
-                      {erroLigacao && (
-                        <p className="text-xs font-semibold text-red-600">
-                          {erroLigacao}
-                        </p>
-                      )}
-                    </div>
-                  ) : vaiPagarAberto ? (
-                    <div className="space-y-4">
-                      <div>
-                        <p className="text-sm font-medium text-gray-700 mb-2">
-                          Onde vai pagar?
-                        </p>
-                        <div className="grid grid-cols-2 gap-2">
-                          {(
-                            [
-                              ["otica", "Na ótica"],
-                              ["visita", "Na próxima visita"],
-                            ] as const
-                          ).map(([valor, rotulo]) => (
-                            <button
-                              key={valor}
-                              type="button"
-                              onClick={() => {
-                                setOndePaga(valor);
-                                setErroLigacao("");
-                              }}
-                              className={`px-3 py-4 rounded-2xl border text-sm font-semibold transition-colors ${
-                                ondePaga === valor
-                                  ? "bg-green-600 text-white border-green-600"
-                                  : "bg-gray-50 text-gray-700 border-gray-200 hover:bg-green-50"
-                              }`}
-                            >
-                              {rotulo}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                      {ondePaga && (
-                        <div>
-                          <label className="block text-sm font-medium text-gray-700 mb-1">
-                            {ondePaga === "otica"
-                              ? "Quando vai pagar?"
-                              : "Quando voltar para receber?"}
-                          </label>
-                          <SeletorData
-                            campo
-                            valor={dataPromessa}
-                            onChange={setDataPromessa}
-                            min={
-                              ondePaga === "otica"
-                                ? todayLocalStr()
-                                : addDaysLocalStr(todayLocalStr(), 1)
-                            }
-                            max={addDaysLocalStr(
-                              todayLocalStr(),
-                              PRAZO_MAX_REMARCACAO_DIAS,
-                            )}
-                            ariaLabel="Data do pagamento"
-                          />
-                          <p className="mt-1 text-xs text-gray-500">
-                            {ondePaga === "otica"
-                              ? "A visita fica concluída. O pagamento na ótica entra sozinho no sistema."
-                              : "A visita fica concluída e a volta é marcada nesse dia (segue as datas programadas da cidade)."}
-                          </p>
-                        </div>
-                      )}
-                      {ondePaga === "visita" && !navigator.onLine && (
-                        <p className="text-xs font-semibold text-orange-600">
-                          Sem internet: marcar a volta precisa de conexão.
-                          "Na ótica" funciona sem sinal.
                         </p>
                       )}
                       {erroLigacao && (
@@ -4552,8 +4491,27 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                       na propria grade. */}
                   <div className="grid grid-cols-2 gap-2">
                     {ENCONTREI_OUTCOMES.map((outcome) => (
+                      <React.Fragment key={outcome.key}>
+                      {outcome.key === ENCONTREI_REAGENDAR.antesDe && (
+                        // Reagendar presencial (21/12/2026, 2a rodada): abre o
+                        // Remarcar -- nao precisa do "Confirmar" daqui, la ha
+                        // o proprio.
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            handleReagendarDoEncontrei();
+                          }}
+                          className="w-full min-h-[52px] px-3 py-2 border-2 rounded-xl transition-colors text-sm font-semibold leading-tight flex flex-col items-center justify-center text-center bg-gray-50 border-gray-200 text-gray-800 hover:bg-green-50 hover:border-green-200"
+                        >
+                          {ENCONTREI_REAGENDAR.botao}
+                          <span className="mt-0.5 text-[10px] font-medium text-gray-500">
+                            Escolher o dia
+                          </span>
+                        </button>
+                      )}
                       <button
-                        key={outcome.key}
                         type="button"
                         onClick={(e) => {
                           e.preventDefault();
@@ -4564,13 +4522,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             );
                             setErroLigacao("");
                             setPedindoLigacao(true);
-                            return;
-                          }
-                          if (outcome.subtela === "vai_pagar") {
-                            setOndePaga("");
-                            setDataPromessa("");
-                            setErroLigacao("");
-                            setVaiPagarAberto(true);
                             return;
                           }
                           // So seleciona: grava no "Confirmar" do rodape.
@@ -4599,6 +4550,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                           </span>
                         )}
                       </button>
+                      </React.Fragment>
                     ))}
                     <button
                       type="button"
@@ -4607,7 +4559,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         e.stopPropagation();
                         setShowCustomObservationInput(true);
                       }}
-                      className="col-span-2 min-h-[44px] px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-xl transition-colors text-sm text-blue-700 font-semibold"
+                      className="min-h-[52px] px-3 py-2 bg-blue-50 hover:bg-blue-100 border-2 border-blue-200 rounded-xl transition-colors text-sm text-blue-700 font-semibold"
                     >
                       Outro (escrever)
                     </button>
@@ -4637,31 +4589,6 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         className="flex-1 px-4 py-2 bg-indigo-600 text-white rounded-2xl hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                       >
                         {salvandoLigacao ? "Salvando..." : "Agendar ligação"}
-                      </button>
-                    </div>
-                  ) : vaiPagarAberto ? (
-                    <div className="flex gap-3">
-                      <button
-                        onClick={() => {
-                          setVaiPagarAberto(false);
-                          setErroLigacao("");
-                        }}
-                        disabled={salvandoLigacao}
-                        className="flex-1 px-4 py-2 bg-gray-500 text-white rounded-2xl hover:bg-gray-700 transition-colors disabled:opacity-50"
-                      >
-                        Voltar
-                      </button>
-                      <button
-                        onClick={handleConfirmarVaiPagar}
-                        disabled={
-                          !ondePaga ||
-                          !dataPromessa ||
-                          salvandoLigacao ||
-                          (ondePaga === "visita" && !navigator.onLine)
-                        }
-                        className="flex-1 px-4 py-2 bg-green-600 text-white rounded-2xl hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                      >
-                        {salvandoLigacao ? "Salvando..." : "Salvar"}
                       </button>
                     </div>
                   ) : showCustomObservationInput ? (

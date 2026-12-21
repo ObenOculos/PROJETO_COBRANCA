@@ -31,7 +31,7 @@ export interface VisitOutcome {
    * (redesenho de 21/12/2026). */
   legado?: boolean;
   /** Abre uma segunda tela em "Encontrei o cliente" em vez de gravar direto. */
-  subtela?: "ligar" | "vai_pagar";
+  subtela?: "ligar";
 }
 
 /** Situacao de liberacao por contestacao da divida (SPC) -- mesmo destino
@@ -70,13 +70,14 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     legado: true,
   },
   {
-    // Grava "Visitado, cliente vai pagar na ótica. Data: dd/mm/aaaa." --
-    // classifyVisitNote acha pelo prefixo (notaVaiPagarOtica).
+    // Gravava "Visitado, cliente vai pagar na ótica. Data: dd/mm/aaaa." --
+    // classifyVisitNote acha pelo prefixo. 21/12/2026 (2a rodada): o "Vai
+    // pagar" virou "Reagendar presencial" (remarcacao, ver
+    // ENCONTREI_REAGENDAR); fica so para o historico.
     key: "vai_pagar_otica",
     note: "Visitado, cliente vai pagar na ótica.",
     label: "Vai pagar na ótica",
-    botao: "Vai pagar",
-    subtela: "vai_pagar",
+    legado: true,
   },
   {
     // Gravado pela RPC concluir_visita_e_agendar_volta (texto fixo la, com
@@ -85,7 +86,6 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "vai_pagar_visita",
     note: "Visitado, cliente vai pagar na próxima visita.",
     label: "Vai pagar na próxima visita",
-    // O botao "Vai pagar" e um so (o de vai_pagar_otica).
     legado: true,
   },
   {
@@ -97,6 +97,8 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "devolveu",
     note: "Visitado, mas cliente devolveu os óculos.",
     label: "Devolveu os óculos",
+    // 21/12/2026: saiu do "Encontrei" (1 uso em 60 dias). So historico.
+    legado: true,
   },
   {
     key: "falecido",
@@ -121,6 +123,7 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "pediu_ligar",
     note: "Visitado, cliente pediu para ligar.",
     label: "Pediu para ligar",
+    botao: "Agendamento Ligação",
     subtela: "ligar",
   },
   {
@@ -146,10 +149,8 @@ export const notaOutroRetirar = (texto: string): string =>
 const ORDEM_ENCONTREI = [
   "pagou_tudo",
   "pagou_parcial",
-  "vai_pagar_otica",
   "pediu_ligar",
   "revisao",
-  "devolveu",
   "spc",
   "falecido",
 ];
@@ -159,11 +160,19 @@ export const ENCONTREI_OUTCOMES: readonly VisitOutcome[] = VISIT_OUTCOMES.filter
   (a, b) => ORDEM_ENCONTREI.indexOf(a.key) - ORDEM_ENCONTREI.indexOf(b.key),
 );
 
-/** Nota de "Vai pagar na otica": texto do catalogo + data prometida. */
-export const notaVaiPagarOtica = (dataPromessa: string): string => {
-  const [y, m, d] = dataPromessa.split("-");
-  return `Visitado, cliente vai pagar na ótica. Data: ${d}/${m}/${y}.`;
-};
+/**
+ * "Encontrei > Reagendar presencial" (21/12/2026, 2a rodada): no lugar do
+ * "Vai pagar" e do botao Remarcar que ficava fora do card. Nao e desfecho
+ * de visita (nao grava nota): abre o Remarcar com este motivo -- conta como
+ * remarcacao (reagendar_visita), igual ao botao de antes, para os numeros de
+ * visitas realizadas e de reagendamentos nao mudarem. Entra na grade antes
+ * de `antesDe`.
+ */
+export const ENCONTREI_REAGENDAR = {
+  botao: "Reagendar presencial",
+  motivo: "pediu_outra_data",
+  antesDe: "pediu_ligar",
+} as const;
 
 /**
  * "Nao encontrei" (redesenho de 21/12/2026): cada fato num lugar so. Antes
