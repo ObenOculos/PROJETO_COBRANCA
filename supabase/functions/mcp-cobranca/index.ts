@@ -48,7 +48,9 @@ const BASE_PUBLICA = (Deno.env.get('MCP_BASE_URL') || SUPABASE_URL).replace(/\/$
 const URL_MCP = `${BASE_PUBLICA}/functions/v1/mcp-cobranca`;
 const URL_METADADOS = `${URL_MCP}/oauth-protected-resource`;
 
-const VERSAO = '0.1.0';
+const VERSAO = '0.2.0';
+/** Dias para uma parcela vencida "assentar" (o mesmo prazo da safra da tela). */
+const DIAS_ASSENTAR = 30;
 /** Teto do periodo e do historico: respostas pequenas e o banco leve. */
 const MAX_DIAS = 400;
 const MAX_MESES = 36;
@@ -272,6 +274,17 @@ async function inadimplenciaPeriodo(db: SupabaseClient, de: string, ate: string,
       ...atual,
     },
     periodo_anterior_mesmo_tamanho: anterior,
+    // 21/12: o ChatGPT comparou dez/26 (vencido ha dias) com 10-30/nov e
+    // concluiu que o atraso recente piorou. Aviso so de texto, sem conta nova.
+    ...(diasEntreStr(p.ate, p.hoje) < DIAS_ASSENTAR
+      ? {
+          aviso_comparacao:
+            `O período termina há menos de ${DIAS_ASSENTAR} dias: muitas parcelas venceram agora e ainda vão ser pagas. ` +
+            'Por isso "segue sem pagar" deste período tende a ficar ACIMA do período anterior, que já teve mais tempo para receber. ' +
+            'NÃO conclua que o atraso piorou comparando os dois. Para comparar de forma justa use o número oficial (foto de 12 meses), ' +
+            `a safra de ${DIAS_ASSENTAR} dias ou inadimplencia_mes_a_mes. Se citar a comparação, avise que o período atual ainda não assentou.`,
+        }
+      : {}),
   };
 }
 
@@ -333,7 +346,9 @@ function montarServidor(db: SupabaseClient) {
         'quanto foi pago; (4) safra de 30 dias; e o período anterior de mesmo tamanho para ' +
         'comparar. Use para "como está a inadimplência", "melhorou ou piorou", "quanto ' +
         'recuperamos". Mês atual: de = dia 1, ate = hoje. Os números já vêm calculados: ' +
-        'repita e cite o período e a fonte; não some nem estime. Máximo de 400 dias.',
+        'repita e cite o período e a fonte; não some nem estime. Se vier aviso_comparacao, siga-o. ' +
+        'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese ' +
+        'a confirmar no app. Máximo de 400 dias.',
       inputSchema: z.object({
         de: data.describe('Primeiro dia, AAAA-MM-DD.'),
         ate: data.describe('Último dia, AAAA-MM-DD (até hoje).'),
@@ -353,8 +368,10 @@ function montarServidor(db: SupabaseClient) {
         'do mês, igual ao gráfico e à tabela da aba Inadimplência. Pode vir da empresa inteira, ' +
         'por loja ou por cobrador. Use para tendência ("como evoluiu este ano"), ranking ' +
         '("qual loja/cobrador está pior") e comparação entre meses. Os percentuais já vêm ' +
-        `calculados: repita, não some nem estime. Histórico desde ${INADIMPLENCIA_MES_INICIAL}; ` +
-        `no máximo ${MAX_MESES} meses por consulta.`,
+        `calculados: repita, não some nem estime. Histórico desde ${INADIMPLENCIA_MES_INICIAL}, ` +
+        `no máximo ${MAX_MESES} meses por consulta. O mês atual vale até hoje (parcial). ` +
+        'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese ' +
+        'a confirmar no app.',
       inputSchema: z.object({
         inicio: mes.describe('Primeiro mês, AAAA-MM.'),
         fim: mes.describe('Último mês, AAAA-MM (o mês atual vale até hoje).'),
