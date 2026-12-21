@@ -404,3 +404,8 @@ s3_secret_key = "env(S3_SECRET_KEY)"
 # declarative_schema_path = "./database"
 # JSON string passed through to pg-delta SQL formatting.
 # format_options = "{\"keywordCase\":\"upper\",\"indent\":2,\"maxWidth\":80,\"commaStyle\":\"trailing\"}"
+
+# Conector MCP do ChatGPT do gestor (docs/PLANO_CONECTOR_MCP.md). O token vem
+# do servidor OAuth do Supabase e e conferido dentro da funcao (getUser + gestor).
+[functions.mcp-cobranca]
+verify_jwt = false

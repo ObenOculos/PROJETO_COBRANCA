@@ -11,6 +11,7 @@ import {
   NotificationProvider,
 } from "./contexts/NotificationContext";
 import LoginForm from "./components/auth/LoginForm";
+import OAuthAutorizar from "./components/auth/OAuthAutorizar";
 import Header from "./components/common/Header";
 import ManagerDashboard from "./components/dashboard/ManagerDashboard";
 import CollectorDashboard from "./components/dashboard/CollectorDashboard";
@@ -245,6 +246,18 @@ function App() {
       document.documentElement.classList.remove("dark");
     }
   };
+
+  // Autorizacao do ChatGPT (conector MCP, docs/PLANO_CONECTOR_MCP.md): so o
+  // login, sem o CollectionProvider -- aprovar nao precisa carregar a carteira.
+  if (window.location.pathname === "/oauth/autorizar") {
+    return (
+      <LoadingProvider>
+        <AuthProvider>
+          <OAuthAutorizar />
+        </AuthProvider>
+      </LoadingProvider>
+    );
+  }
 
   return (
     <LoadingProvider>
