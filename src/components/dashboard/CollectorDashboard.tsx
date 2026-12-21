@@ -1,7 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
 import { supabase } from "../../lib/supabase";
-import { USER_TYPE_LABELS, isWalletCollectorType } from "../../config/profiles";
+import {
+  CANAIS_LIGACAO_EXTERNO,
+  USER_TYPE_LABELS,
+  isWalletCollectorType,
+} from "../../config/profiles";
 import {
   Target,
   Clock,
@@ -114,6 +118,10 @@ import { agendadosDaqui, useAgendaPeriodo } from "../../hooks/useAgendaPeriodo";
 import { comRetentativa } from "../../utils/supabaseRetry";
 
 import LogContactModal from "./LogContactModal";
+import LembreteLigacoesModal from "./LembreteLigacoesModal";
+
+/** "Ver depois" do lembrete de ligacoes do Externo: volta depois disto. */
+const LEMBRETE_LIGACOES_ADIAR_MS = 2 * 60 * 60 * 1000;
 import CancelContactModal from "./CancelContactModal";
 import ContactScheduler from "./ContactScheduler";
 import MeuDesempenho, { FiltroDesempenho } from "./MeuDesempenho";
@@ -3854,6 +3862,69 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
     () => getVisitsByCollector(user?.id || ""),
     [user?.id, getVisitsByCollector],
   );
+  // Lembrete das ligacoes do Externo (21/12/2026): de hoje e atrasadas, mais
+  // antiga primeiro. Abre ao entrar no app; "Ver depois" adia 2 horas e ele
+  // volta quando o app reabrir/voltar a tela, ate todas serem registradas.
+  const ligacoesPendentes = useMemo(() => {
+    if (user?.type !== "collector") return [];
+    const hoje = todayLocalStr();
+    return meusAgendamentos
+      .filter(
+        (v) =>
+          v.channel === "ligacao" &&
+          v.status === "agendada" &&
+          v.scheduledDate <= hoje,
+      )
+      .sort((a, b) =>
+        `${a.scheduledDate} ${a.scheduledTime || ""}`.localeCompare(
+          `${b.scheduledDate} ${b.scheduledTime || ""}`,
+        ),
+      );
+  }, [user?.type, meusAgendamentos]);
+  const telefonePorDocumento = useMemo(() => {
+    const map = new Map<string, string>();
+    clientGroups.forEach((g) => {
+      const tel = g.phone?.replace(/\D/g, "");
+      if (tel) map.set(g.document, tel);
+    });
+    return map;
+  }, [clientGroups]);
+  const chaveAdiarLembrete = `lembreteLigacoesAdiadoAte:${user?.id ?? ""}`;
+  const [lembreteAberto, setLembreteAberto] = useState(false);
+  // Muda quando o app volta a ficar visivel: reavalia o adiamento.
+  const [visivelEm, setVisivelEm] = useState(() => Date.now());
+  useEffect(() => {
+    const onVisivel = () => {
+      if (document.visibilityState === "visible") setVisivelEm(Date.now());
+    };
+    document.addEventListener("visibilitychange", onVisivel);
+    return () => document.removeEventListener("visibilitychange", onVisivel);
+  }, []);
+  useEffect(() => {
+    if (ligacoesPendentes.length === 0) {
+      setLembreteAberto(false);
+      return;
+    }
+    // Um modal por vez: nao abre por cima do registro, nem na agenda (la
+    // ja tem o quadro "Ligacoes de hoje" e o aviso de atrasadas).
+    if (isLogModalOpen || activeTab === "visits") return;
+    const adiadoAte = Number(localStorage.getItem(chaveAdiarLembrete) || 0);
+    if (visivelEm >= adiadoAte) setLembreteAberto(true);
+  }, [
+    ligacoesPendentes.length,
+    isLogModalOpen,
+    activeTab,
+    chaveAdiarLembrete,
+    visivelEm,
+  ]);
+  const adiarLembrete = () => {
+    localStorage.setItem(
+      chaveAdiarLembrete,
+      String(Date.now() + LEMBRETE_LIGACOES_ADIAR_MS),
+    );
+    setLembreteAberto(false);
+  };
+
   // Visitas: para o Externo so presencial -- a ligacao dele (21/12/2026,
   // "Pediu para ligar") nao e visita nem conta nos cards de visitas (decisao
   // 3 de docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md). Carteira: tudo, como antes.
@@ -4658,11 +4729,40 @@ const CollectorDashboard: React.FC<CollectorDashboardProps> = ({
       <TabTransition activeKey={activeTab}>{renderTabContent()}</TabTransition>
 
       {/* Modais Globais (fora do TabTransition para evitar conflitos de stacking context) */}
+      {lembreteAberto && ligacoesPendentes.length > 0 && !isLogModalOpen && (
+        <LembreteLigacoesModal
+          ligacoes={ligacoesPendentes}
+          telefoneDe={(doc) => telefonePorDocumento.get(doc)}
+          onRegistrar={(visit) => {
+            const group = clientGroups.find(
+              (g) => g.document === visit.clientDocument,
+            );
+            if (!group) return;
+            // Fecha o lembrete; ele volta sozinho ao fechar o registro se
+            // ainda houver ligacao pendente (um modal por vez).
+            setLembreteAberto(false);
+            setSelectedClientForLog(group);
+            setCanalUsadoLog("ligacao");
+            setIsLogModalOpen(true);
+          }}
+          onVerDepois={adiarLembrete}
+          onIrAgenda={() => {
+            adiarLembrete();
+            onTabChange?.("visits");
+          }}
+        />
+      )}
+
       {isLogModalOpen && selectedClientForLog && (
         <LogContactModal
           client={selectedClientForLog}
           linkedVisit={linkedVisit}
           canalUsado={canalUsadoLog}
+          // Externo: da ligacao ele liga de novo ou volta a visita
+          // presencial (21/12/2026). Carteira: ligacao/whatsapp (padrao).
+          canaisProximo={
+            user?.type === "collector" ? CANAIS_LIGACAO_EXTERNO : undefined
+          }
           onCancelarAgendamento={(visita) => {
             setIsLogModalOpen(false);
             setSelectedClientForLog(null);

@@ -25,11 +25,7 @@ import {
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { useAuth } from "../../contexts/AuthContext";
-import {
-  ClientGroup,
-  ScheduledVisit,
-  ScheduledVisitChannel,
-} from "../../types";
+import { ClientGroup, ScheduledVisit } from "../../types";
 import {
   formatCurrency,
   formatDate,
@@ -73,13 +69,7 @@ import {
   visitReleaseSituacao,
 } from "../../config/visitOutcomes";
 import LogContactModal from "./LogContactModal";
-
-/** Proximo contato a partir da ligacao do Externo: liga de novo ou, se o
- * cliente pediu, volta a visita presencial (21/12/2026). */
-const CANAIS_LIGACAO_EXTERNO: readonly ScheduledVisitChannel[] = [
-  "ligacao",
-  "presencial",
-];
+import { CANAIS_LIGACAO_EXTERNO } from "../../config/profiles";
 import {
   visitStatusLabel,
   isVisitOverdue,

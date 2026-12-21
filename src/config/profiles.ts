@@ -118,6 +118,14 @@ export const CHANNELS_BY_PROFILE: Record<
   legal_collector: ["ligacao", "whatsapp"],
 };
 
+/** Proximo contato a partir da ligacao do Externo (21/12/2026): liga de
+ * novo ou, se o cliente pediu, volta a visita presencial (o banco aplica as
+ * Datas Programadas). Usado no LogContactModal da agenda e do lembrete. */
+export const CANAIS_LIGACAO_EXTERNO: readonly ScheduledVisitChannel[] = [
+  "ligacao",
+  "presencial",
+];
+
 /** Canais compativeis com o perfil (vazio para `manager`/indefinido). */
 export function channelsForCollectorType(
   userType: UserType | undefined,
