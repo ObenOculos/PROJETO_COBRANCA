@@ -243,6 +243,8 @@ export interface Collection {
   razao_social: string | null;
   /** Codigo do cliente no ERP Ciclone (cadastro); null fora do Ciclone. */
   codigo_cliente_erp?: string | null;
+  /** Codigo do cliente no app (clientes.id): o "#4521" que o ChatGPT cita. */
+  codigo_cliente?: number | null;
   endereco: string | null;
   numero: string | null;
   bairro: string | null;

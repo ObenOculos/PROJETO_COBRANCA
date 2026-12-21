@@ -49,7 +49,9 @@ const BASE_PUBLICA = (Deno.env.get('MCP_BASE_URL') || SUPABASE_URL).replace(/\/$
 const URL_MCP = `${BASE_PUBLICA}/functions/v1/mcp-cobranca`;
 const URL_METADADOS = `${URL_MCP}/oauth-protected-resource`;
 
-const VERSAO = '0.3.0';
+const VERSAO = '0.4.0';
+/** Teto de linhas de cobranca_titulos_na_data (a RPC corta em 200). */
+const MAX_TITULOS = 200;
 /** Teto de dias de inadimplencia_posicao (a RPC recusa mais). */
 const MAX_DIAS_POSICAO = 12;
 /** Dias para uma parcela vencida "assentar" (o mesmo prazo da safra da tela). */
@@ -191,7 +193,15 @@ async function periodoDoBanco(db: SupabaseClient, de: string, ate: string, lojas
     safra_30_dias: {
       venceu_ha_30_dias_ou_mais: reais(safraVenceu),
       sem_pagar_30_dias_depois: reais(safraSemPagar),
-      pct: safraVenceu > 0 ? pct((safraSemPagar / safraVenceu) * 100) : 0,
+      // Item 6 (gestor, 21/12): sem parcela com 30 dias de vencida, a safra
+      // ainda nao tem tempo de avaliacao -- null, nunca "0% de inadimplencia".
+      pct: safraVenceu > 0 ? pct((safraSemPagar / safraVenceu) * 100) : null,
+      ...(safraVenceu > 0
+        ? {}
+        : {
+            avaliacao:
+              'Ainda sem tempo para avaliar: nenhuma parcela do período venceu há 30 dias ou mais. Não é inadimplência zero.',
+          }),
       ainda_no_prazo_venceu: reais(num(l?.no_prazo_venceu)),
       ainda_no_prazo_em_aberto: reais(num(l?.no_prazo_aberto)),
     },
@@ -398,6 +408,202 @@ async function inadimplenciaNaData(
   };
 }
 
+// ── Titulos um a um (RPC cobranca_titulos_na_data, 21/12, item 2) ──────────
+
+const FAIXAS = ['3-30', '31-60', '61-90', '91-180', '181-365', '365+'] as const;
+
+interface TituloRpc {
+  dia: string;
+  codigo_cliente: number | null;
+  loja: string | null;
+  id_parcela: number;
+  numero_titulo: number | null;
+  parcela: number | null;
+  venda: number | null;
+  emissao: string | null;
+  vencimento: string;
+  valor_original: number | string;
+  desconto: number | string;
+  recebido_ate_dia: number | string;
+  saldo_no_dia: number | string;
+  dias_atraso: number;
+  faixa: string;
+  ultimo_pagamento_ate_dia: string | null;
+  quitado_depois_em: string | null;
+  cobrador_id: string | null;
+  situacao: string | null;
+  total_titulos: number;
+  total_saldo: number | string;
+}
+
+/** Id do cobrador pelo nome (o ChatGPT fala o nome). */
+function cobradorPorNome(nomes: Map<string, string>, nome: string): string {
+  const alvo = nome.trim().toLowerCase();
+  if (alvo === 'sem cobrador' || alvo === 'sem') return 'sem';
+  const achados = [...nomes].filter(([, n]) => n.toLowerCase().includes(alvo));
+  if (achados.length === 1) return achados[0][0];
+  if (achados.length === 0) throw new ErroPedido(`Nenhum cobrador com o nome "${nome}".`);
+  throw new ErroPedido(
+    `Mais de um cobrador com "${nome}": ${achados.map(([, n]) => n).join(', ')}. Use o nome completo.`
+  );
+}
+
+async function titulosNaData(
+  db: SupabaseClient,
+  a: {
+    dia?: string;
+    escopo?: 'oficial' | 'todo';
+    lojas?: string[];
+    cobrador?: string;
+    faixa?: (typeof FAIXAS)[number];
+    codigo_cliente?: number;
+    limite?: number;
+  }
+) {
+  const nomes = await nomesCobradores(db);
+  const linhas = await rpc<TituloRpc[]>(db, 'cobranca_titulos_na_data', {
+    p_dia: a.dia ?? hojeSP(),
+    p_escopo: a.escopo ?? 'oficial',
+    ...(a.lojas?.length ? { p_lojas: a.lojas } : {}),
+    ...(a.cobrador ? { p_cobrador: cobradorPorNome(nomes, a.cobrador) } : {}),
+    ...(a.faixa ? { p_faixa: a.faixa } : {}),
+    ...(a.codigo_cliente ? { p_codigo_cliente: a.codigo_cliente } : {}),
+    p_limite: Math.min(a.limite ?? 50, MAX_TITULOS),
+  });
+  const l0 = linhas?.[0];
+  const listado = (linhas ?? []).reduce((s, l) => s + num(l.saldo_no_dia), 0);
+  return {
+    fonte: 'Cobrança Focco › títulos em atraso na data (função cobranca_titulos_na_data)',
+    consultado_em: agoraSP(),
+    data_efetiva: l0?.dia ?? (a.dia && a.dia < hojeSP() ? a.dia : hojeSP()),
+    escopo:
+      (a.escopo ?? 'oficial') === 'oficial'
+        ? 'oficial: vencidos entre 365 e 3 dias antes da data (o % oficial)'
+        : 'todo o atraso (inclui mais de 1 ano)',
+    filtros: {
+      lojas: a.lojas?.length ? a.lojas : 'todas',
+      cobrador: a.cobrador ?? 'todos',
+      faixa: a.faixa ?? 'todas',
+      ...(a.codigo_cliente ? { codigo_cliente: `#${a.codigo_cliente}` } : {}),
+    },
+    explicacao:
+      'Títulos em aberto NA DATA, contando só os pagamentos feitos até ela (pago depois continua aberto; ' +
+      '"quitado_depois_em" mostra quando). Saldo = original − desconto − recebido até a data. ' +
+      'Sem filtro, a soma de TODOS os títulos (total_do_filtro) é o "sem pagamento na data" de ' +
+      'inadimplencia_na_data no mesmo dia. Os títulos listados são os de maior saldo.',
+    privacidade:
+      'O cliente aparece só pelo código (#número): não há nome, CPF/CNPJ, endereço nem telefone. ' +
+      'Para ver quem é, o gestor busca "#número" no app. Não tente descobrir a identidade.',
+    total_do_filtro: {
+      titulos: Number(l0?.total_titulos ?? 0),
+      saldo: reais(num(l0?.total_saldo)),
+    },
+    listados: { titulos: linhas?.length ?? 0, saldo: reais(listado) },
+    titulos: (linhas ?? []).map((l) => ({
+      cliente: l.codigo_cliente != null ? `#${l.codigo_cliente}` : 'sem cadastro',
+      loja: l.loja,
+      id_parcela: l.id_parcela,
+      titulo: l.numero_titulo,
+      parcela: l.parcela,
+      venda: l.venda,
+      emissao: l.emissao,
+      vencimento: l.vencimento,
+      valor_original: reais(num(l.valor_original)),
+      desconto: reais(num(l.desconto)),
+      recebido_ate_a_data: reais(num(l.recebido_ate_dia)),
+      saldo_na_data: reais(num(l.saldo_no_dia)),
+      dias_de_atraso: l.dias_atraso,
+      faixa: l.faixa,
+      ultimo_pagamento_ate_a_data: l.ultimo_pagamento_ate_dia,
+      quitado_depois_em: l.quitado_depois_em,
+      cobrador: l.cobrador_id ? (nomes.get(l.cobrador_id) ?? 'Cobrador desconhecido') : 'Sem cobrador',
+      situacao: l.situacao,
+    })),
+  };
+}
+
+// ── Recuperacao por periodo (RPC recuperacao_periodo, 21/12, item 4) ───────
+
+interface RecuperacaoRpc {
+  chave: string | null;
+  origem: string | null;
+  base_atraso: number | string;
+  recuperado: number | string;
+  ate_efetivo: string;
+}
+
+async function recuperacaoPeriodo(
+  db: SupabaseClient,
+  de: string,
+  ate: string,
+  agrupar: 'loja' | 'cobrador' | 'faixa' | undefined,
+  lojas?: string[]
+) {
+  const p = validarPeriodo(de, ate);
+  const linhas = await rpc<RecuperacaoRpc[]>(db, 'recuperacao_periodo', {
+    p_de: p.de,
+    p_ate: p.ate,
+    ...(lojas?.length ? { p_lojas: lojas } : {}),
+    ...(agrupar ? { p_agrupar: agrupar } : {}),
+  });
+  const nomes = agrupar === 'cobrador' ? await nomesCobradores(db) : null;
+  // Por cobrador a RPC separa "pelo historico" e "cobrador atual": junta aqui.
+  const grupos = new Map<string, { base: number; rec: number; baseAtual: number }>();
+  for (const l of linhas ?? []) {
+    const nome =
+      agrupar === 'cobrador'
+        ? l.chave == null
+          ? 'Sem cobrador'
+          : (nomes?.get(l.chave) ?? 'Cobrador desconhecido')
+        : (l.chave ?? 'empresa');
+    const g = grupos.get(nome) ?? { base: 0, rec: 0, baseAtual: 0 };
+    g.base += num(l.base_atraso);
+    g.rec += num(l.recuperado);
+    if (l.origem === 'atual') g.baseAtual += num(l.base_atraso);
+    grupos.set(nome, g);
+  }
+  const ordem: readonly string[] | null = agrupar === 'faixa' ? FAIXAS : null;
+  const itens = [...grupos]
+    .sort(([na, ga], [nb, gb]) =>
+      ordem
+        ? ordem.indexOf(na) - ordem.indexOf(nb)
+        : gb.base - ga.base
+    )
+    .map(([nome, g]) => ({
+      [agrupar ?? 'grupo']: nome,
+      atraso_no_inicio: reais(g.base),
+      recuperado: reais(g.rec),
+      recuperacao_pct: g.base > 0 ? pct((g.rec / g.base) * 100) : 0,
+      ...(agrupar === 'cobrador' && g.baseAtual > 0.005
+        ? { parte_pelo_cobrador_atual: reais(g.baseAtual) }
+        : {}),
+    }));
+  const base = [...grupos.values()].reduce((s, g) => s + g.base, 0);
+  const rec = [...grupos.values()].reduce((s, g) => s + g.rec, 0);
+  return {
+    fonte: 'Cobrança Focco › recuperação do período (função recuperacao_periodo)',
+    consultado_em: agoraSP(),
+    periodo: { de: p.de, ate: linhas?.[0]?.ate_efetivo ?? p.ate },
+    lojas: lojas?.length ? lojas : 'todas',
+    explicacao:
+      'Atraso no início = saldo em atraso (3+ dias) no dia anterior ao início, só com pagamentos até ' +
+      'aquele dia. Recuperado = quanto desse saldo foi pago até o fim do período. ' +
+      (agrupar === 'faixa' ? 'Faixa = idade do atraso no início do período. ' : '') +
+      (agrupar === 'cobrador'
+        ? 'Cobrador = quem estava com o cliente no início do período (histórico de atribuições, ' +
+          'desde 18/05/2026); "parte_pelo_cobrador_atual" = clientes sem histórico, contados pelo ' +
+          'cobrador de hoje. Recuperado é de quem tinha a carteira, não de quem registrou o pagamento. '
+        : '') +
+      'Os grupos somam o total da empresa.',
+    total: {
+      atraso_no_inicio: reais(base),
+      recuperado: reais(rec),
+      recuperacao_pct: base > 0 ? pct((rec / base) * 100) : 0,
+    },
+    ...(agrupar ? { por: itens } : {}),
+  };
+}
+
 // ── Servidor MCP ─────────────────────────────────────────────────────────────
 
 function montarServidor(db: SupabaseClient) {
@@ -495,6 +701,60 @@ function montarServidor(db: SupabaseClient) {
     },
     ({ dias, agrupar, lojas }) =>
       responderTool(() => inadimplenciaNaData(db, dias, agrupar, lojas))
+  );
+
+  server.registerTool(
+    'titulos_em_atraso_na_data',
+    {
+      title: 'Títulos em atraso numa data, um a um',
+      description:
+        'Lista os títulos/parcelas em aberto numa data (contando só os pagamentos até ela), um a um: ' +
+        'código do cliente (#número), loja, título, parcela, venda, emissão, vencimento, valor original, ' +
+        'desconto, recebido até a data, saldo, dias de atraso, faixa, último pagamento até a data, quando ' +
+        'foi quitado depois e cobrador. Traz o total do filtro inteiro, que confere com ' +
+        'inadimplencia_na_data. Filtra por loja, cobrador (nome), faixa e código do cliente. Use para ' +
+        '"quais títulos compõem esse atraso", "maiores devedores", "títulos do cobrador X acima de 1 ano". ' +
+        'O cliente vem SÓ pelo código: não há nome nem CPF/CNPJ (LGPD); diga ao gestor para buscar ' +
+        '"#número" no app. Lista os de maior saldo, no máximo ' + MAX_TITULOS + ' por chamada. ' +
+        'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese a confirmar no app.',
+      inputSchema: z.object({
+        dia: data.optional().describe('Data da posição, AAAA-MM-DD. Vazio = hoje.'),
+        escopo: z
+          .enum(['oficial', 'todo'])
+          .optional()
+          .describe('oficial = só os 12 meses do % oficial (padrão); todo = inclui atraso de mais de 1 ano.'),
+        lojas,
+        cobrador: z.string().optional().describe('Nome do cobrador, ou "sem cobrador".'),
+        faixa: z.enum(FAIXAS).optional().describe('Faixa de dias de atraso na data.'),
+        codigo_cliente: z.number().int().positive().optional().describe('Código do cliente, sem o #.'),
+        limite: z.number().int().min(1).max(MAX_TITULOS).optional().describe('Quantos títulos listar (padrão 50).'),
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    (a) => responderTool(() => titulosNaData(db, a))
+  );
+
+  server.registerTool(
+    'recuperacao_periodo',
+    {
+      title: 'Recuperação de um período (por loja, cobrador da época ou faixa)',
+      description:
+        'Para qualquer período: atraso que existia no início, quanto dele foi recuperado até o fim e o %. ' +
+        'Pode separar por loja, por cobrador (quem estava com o cliente no início do período, tratando ' +
+        'transferências de carteira) ou por faixa de atraso. Os grupos somam o total da empresa, que é a ' +
+        'recuperação da consulta inadimplencia. Use para "quanto cada cobrador recuperou da carteira ' +
+        'dele", "recuperamos mais dívida nova ou antiga". Máximo de 400 dias. ' +
+        'Use só os números desta consulta: não acrescente fatos de fora (licenças, férias, motivos, histórico de pessoas) e, se quiser levantar uma hipótese, diga que é hipótese a confirmar no app.',
+      inputSchema: z.object({
+        de: data.describe('Primeiro dia, AAAA-MM-DD.'),
+        ate: data.describe('Último dia, AAAA-MM-DD (até hoje).'),
+        agrupar: z.enum(['loja', 'cobrador', 'faixa']).optional().describe('Vazio = só o total.'),
+        lojas,
+      }),
+      annotations: { readOnlyHint: true, openWorldHint: false },
+    },
+    ({ de, ate, agrupar, lojas }) =>
+      responderTool(() => recuperacaoPeriodo(db, de, ate, agrupar, lojas))
   );
 
   return server;

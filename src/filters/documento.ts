@@ -51,3 +51,16 @@ export const documentoCombina = (
   if (combinaUm(doc, t)) return true;
   return (anteriores.get(doc) ?? []).some((velho) => combinaUm(velho, t));
 };
+
+/** Busca pelo codigo do cliente (clientes.id) escrito com "#": "#4521".
+ * E como o ChatGPT (conector MCP, 21/12) cita o cliente, sem nome nem
+ * CPF/CNPJ -- o gestor cola o codigo na busca e acha o cliente. O "#" separa
+ * do documento, que tambem se busca so com digitos. */
+export const codigoClienteCombina = (
+  codigo: number | null | undefined,
+  termo: string | null | undefined,
+): boolean => {
+  if (codigo == null) return false;
+  const m = /^#\s*(\d+)$/.exec((termo ?? "").trim());
+  return !!m && Number(m[1]) === codigo;
+};

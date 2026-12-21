@@ -14,7 +14,7 @@ import {
   normalizePaymentStatus,
 } from "./clientStatus";
 import { NOT_SCHEDULED_FILTER_VALUE } from "../config/visitStatus";
-import { documentoCombina } from "./documento";
+import { codigoClienteCombina, documentoCombina } from "./documento";
 
 /** Forma minima de cliente que os predicados precisam para filtrar. */
 
@@ -36,6 +36,8 @@ export interface FilterableClient {
   apelido?: string | null;
   razao_social?: string | null;
   codigo_cliente_erp?: string | null;
+  /** clientes.id: busca "#4521" (codigoClienteCombina). */
+  codigo_cliente?: number | null;
   collectorId?: string;
   cidade?: string | null;
   bairro?: string | null;
@@ -164,7 +166,8 @@ const matchesSearch = (client: FilterableClient, search?: string): boolean => {
       documentoCombina(client.documento, search) ||
       client.apelido?.toLowerCase().includes(term) ||
       client.razao_social?.toLowerCase().includes(term) ||
-      client.codigo_cliente_erp?.includes(term.trim()),
+      client.codigo_cliente_erp?.includes(term.trim()) ||
+      codigoClienteCombina(client.codigo_cliente, search),
   );
 };
 

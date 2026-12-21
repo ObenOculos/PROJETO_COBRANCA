@@ -92,6 +92,8 @@ interface ClientWithCollections {
   apelido?: string;
   razao_social?: string;
   codigo_cliente_erp?: string;
+  /** clientes.id: busca "#4521". */
+  codigo_cliente?: number | null;
   uniqueKey: string; // Adicionado para identificar clientes de forma única (documento ou nome)
   collections: Collection[];
   collectorId?: string;
@@ -464,6 +466,7 @@ export const ClientAssignment = React.memo(
               collection.cliente,
             ),
             codigo_cliente_erp: collection.codigo_cliente_erp || undefined,
+            codigo_cliente: collection.codigo_cliente ?? null,
             uniqueKey: key,
             collections: [],
             collectorId: collectorId,

@@ -83,7 +83,7 @@ import {
   normalizePaymentStatus,
 } from "../filters/clientStatus";
 import { jurosDosEstornos, resolveSaleKey, rotuloDaVenda } from "../filters/sales";
-import { documentoCombina } from "../filters/documento";
+import { codigoClienteCombina, documentoCombina } from "../filters/documento";
 import { cidadeCombina } from "../filters/predicates";
 import { toYYYYMMDD } from "../filters/dates";
 import {
@@ -135,6 +135,7 @@ const mapRowToCollection = (
     apelido: cadastro?.apelido ?? null,
     razao_social: cadastro?.razao_social ?? null,
     codigo_cliente_erp: cadastro?.codigo_cliente_erp ?? null,
+    codigo_cliente: cadastro?.id ?? null,
     telefone: cadastro?.telefone ?? null,
     celular: cadastro?.celular ?? null,
     celular1: cadastro?.celular1 ?? null,
@@ -3452,6 +3453,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           c.apelido?.toLowerCase().includes(searchLower) ||
           c.razao_social?.toLowerCase().includes(searchLower) ||
           c.codigo_cliente_erp?.includes((filters.search ?? "").trim()) ||
+          codigoClienteCombina(c.codigo_cliente, filters.search) ||
           c.nome_da_loja?.toLowerCase().includes(searchLower) ||
           c.cidade?.toLowerCase().includes(searchLower) ||
           c.numero_titulo?.toString().includes(searchLower) ||
