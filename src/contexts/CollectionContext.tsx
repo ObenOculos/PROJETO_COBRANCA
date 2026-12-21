@@ -53,6 +53,7 @@ import {
   channelsForCollectorType,
   situacaoAoSairDaCarteira,
   isWalletCollectorType,
+  SITUACAO_EM_ACORDO,
 } from "../config/profiles";
 import {
   visitReleaseSituacao,
@@ -3456,6 +3457,25 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           c.numero_titulo?.toString().includes(searchLower) ||
           c.venda_n?.toString().includes(searchLower) ||
           c.id_parcela?.toString().includes(searchLower),
+      );
+    }
+
+    // Acordo ativo (21/12/2026): recorta por CLIENTE. O criar_acordo marca
+    // "Em acordo" nos titulos do acordo (acordo por venda: so os da venda),
+    // entao o cliente com qualquer titulo assim tem acordo ativo -- e todos
+    // os titulos dele ficam. Conferido no banco: os mesmos clientes.
+    if (filters.acordo) {
+      // Da carteira inteira, nao do ja filtrado: um filtro anterior (status,
+      // vencimento) pode ter tirado justamente os titulos do acordo.
+      const comAcordo = new Set(
+        collections
+          .filter((c) => c.situacao === SITUACAO_EM_ACORDO && c.documento)
+          .map((c) => c.documento as string),
+      );
+      filtered = filtered.filter((c) =>
+        filters.acordo === "com"
+          ? !!c.documento && comAcordo.has(c.documento)
+          : !c.documento || !comAcordo.has(c.documento),
       );
     }
 

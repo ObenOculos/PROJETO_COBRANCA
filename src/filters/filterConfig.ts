@@ -3,6 +3,8 @@
 // quais regras valem. As particularidades de cada tela ficam centralizadas
 // nesta config (e nao espalhadas em ifs pelo componente).
 
+import { SITUACAO_EM_ACORDO } from "../config/profiles";
+
 export type FilterContext =
   | "collections" // Cobranca (gerente)
   | "collectionsCollector" // Cobranca (cobrador)
@@ -27,6 +29,8 @@ export interface FilterValues {
   visitOutcome?: string;
   // Status da ultima visita -> ver src/config/visitStatus.
   visitStatus?: string;
+  // Acordo ativo do cliente (21/12/2026) -> ACORDO_OPTIONS.
+  acordo?: string;
   includeWithoutDue?: boolean;
   // Faixa de atraso minima (dias) -> "30" | "60" | "90" | "120".
   aging?: string;
@@ -65,6 +69,7 @@ export interface FilterFieldFlags {
   visits?: boolean;
   visitOutcome?: boolean;
   visitStatus?: boolean;
+  acordo?: boolean;
   createdRange?: boolean;
   period?: boolean;
 }
@@ -78,6 +83,7 @@ export const FILTER_FIELDS: Record<FilterContext, FilterFieldFlags> = {
     store: true,
     collector: true,
     visitOutcome: true,
+    acordo: true,
   },
   collectionsCollector: {
     // Status de pagamento fica nas pills (multi-select), nao no dropdown.
@@ -89,6 +95,7 @@ export const FILTER_FIELDS: Record<FilterContext, FilterFieldFlags> = {
     neighborhood: true,
     visits: true,
     visitOutcome: true,
+    acordo: true,
   },
   assignment: {
     assignment: true,
@@ -182,10 +189,24 @@ export const SITUACAO_OPTIONS: SelectOption[] = [
   { value: "Cobrança Terceirizada", label: "Cobrança terceirizada" },
   { value: "Aguardando Jurídico", label: "Aguardando jurídico" },
   { value: "Cobrança Jurídica", label: "Cobrança jurídica" },
+  // Cliente com acordo ativo (21/12/2026): o criar_acordo marca "Em acordo"
+  // so nos titulos do acordo (acordo por venda, 17/12); o filtro casa o
+  // cliente que tem qualquer titulo assim. Conferido no banco: os mesmos 25
+  // clientes com acordo ativo.
+  { value: SITUACAO_EM_ACORDO, label: "Em acordo" },
   // Encerramento (ver src/config/visitOutcomes): nao pertence a perfil nenhum,
   // nao entra em fila de redistribuicao — nao ha a quem atribuir.
   { value: "Falecido", label: "Falecido" },
   { value: "empty", label: "Sem situação" },
+];
+
+/** Acordo ativo do cliente (21/12/2026). Na Cobranca recorta por CLIENTE:
+ * "com" mantem todos os titulos de quem tem acordo ativo (titulo com
+ * situacao "Em acordo", marcada pelo criar_acordo); "sem", os demais. Na
+ * Atribuicao o mesmo recorte e a situacao "Em acordo". */
+export const ACORDO_OPTIONS: SelectOption[] = [
+  { value: "com", label: "Em acordo" },
+  { value: "sem", label: "Sem acordo" },
 ];
 
 /** Origem do título (item 101, 30/11): carga única dos clientes antigos da

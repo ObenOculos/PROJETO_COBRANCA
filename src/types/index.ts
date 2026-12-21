@@ -1234,6 +1234,8 @@ export interface FilterOptions {
    * Ex.: "spc" | "falecido" | "outra". Vazio/ausente = sem filtro.
    */
   visitOutcome?: string;
+  /** Acordo ativo do cliente (21/12/2026): "com" | "sem". Ausente = todos. */
+  acordo?: "com" | "sem";
   /** Periodo de analise por mes (0-11) e ano. Vazio/ausente = todos. */
   months?: number[];
   years?: number[];

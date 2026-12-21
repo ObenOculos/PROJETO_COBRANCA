@@ -20,6 +20,7 @@ import {
   Check,
   ChevronDown,
   Briefcase,
+  Handshake,
 } from "lucide-react";
 import { VISIT_OUTCOME_OPTIONS } from "../../config/visitOutcomes";
 import { VISIT_STATUS_OPTIONS } from "../../config/visitStatus";
@@ -28,6 +29,7 @@ import {
   FilterValues,
   FILTER_FIELDS,
   SITUACAO_OPTIONS,
+  ACORDO_OPTIONS,
   ORIGEM_OPTIONS,
   PAYMENT_STATUS_OPTIONS,
   SelectOption,
@@ -454,6 +456,16 @@ const FilterPanel: React.FC<FilterPanelProps> = ({
               "Todos os status",
               VISIT_STATUS_OPTIONS,
             )}
+          </Field>
+        )}
+
+        {fields.acordo && (
+          <Field
+            icon={<Handshake className="h-3 w-3 mr-1.5" />}
+            label="Acordo"
+            htmlFor="filter-acordo"
+          >
+            {renderSelect("acordo", "Com e sem acordo", ACORDO_OPTIONS)}
           </Field>
         )}
 

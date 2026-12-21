@@ -167,6 +167,7 @@ const FilterBar: React.FC<FilterBarProps> = ({
     neighborhood: filters.neighborhood,
     visitsOnly: filters.visitsOnly,
     visitOutcome: filters.visitOutcome,
+    acordo: filters.acordo,
     months: filters.months,
     years: filters.years,
   };
@@ -214,6 +215,9 @@ const FilterBar: React.FC<FilterBarProps> = ({
     if ("visitsOnly" in patch) next.visitsOnly = patch.visitsOnly || undefined;
     if ("visitOutcome" in patch)
       next.visitOutcome = patch.visitOutcome || undefined;
+    if ("acordo" in patch)
+      next.acordo =
+        patch.acordo === "com" || patch.acordo === "sem" ? patch.acordo : undefined;
     // Periodo: arrays vazios viram undefined (= sem filtro), para nao contarem
     // como filtro ativo.
     if ("months" in patch)
@@ -296,6 +300,11 @@ const FilterBar: React.FC<FilterBarProps> = ({
     activeFilterChips.push({
       label: `Observação: ${visitOutcomeLabel(filters.visitOutcome)}`,
       onClear: () => onFilterChange({ ...filters, visitOutcome: undefined }),
+    });
+  if (filters.acordo)
+    activeFilterChips.push({
+      label: filters.acordo === "com" ? "Em acordo" : "Sem acordo",
+      onClear: () => onFilterChange({ ...filters, acordo: undefined }),
     });
   if (filters.months?.length || filters.years?.length)
     activeFilterChips.push({
