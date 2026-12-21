@@ -1813,7 +1813,11 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
     const outcome = exactVisitOutcome(selectedNote);
 
     // Abrir modal do cliente imediatamente
-    if (outcome?.key === "pagou_tudo" || outcome?.key === "pagou_parcial") {
+    if (
+      outcome?.key === "pagou" ||
+      outcome?.key === "pagou_tudo" ||
+      outcome?.key === "pagou_parcial"
+    ) {
       if (clientGroup) {
         setSelectedClientForModal(clientGroup); // Passar o objeto ClientGroup completo
         setShowClientModal(true);
@@ -2588,13 +2592,13 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
 
   // Duas colunas no computador (21/12/2026): calendario fixo (sticky) a
   // esquerda com o cabecalho do dia embaixo; ligacoes e visitas a direita.
-  // So na pagina do proprio cobrador (sem onClose) e a partir de xl
-  // (1280 px): o modal do gestor tem max-w-4xl e, com a barra lateral de
-  // 288 px, abaixo de xl a coluna da direita ficaria estreita demais.
-  // Celular nao muda. Dias quadrados (aspect-square): a largura da coluna
-  // sai da altura da tela (clamp 420-640 px), para o calendario ficar perto
-  // da altura inteira sem deformar os dias.
-  const duasColunas = !onClose;
+  // A partir de xl (1280 px), na pagina do cobrador e tambem no modal
+  // "Nova visita" do gestor (21/12/2026: o modal alarga para max-w-7xl em
+  // xl; abaixo disso segue max-w-4xl e empilhado). Celular nao muda. Dias
+  // quadrados (aspect-square): a largura da coluna sai da altura da tela
+  // (clamp 420-640 px), para o calendario ficar perto da altura inteira sem
+  // deformar os dias.
+  const duasColunas = true;
 
   // Cabecalho do dia (data, ordem, cidades/bairros). Em duas colunas fica
   // embaixo do calendario (preenche o espaco que sobrava ali); no celular
@@ -4533,8 +4537,7 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                         className={`w-full min-h-[52px] px-3 py-2 border-2 rounded-xl transition-colors text-sm font-semibold leading-tight flex flex-col items-center justify-center text-center ${
                           desfechoEscolhido?.key === outcome.key
                             ? "bg-green-600 border-green-600 text-white"
-                            : outcome.key === "pagou_tudo" ||
-                                outcome.key === "pagou_parcial"
+                            : outcome.key === "pagou"
                               ? "bg-green-50 border-green-200 text-green-900 hover:bg-green-100"
                               : "bg-gray-50 border-gray-200 text-gray-800 hover:bg-green-50 hover:border-green-200"
                         }`}

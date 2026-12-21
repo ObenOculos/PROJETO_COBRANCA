@@ -41,15 +41,26 @@ export const SITUACAO_SPC = "Aguardando Jurídico";
 
 export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
   {
+    // 21/12/2026: um so "Pagou" no lugar de "Pagou tudo" / "Pagou uma
+    // parte" -- quanto foi pago ja fica no pagamento registrado em seguida
+    // (abre a ficha do cliente).
+    key: "pagou",
+    note: "Visitado, cliente pagou.",
+    label: "Pagou",
+  },
+  {
+    // 21/12/2026: substituido por "pagou". So historico.
     key: "pagou_tudo",
     note: "Visitado e o cliente pagou tudo.",
     label: "Pagou tudo",
+    legado: true,
   },
   {
+    // 21/12/2026: substituido por "pagou". So historico.
     key: "pagou_parcial",
     note: "Visitado, mas cliente pagou parcialmente.",
     label: "Pagou parcialmente",
-    botao: "Pagou uma parte",
+    legado: true,
   },
   {
     // 21/12/2026: substituido por "Vai pagar" (na otica / na proxima
@@ -92,6 +103,8 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "revisao",
     note: "Visitado, mas cliente solicitou revisão.",
     label: "Solicitou revisão",
+    // 21/12/2026: saiu do "Encontrei" a pedido do usuario. So historico.
+    legado: true,
   },
   {
     key: "devolveu",
@@ -147,10 +160,8 @@ export const notaOutroRetirar = (texto: string): string =>
 /** Botoes de "Encontrei o cliente" (o fato: a visita aconteceu). Ordem de
  * uso: pagamento primeiro, depois o que fica para depois, depois o raro. */
 const ORDEM_ENCONTREI = [
-  "pagou_tudo",
-  "pagou_parcial",
+  "pagou",
   "pediu_ligar",
-  "revisao",
   "spc",
   "falecido",
 ];

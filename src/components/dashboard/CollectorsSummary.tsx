@@ -2992,7 +2992,7 @@ const CollectorsSummary: React.FC<{
           onClick={() => setScheduleVisitCollectorId(null)}
         >
           <div
-            className="rounded-2xl max-w-4xl w-full max-h-[95vh] overflow-y-auto minimal-scrollbar pr-4"
+            className="rounded-2xl max-w-4xl xl:max-w-7xl w-full max-h-[95vh] overflow-y-auto minimal-scrollbar pr-4 xl:pr-0 xl:p-4 xl:bg-gray-50 dark:xl:bg-dark-bg"
             onClick={(e) => e.stopPropagation()}
           >
             <VisitScheduler
