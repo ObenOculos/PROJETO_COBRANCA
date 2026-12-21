@@ -658,6 +658,8 @@ export interface CollectionContextType {
       valorParcela: number;
       /** Valor sem o acrescimo de parcelamento (07/12). */
       valorBase: number;
+      /** Acrescimo do gestor (21/12/2026): valor fechado acima da divida. */
+      acrescimoGestor?: number;
       dataVencimento: string;
     }[];
     multaPercentualAplicado: number;
@@ -1035,6 +1037,8 @@ export interface AcordoParcela {
   valorBase: number;
   acrescimoMulta: number;
   acrescimoJuros: number;
+  /** Acrescimo do gestor (21/12/2026): valor fechado acima da divida. */
+  acrescimoGestor: number;
   dataVencimento: string;
   createdAt: string;
 }

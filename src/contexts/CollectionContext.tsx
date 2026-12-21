@@ -2187,6 +2187,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       valorParcela: number;
       /** Valor sem o acrescimo (07/12): o banco refaz a conta. */
       valorBase: number;
+      /** Acrescimo do gestor (21/12/2026): valor fechado acima da divida. */
+      acrescimoGestor?: number;
       dataVencimento: string;
     }[];
     multaPercentualAplicado: number;
@@ -2215,6 +2217,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           numero: p.numero,
           valor_parcela: p.valorParcela,
           valor_base: p.valorBase,
+          acrescimo_gestor: p.acrescimoGestor ?? 0,
           data_vencimento: p.dataVencimento,
         })),
         p_multa_percentual_aplicado: params.multaPercentualAplicado,
@@ -2399,6 +2402,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
           valorBase: Number(row.valor_base ?? row.valor_parcela),
           acrescimoMulta: Number(row.acrescimo_multa ?? 0),
           acrescimoJuros: Number(row.acrescimo_juros ?? 0),
+          acrescimoGestor: Number(row.acrescimo_gestor ?? 0),
           dataVencimento: row.data_vencimento,
           createdAt: row.created_at,
         }),

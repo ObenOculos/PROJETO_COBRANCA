@@ -395,9 +395,56 @@ export interface ParcelaComAcrescimo {
   base: number;
   multa: number;
   juros: number;
-  /** base + multa + juros: o que o cliente paga. */
+  /** Acrescimo do gestor (21/12/2026): parte do valor acima da divida. */
+  gestor?: number;
+  /** base + multa + juros (+ gestor): o que o cliente paga. */
   valor: number;
 }
+
+/** Acrescimo do gestor (21/12/2026): o gestor fecha o acordo ACIMA da
+ * divida (ex.: divida 17.000, acordo 17.500). Os valores das parcelas ja
+ * sao os finais (somam o valor fechado); aqui cada parcela depois da
+ * entrada e separada em base + `gestor`, na proporcao do valor dela, e a
+ * ultima absorve os centavos. A entrada nao leva acrescimo (e o "a vista" do
+ * acordo). Gravado em acordo_parcelas.acrescimo_gestor; no pagamento conta
+ * como encargo (tudo o que passa do saldo original). O criar_acordo confere
+ * (migration 20261221000006). Retorna null se as parcelas depois da entrada
+ * nao comportam o acrescimo (entrada maior que a divida). */
+export const separarAcrescimoGestor = (
+  ps: ParcelaComAcrescimo[],
+  adicional: number,
+): ParcelaComAcrescimo[] | null => {
+  if (!(adicional > 0.004)) return ps;
+  const demais = ps.filter((p) => p.numero > 1);
+  const somaDemais = r2(demais.reduce((s, p) => s + p.valor, 0));
+  if (demais.length === 0 || somaDemais <= adicional + 0.01 * demais.length) return null;
+  const ultimoNumero = demais[demais.length - 1].numero;
+  let acumulado = 0;
+  return ps.map((p) => {
+    if (p.numero <= 1) return { ...p, gestor: 0 };
+    const g =
+      p.numero === ultimoNumero
+        ? r2(adicional - acumulado)
+        : r2((p.valor / somaDemais) * adicional);
+    acumulado = r2(acumulado + g);
+    return { ...p, base: r2(p.valor - p.multa - p.juros - g), gestor: g };
+  });
+};
+
+/** Taxa simples ao mes equivalente ao acrescimo do gestor, sobre o que fica
+ * parcelado: acrescimo / soma(base x meses ate o vencimento). So informativo
+ * (o gestor ve se o valor e razoavel). null sem prazo para medir. */
+export const taxaMensalEquivalente = (
+  ps: ParcelaComAcrescimo[],
+  hoje: string,
+): number | null => {
+  const adicional = ps.reduce((s, p) => s + (p.gestor ?? 0), 0);
+  const capitalMes = ps
+    .filter((p) => p.numero > 1 && p.data)
+    .reduce((s, p) => s + p.base * (Math.max(0, diasEntre(hoje, p.data)) / 30), 0);
+  if (!(adicional > 0) || capitalMes <= 0) return null;
+  return (adicional / capitalMes) * 100;
+};
 
 /** Aplica o acrescimo sobre o cronograma (valores = base). */
 export const aplicarAcrescimo = (

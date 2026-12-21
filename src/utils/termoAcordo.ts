@@ -369,10 +369,15 @@ export const gerarTermoAcordoPdf = async ({
 
   // ---------- Faixa de resumo (3 chips) ----------
   const encargos = totais.multa + totais.juros - totais.desconto;
-  // Acrescimo de parcelamento (07/12): congelado em cada parcela.
+  // Acrescimo de parcelamento (07/12) e do gestor (21/12/2026, valor
+  // fechado acima da divida): congelados em cada parcela.
   const acrescimoParcelamento =
     Math.round(
-      parcelas.reduce((s, p) => s + (p.acrescimoMulta || 0) + (p.acrescimoJuros || 0), 0) * 100,
+      parcelas.reduce(
+        (s, p) =>
+          s + (p.acrescimoMulta || 0) + (p.acrescimoJuros || 0) + (p.acrescimoGestor || 0),
+        0,
+      ) * 100,
     ) / 100;
   const chips: Array<{ label: string; value: string; destaque?: boolean }> = [
     { label: "SALDO ORIGINAL", value: formatMoneyPdf(totais.saldo) },

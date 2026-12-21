@@ -56,6 +56,8 @@ import {
   titulosAbertosDoCliente,
   vendasDosTitulos,
   repartirValorFechado,
+  separarAcrescimoGestor,
+  taxaMensalEquivalente,
   parcelasDeValorFixo,
   MAX_PARCELAS_VALOR_FIXO,
   MAX_PARCELAS_LISTA,
@@ -465,7 +467,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     valorFechado,
   ]);
 
-  const totalNegociado = useMemo(
+  /** Total dos titulos (saldo + multa + juros - desconto). Sem o acrescimo
+   * do gestor -- `totalNegociado`, abaixo, e o que as parcelas somam. */
+  const totalDosTitulos = useMemo(
     () => titulosComEncargo.reduce((sum, t) => sum + t.totalFinal, 0),
     [titulosComEncargo],
   );
@@ -498,8 +502,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     [titulosComEncargo],
   );
   const descontoTotalAcordo = titulosComEncargo.reduce((s, t) => s + t.descontoValor, 0);
-  const valorFechadoAcimaDivida =
-    modoFechado && valorFechado > totalSemDesconto + 0.005;
+  // Acrescimo do gestor (21/12/2026): valor fechado ACIMA da divida (ex.:
+  // divida 17.000, acordo 17.500). A diferenca vai nas parcelas depois da
+  // entrada, separada (acordo_parcelas.acrescimo_gestor), e conta como
+  // encargo no pagamento. Os titulos ficam sem desconto e sem mudanca.
+  const acrescimoGestor =
+    modoFechado && valorFechado > totalSemDesconto + 0.005
+      ? Math.round((valorFechado - totalSemDesconto) * 100) / 100
+      : 0;
+  /** O que as parcelas somam: titulos + acrescimo do gestor. */
+  const totalNegociado = Math.round((totalDosTitulos + acrescimoGestor) * 100) / 100;
   // Percentual gravado no acordo: no valor fechado, o desconto efetivo sobre
   // o total (so informativo -- o banco confere o desconto titulo a titulo).
   const percentualAplicado = modoFechado
@@ -860,8 +872,24 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // O que o cliente paga (07/12): os valores editados acima sao a BASE (a
   // soma bate com o total negociado); plano longo (corte do gestor) tem o
   // acrescimo de parcelamento. O criar_acordo refaz esta conta.
+  // Acrescimo do gestor (21/12/2026): os valores ja somam o valor fechado;
+  // aqui cada parcela depois da entrada separa base + acrescimo. null = a
+  // entrada passou da divida e as parcelas nao comportam o acrescimo.
+  const parcelasSeparadas = useMemo(() => {
+    const comParcelamento = aplicarAcrescimo(
+      parcelas.map((p) => ({
+        numero: p.numero,
+        valor: parseFloat(p.valor) || 0,
+        data: p.data,
+      })),
+      regraAcrescimo,
+    );
+    return separarAcrescimoGestor(comParcelamento, acrescimoGestor);
+  }, [parcelas, regraAcrescimo, acrescimoGestor]);
+  const acrescimoGestorNaoCabe = parcelasSeparadas === null;
   const parcelasFinais = useMemo(
     () =>
+      parcelasSeparadas ??
       aplicarAcrescimo(
         parcelas.map((p) => ({
           numero: p.numero,
@@ -870,8 +898,18 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         })),
         regraAcrescimo,
       ),
-    [parcelas, regraAcrescimo],
+    [parcelasSeparadas, parcelas, regraAcrescimo],
   );
+  const taxaAcrescimoGestor =
+    acrescimoGestor > 0 ? taxaMensalEquivalente(parcelasFinais, hoje) : null;
+  const textoAcrescimoGestor =
+    acrescimoGestor > 0
+      ? `${formatCurrency(acrescimoGestor)} de acréscimo do gestor${
+          taxaAcrescimoGestor != null
+            ? ` (≈ ${taxaAcrescimoGestor.toFixed(2).replace(".", ",")}% ao mês sobre o parcelado)`
+            : ""
+        }`
+      : "";
   const acrescimoTotal =
     Math.round(parcelasFinais.reduce((s, p) => s + p.multa + p.juros, 0) * 100) / 100;
   const totalComAcrescimo = Math.round((totalNegociado + acrescimoTotal) * 100) / 100;
@@ -901,6 +939,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       acrescimoTotal > 0
         ? `Inclui ${formatCurrency(acrescimoTotal)} de multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais).`
         : "",
+      acrescimoGestor > 0
+        ? `Inclui ${formatCurrency(acrescimoGestor)} de juros do parcelamento.`
+        : "",
       `Entrada hoje: ${formatCurrency(valorEntrada)}`,
       iguais
         ? `+ ${nDemais > 1 ? `${nDemais} parcelas ${PERIODICIDADE_PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(valoresDemais[0])}`
@@ -909,7 +950,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       `Valores válidos para hoje (${formatDate(hoje)}).`,
     ];
     return linhas.filter(Boolean).join("\n");
-  }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje]);
+  }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, acrescimoGestor, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje]);
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
 
   // Depois de criar (cobrador, 01/12): tela "Acordo criado" que lembra de
@@ -979,6 +1020,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           numero: p.numero,
           valorParcela: p.valor,
           valorBase: p.base,
+          acrescimoGestor: p.gestor ?? 0,
           dataVencimento: p.data,
         })),
         multaPercentualAplicado: Number(multaPercentual) || 0,
@@ -1134,13 +1176,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   /** Valida a etapa 2 (multa/juros/desconto) e avanca pra parcelas. */
   const handleAvancarEncargos = () => {
     setError("");
-    if (valorFechadoAcimaDivida) {
-      setError(
-        `O valor fechado (${formatCurrency(valorFechado)}) é maior que a dívida com multa e juros (${formatCurrency(totalSemDesconto)}). Ajuste o valor ou a multa e os juros.`,
-      );
-      return;
-    }
-    if (descontoExcede) {
+        if (descontoExcede) {
       setError(
         `O desconto (${descontoDigitado}%) passa do máximo permitido (${descontoMaximoPercentual}%). Ajuste ou peça a liberação ao gestor logo abaixo.`,
       );
@@ -1169,6 +1205,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       );
       return;
     }
+    if (acrescimoGestorNaoCabe) {
+      setError(
+        `O acréscimo do gestor (${formatCurrency(acrescimoGestor)}) vai nas parcelas depois da entrada: a entrada precisa ser menor que a dívida (${formatCurrency(totalDosTitulos)}).`,
+      );
+      return;
+    }
     for (const p of parcelas) {
       if (!p.data || !(parseFloat(p.valor) > 0)) {
         setError(
@@ -1192,7 +1234,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     }
     if (!totalBate) {
       setError(
-        `A soma das parcelas (${formatCurrency(totalParcelas)}) não bate com o total negociado (${formatCurrency(totalNegociado)} = saldo + multa + juros − desconto). Ajuste os valores antes de continuar.`,
+        `A soma das parcelas (${formatCurrency(totalParcelas)}) não bate com o total negociado (${formatCurrency(totalNegociado)} = saldo + multa + juros − desconto${acrescimoGestor > 0 ? " + acréscimo do gestor" : ""}). Ajuste os valores antes de continuar.`,
       );
       return;
     }
@@ -1208,7 +1250,6 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
    * conferindo e dizem o que fazer. */
   const faltaParaContinuar = (ignorarPrazo = false): string | null => {
     if (step === 2) {
-      if (valorFechadoAcimaDivida) return "O valor fechado passa da dívida com multa e juros.";
       if (descontoExcede) return "O desconto passa do máximo permitido.";
       return null;
     }
@@ -1216,6 +1257,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       if (parcelas.length === 0) return "Monte ao menos uma parcela.";
       if (!(valorEntrada > 0)) return "Digite a entrada de hoje.";
       if (valorEntrada >= totalNegociado) return "A entrada precisa ser menor que o total.";
+      if (acrescimoGestorNaoCabe) return "A entrada precisa ser menor que a dívida.";
       if (parcelas.some((p) => !p.data || !(parseFloat(p.valor) > 0)))
         return "Alguma parcela está sem valor ou sem data.";
       if (parcelaFixaExcede) return "O valor de cada parcela dá parcelas demais.";
@@ -1765,15 +1807,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       value={valorFechadoInput}
                       onChange={(e) => setValorFechadoInput(e.target.value)}
                       className={`w-full pl-10 pr-3 py-3 rounded-xl border bg-white text-xl font-semibold tabular-nums outline-none focus:ring-2 dark:bg-dark-bg-secondary dark:text-dark-text ${
-                        valorFechadoAcimaDivida
-                          ? "border-red-300 focus:ring-red-200"
+                        acrescimoGestor > 0
+                          ? "border-amber-300 focus:ring-amber-200"
                           : "border-gray-200 focus:ring-indigo-200 dark:border-dark-border"
                       }`}
                     />
                   </div>
-                  {valorFechadoAcimaDivida ? (
-                    <p className="mt-1 text-xs text-red-600">
-                      Maior que a dívida ({formatCurrency(totalSemDesconto)}).
+                  {acrescimoGestor > 0 ? (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-400">
+                      Acima da dívida ({formatCurrency(totalSemDesconto)}): acréscimo do gestor de{" "}
+                      {formatCurrency(acrescimoGestor)} (+{((acrescimoGestor / totalSemDesconto) * 100).toFixed(2).replace(".", ",")}%),
+                      repartido nas parcelas depois da entrada. Conta como juros. Sem acréscimo de parcelamento.
                     </p>
                   ) : modoFechado ? (
                     <p className="mt-1 text-xs text-green-700 dark:text-green-400">
@@ -1785,7 +1829,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     </p>
                   ) : (
                     <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
-                      Opcional. A diferença para a dívida vira desconto.
+                      Opcional. Abaixo da dívida, a diferença vira desconto; acima, acréscimo nas parcelas.
                     </p>
                   )}
                 </div>
@@ -2195,6 +2239,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     {formatCurrency(totalComAcrescimo)}
                   </p>
                 )}
+                {acrescimoGestor > 0 && (
+                  <p className="mt-1 text-xs font-medium text-amber-700 dark:text-amber-400">
+                    Inclui {textoAcrescimoGestor} nas parcelas depois da entrada · total{" "}
+                    {formatCurrency(totalComAcrescimo)}
+                  </p>
+                )}
                 {/* Prazo (21/12/2026): liberado, em analise ou passou. */}
                 {!isGestor && mesesLiberados != null && (
                   <div className="mt-2 p-3 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 text-emerald-700 dark:text-emerald-300 text-sm rounded-xl flex items-center gap-2">
@@ -2449,6 +2499,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     {acrescimoTotal > 0 && (
                       <span className="block text-xs text-amber-700 dark:text-amber-400">
                         + {formatCurrency(acrescimoTotal)} de multa e juros do parcelamento · total{" "}
+                        {formatCurrency(totalComAcrescimo)}
+                      </span>
+                    )}
+                    {acrescimoGestor > 0 && (
+                      <span className="block text-xs text-amber-700 dark:text-amber-400">
+                        Inclui {formatCurrency(acrescimoGestor)} de acréscimo do gestor · total{" "}
                         {formatCurrency(totalComAcrescimo)}
                       </span>
                     )}

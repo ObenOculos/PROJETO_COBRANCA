@@ -236,6 +236,7 @@ export type Database = {
       };
       acordo_parcelas: {
         Row: {
+          acrescimo_gestor: number;
           acrescimo_juros: number;
           acrescimo_multa: number;
           valor_base: number | null;
@@ -247,6 +248,7 @@ export type Database = {
           valor_parcela: number;
         };
         Insert: {
+          acrescimo_gestor?: number;
           acrescimo_juros?: number;
           acrescimo_multa?: number;
           valor_base?: number | null;
@@ -258,6 +260,7 @@ export type Database = {
           valor_parcela: number;
         };
         Update: {
+          acrescimo_gestor?: number;
           acrescimo_juros?: number;
           acrescimo_multa?: number;
           valor_base?: number | null;
@@ -347,6 +350,7 @@ export type Database = {
         Row: {
           acrescimo_a_partir_parcela_aplicado: number | null;
           acrescimo_juros_percentual_am_aplicado: number | null;
+          acrescimo_gestor: number;
           acrescimo_multa_percentual_aplicado: number | null;
           acordo_origem_id: string | null;
           client_document: string;
@@ -379,6 +383,7 @@ export type Database = {
         Insert: {
           acrescimo_a_partir_parcela_aplicado?: number | null;
           acrescimo_juros_percentual_am_aplicado?: number | null;
+          acrescimo_gestor?: number;
           acrescimo_multa_percentual_aplicado?: number | null;
           acordo_origem_id?: string | null;
           client_document: string;
@@ -411,6 +416,7 @@ export type Database = {
         Update: {
           acrescimo_a_partir_parcela_aplicado?: number | null;
           acrescimo_juros_percentual_am_aplicado?: number | null;
+          acrescimo_gestor?: number;
           acrescimo_multa_percentual_aplicado?: number | null;
           acordo_origem_id?: string | null;
           client_document?: string;
