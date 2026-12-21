@@ -3264,6 +3264,16 @@ export type Database = {
         Args: { p_cobrador: string; p_documento: string };
         Returns: boolean;
       };
+      concluir_visita_e_agendar_volta: {
+        Args: {
+          p_data_volta: string;
+          p_horario?: string;
+          p_notas?: string;
+          p_observacao?: string;
+          p_visita_id: string;
+        };
+        Returns: Json;
+      };
       concluir_visita_pedindo_ligacao: {
         Args: {
           p_data_ligacao: string;
@@ -4273,6 +4283,17 @@ export type Database = {
       reimputar_encargos_acordo_cancelado: {
         Args: { p_acordo_id: string };
         Returns: number;
+      };
+      remarcar_como_ligacao: {
+        Args: {
+          p_motivo_chave?: string;
+          p_notas_nova?: string;
+          p_notas_original?: string;
+          p_nova_data: string;
+          p_novo_horario?: string;
+          p_visit_id: string;
+        };
+        Returns: Json;
       };
       remover_cobrador_em_lote: {
         Args: {

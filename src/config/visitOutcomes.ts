@@ -25,6 +25,13 @@ export interface VisitOutcome {
   label: string;
   /** Situacao gravada ao liberar o cliente da carteira. Ausente = nao libera. */
   releasesTo?: string;
+  /** Rotulo do botao em "Encontrei o cliente". Ausente = usa `label`. */
+  botao?: string;
+  /** So historico (filtros/relatorios): nao e mais oferecido ao concluir
+   * (redesenho de 21/12/2026). */
+  legado?: boolean;
+  /** Abre uma segunda tela em "Encontrei o cliente" em vez de gravar direto. */
+  subtela?: "ligar" | "vai_pagar";
 }
 
 /** Situacao de liberacao por contestacao da divida (SPC) -- mesmo destino
@@ -42,16 +49,44 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "pagou_parcial",
     note: "Visitado, mas cliente pagou parcialmente.",
     label: "Pagou parcialmente",
+    botao: "Pagou uma parte",
   },
   {
+    // 21/12/2026: substituido por "Vai pagar" (na otica / na proxima
+    // visita). Abria a remarcacao, e o cobrador digitava "vai pagar dia X
+    // na otica" em texto livre.
     key: "agendou_pagamento",
     note: "Visitado, mas cliente agendou pagamento.",
     label: "Agendou pagamento",
+    legado: true,
   },
   {
+    // 21/12/2026: saiu de "Encontrei" (contradicao: nao houve visita com o
+    // cliente). Agora e "Nao encontrei > Nao estava em casa" (remarca com
+    // motivo 'ausente').
     key: "ausente",
     note: "Visitado, mas cliente não estava em casa.",
     label: "Não estava em casa",
+    legado: true,
+  },
+  {
+    // Grava "Visitado, cliente vai pagar na ótica. Data: dd/mm/aaaa." --
+    // classifyVisitNote acha pelo prefixo (notaVaiPagarOtica).
+    key: "vai_pagar_otica",
+    note: "Visitado, cliente vai pagar na ótica.",
+    label: "Vai pagar na ótica",
+    botao: "Vai pagar",
+    subtela: "vai_pagar",
+  },
+  {
+    // Gravado pela RPC concluir_visita_e_agendar_volta (texto fixo la, com
+    // " Volta em dd/mm/aaaa." no fim) -- mudou aqui, mude na migration
+    // 20261221000002.
+    key: "vai_pagar_visita",
+    note: "Visitado, cliente vai pagar na próxima visita.",
+    label: "Vai pagar na próxima visita",
+    // O botao "Vai pagar" e um so (o de vai_pagar_otica).
+    legado: true,
   },
   {
     key: "revisao",
@@ -86,8 +121,101 @@ export const VISIT_OUTCOMES: readonly VisitOutcome[] = [
     key: "pediu_ligar",
     note: "Visitado, cliente pediu para ligar.",
     label: "Pediu para ligar",
+    subtela: "ligar",
+  },
+  {
+    // 21/12/2026: "Encontrei > Outro > Retirar da minha carteira". Nao e um
+    // botao: e a ULTIMA linha da observacao livre (ver notaOutroRetirar).
+    // releaseSituacaoFor reconhece o fim do texto, nao o texto inteiro.
+    key: "retirado_spc",
+    note: "Retirado da carteira pelo cobrador (SPC).",
+    label: "Retirado pelo cobrador (SPC)",
+    releasesTo: SITUACAO_SPC,
+    legado: true,
   },
 ] as const;
+
+/** Observacao de "Outro > Retirar da minha carteira": o texto do cobrador e,
+ * na ultima linha, a marca que tira o cliente da carteira (SPC). */
+export const NOTA_RETIRADO_SPC = "Retirado da carteira pelo cobrador (SPC).";
+export const notaOutroRetirar = (texto: string): string =>
+  `${texto.trim()}\n${NOTA_RETIRADO_SPC}`;
+
+/** Botoes de "Encontrei o cliente" (o fato: a visita aconteceu). Ordem de
+ * uso: pagamento primeiro, depois o que fica para depois, depois o raro. */
+const ORDEM_ENCONTREI = [
+  "pagou_tudo",
+  "pagou_parcial",
+  "vai_pagar_otica",
+  "pediu_ligar",
+  "revisao",
+  "devolveu",
+  "spc",
+  "falecido",
+];
+export const ENCONTREI_OUTCOMES: readonly VisitOutcome[] = VISIT_OUTCOMES.filter(
+  (o) => !o.legado,
+).sort(
+  (a, b) => ORDEM_ENCONTREI.indexOf(a.key) - ORDEM_ENCONTREI.indexOf(b.key),
+);
+
+/** Nota de "Vai pagar na otica": texto do catalogo + data prometida. */
+export const notaVaiPagarOtica = (dataPromessa: string): string => {
+  const [y, m, d] = dataPromessa.split("-");
+  return `Visitado, cliente vai pagar na ótica. Data: ${d}/${m}/${y}.`;
+};
+
+/**
+ * "Nao encontrei" (redesenho de 21/12/2026): cada fato num lugar so. Antes
+ * "nao estava em casa" estava em Realizado, em Nao Localizado e no motivo do
+ * Reagendar, e "endereco nao localizado" em dois lugares com efeitos
+ * opostos.
+ *  - `remarcar`: a visita e empurrada com o motivo (reagendar_visita).
+ *  - `sai_da_carteira`: status nao_encontrado com a nota -- o cliente vai
+ *    para a Cobranca Interna (visitReleaseSituacao). Os textos sao os que o
+ *    "Nao Localizado" ja gravava, para os filtros antigos seguirem valendo.
+ */
+export interface OpcaoNaoEncontrei {
+  key: string;
+  label: string;
+  dica: string;
+  acao: "remarcar" | "sai_da_carteira";
+  /** Chave de config/rescheduleReasons (acao remarcar). */
+  motivo?: string;
+  /** Nota gravada em scheduled_visits.notes (acao sai_da_carteira). */
+  nota?: string;
+}
+
+export const NAO_ENCONTREI_OPCOES: readonly OpcaoNaoEncontrei[] = [
+  {
+    key: "ausente",
+    label: "Não estava em casa",
+    dica: "Escolha o dia de voltar",
+    acao: "remarcar",
+    motivo: "ausente",
+  },
+  {
+    key: "evitou",
+    label: "Evitou o atendimento",
+    dica: "Escolha o dia de voltar",
+    acao: "remarcar",
+    motivo: "evitou_atendimento",
+  },
+  {
+    key: "mudou",
+    label: "Mudou de endereço",
+    dica: "Sai da sua carteira",
+    acao: "sai_da_carteira",
+    nota: "Cliente mudou de endereço",
+  },
+  {
+    key: "endereco",
+    label: "Endereço não existe",
+    dica: "Sai da sua carteira",
+    acao: "sai_da_carteira",
+    nota: "Não foi possível localizar o endereço",
+  },
+];
 
 /** Desfecho que agenda uma ligacao (docs/PLANO_LIGACAO_COBRADOR_EXTERNO.md). */
 export const OUTCOME_PEDIU_LIGAR = "pediu_ligar";
@@ -117,8 +245,12 @@ export const exactVisitOutcome = (
  * Situacao a gravar quando uma visita e concluida com esta observacao, ou null
  * quando o desfecho nao tira o cliente da carteira.
  */
-export const releaseSituacaoFor = (notes?: string | null): string | null =>
-  exactVisitOutcome(notes)?.releasesTo ?? null;
+export const releaseSituacaoFor = (notes?: string | null): string | null => {
+  const exact = exactVisitOutcome(notes)?.releasesTo;
+  if (exact) return exact;
+  // "Outro" com texto livre + a marca de retirada na ultima linha (21/12).
+  return (notes ?? "").trim().endsWith(NOTA_RETIRADO_SPC) ? SITUACAO_SPC : null;
+};
 
 /**
  * Situacao de liberacao da carteira para um desfecho de visita — ponto UNICO de

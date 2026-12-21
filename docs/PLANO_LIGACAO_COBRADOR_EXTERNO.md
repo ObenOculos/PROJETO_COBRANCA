@@ -116,3 +116,28 @@ cobrador interno.
 - Transferência para interno: a ligação segue (canal compatível); para outro
   externo, só depois da Etapa 2.
 - Ordem de publicação: migration (usuário roda `db push`) → `check:db` → front.
+
+## Redesenho da visita (21/12, local, aguardando avaliação do usuário)
+
+Análise de 90 dias: "Não Localizado" com 0 usos, mas "cliente mudou" gravado
+como realizada em texto livre (ficava na carteira); 23% das realizadas em
+texto livre, a maioria "vai pagar dia X na ótica"; "não estava em casa" em 3
+lugares e "endereço não localizado" em 2 com efeitos opostos.
+
+- Card: **Encontrei** / **Não encontrei** grandes; Remarcar e Cancelar
+  discretos.
+- Encontrei: Pagou tudo, Pagou uma parte, **Vai pagar** (na ótica: realizada
+  com a data; na próxima visita: RPC `concluir_visita_e_agendar_volta`,
+  realizada + volta presencial), Pediu para ligar, revisão, devolveu, SPC,
+  faleceu, Outro. "Agendou pagamento" e "não estava em casa" viram legado.
+- Não encontrei: Não estava em casa / Evitou (remarca com motivo já marcado),
+  Mudou / Endereço não existe (sai da carteira, confirma na mesma tela).
+- Remarcar: motivo primeiro; com "Cliente pediu outra data" escolhe Visita ou
+  **Ligação** (RPC `remarcar_como_ligacao`, conta como remarcação, até 30
+  dias, sem Datas Programadas).
+- Migrations `20261221000002` e `0003` aplicadas (`db push` 21/12), `check:db` OK.
+  A `0003` deixa o cobrador liberar para "Aguardando Interno" e "Falecido"
+  (antes só SPC: "Faleceu"/"Mudou" não tiravam da carteira, em silêncio).
+- Confirmação: em "Encontrei" e "Não encontrei" o toque só marca; grava no
+  "Confirmar". "Quando voltar?" é o 2º passo do "Não encontrei" (Voltar
+  reabre a escolha).

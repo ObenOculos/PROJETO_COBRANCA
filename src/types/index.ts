@@ -835,6 +835,25 @@ export interface CollectionContextType {
     dataLigacao: string,
     notasLigacao?: string,
   ) => Promise<void>;
+  /** "Encontrei > Vai pagar na proxima visita": visita realizada e volta
+   * presencial agendada (RPC concluir_visita_e_agendar_volta). So online. */
+  concluirVisitaComVolta: (
+    visitId: string,
+    dataVolta: string,
+    horario?: string,
+    /** "Outro": texto livre no lugar de "vai pagar na proxima visita". */
+    observacao?: string,
+  ) => Promise<void>;
+  /** "Remarcar > Ligacao": a visita vira ligacao (RPC
+   * remarcar_como_ligacao; conta como remarcacao). So online. */
+  remarcarComoLigacao: (params: {
+    visitId: string;
+    novaData: string;
+    novoHorario?: string;
+    motivoChave: string;
+    notasOriginal: string;
+    notasNova: string;
+  }) => Promise<void>;
   /** Cancelamento DIRETO (sem aprovacao), so pra contato ligacao/whatsapp
    * da carteira -- ver cancelScheduledContact em CollectionContext. */
   cancelScheduledContact: (visitId: string, reason: string) => Promise<void>;

@@ -45,6 +45,14 @@ export const RESCHEDULE_REASONS: readonly RescheduleReason[] = [
     channels: ["presencial"],
   },
   {
+    // 21/12/2026: "Nao encontrei > Evitou o atendimento" remarca (antes
+    // tirava o cliente da carteira pelo "Nao Localizado").
+    key: "evitou_atendimento",
+    label: "Cliente evitou o atendimento",
+    short: "Evitou",
+    channels: ["presencial"],
+  },
+  {
     key: "rota",
     label: "Problema na rota / agenda do cobrador",
     short: "Rota",
@@ -63,6 +71,13 @@ export const RESCHEDULE_REASONS: readonly RescheduleReason[] = [
     channels: ["ligacao", "whatsapp"],
   },
   { key: "outro", label: "Outro motivo", short: "Outro" },
+];
+
+/** Motivos em que o externo pode trocar a visita por ligacao ao remarcar:
+ * so quando o cliente pediu (21/12/2026). Espelho em SQL:
+ * remarcar_como_ligacao (migration 20261221000002). */
+export const MOTIVOS_REMARCAR_COMO_LIGACAO: readonly string[] = [
+  "pediu_outra_data",
 ];
 
 /** Motivos oferecidos para um canal (ausência de `channels` = vale para todos). */
@@ -348,3 +363,25 @@ export const clientesReincidentes = (
       b.totalRemarcacoes - a.totalRemarcacoes || b.maiorCadeia - a.maiorCadeia,
   );
 };
+
+/**
+ * Motivos de um toque no "Cancelar visita" (21/12/2026). O texto vai como
+ * motivo do pedido (texto livre no banco, o gestor le); o cobrador ainda pode
+ * escrever outro.
+ */
+export const MOTIVOS_CANCELAMENTO_RAPIDOS: readonly string[] = [
+  "Cliente já pagou",
+  "Visita repetida",
+  "Cliente pediu para não ser visitado",
+  "Fora da minha área",
+];
+
+/**
+ * Motivos que o cobrador escolhe pelo "Nao encontrei" (config/visitOutcomes,
+ * NAO_ENCONTREI_OPCOES) e que por isso nao aparecem no "Remarcar" direto
+ * (21/12/2026). Continuam validos no banco e no historico.
+ */
+export const MOTIVOS_DO_NAO_ENCONTREI: readonly string[] = [
+  "ausente",
+  "evitou_atendimento",
+];

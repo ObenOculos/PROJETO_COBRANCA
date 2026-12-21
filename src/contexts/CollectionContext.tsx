@@ -5075,6 +5075,10 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       // A regra e unica (config/visitOutcomes) e liberar sempre significa
       // gravar a situacao E zerar user_id — aqui, no estado local e no offline.
       const releaseSituacao = visitReleaseSituacao(status, notes);
+      // 21/12/2026: a liberacao falhava calada (banco so aceitava SPC vindo
+      // do cobrador) e a tela dizia "saiu da carteira". Agora, se falhar, o
+      // estado local nao tira o cliente e o erro sobe para a tela.
+      let releaseFalhou: string | null = null;
       // Para múltiplos internos, não atribuir automaticamente - deixar para o gerente decidir
       // const internalCollectorId = isTransferToInternal
       //   ? users.find((u) => u.type === "internal_collector")?.id || null
@@ -5140,6 +5144,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
               `Erro ao liberar cliente da carteira (${releaseSituacao}):`,
               releaseError,
             );
+            releaseFalhou = releaseError.message || "erro desconhecido";
           } else {
             console.log(
               `Cliente ${clientDocument} liberado da carteira como "${releaseSituacao}"`,
@@ -5166,7 +5171,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         ),
       );
 
-      if (releaseSituacao && clientDocument) {
+      if (releaseSituacao && clientDocument && !releaseFalhou) {
         setAllCollections((prev) =>
           prev.map((collection) =>
             collection.documento === clientDocument
@@ -5185,6 +5190,12 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
       // Invalidate cache
       invalidateVisits();
+
+      if (releaseFalhou) {
+        throw new Error(
+          `A visita foi salva, mas o cliente não saiu da sua carteira (${releaseFalhou}). Avise o gestor.`,
+        );
+      }
 
       console.log("Status da visita atualizado com sucesso");
     } catch (error) {
@@ -5213,6 +5224,53 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     if (error) throw error;
     // A ligacao nova tem id do banco: rele as visitas em vez de montar a
     // linha aqui (mesmo caminho do registrar_contato no LogContactModal).
+    invalidateVisits();
+    await fetchScheduledVisits(false);
+  };
+
+  // Redesenho da visita (21/12/2026): as duas operacoes mexem em duas linhas
+  // de scheduled_visits numa transacao, entao so online (mesma regra do
+  // "Pediu para ligar").
+  const concluirVisitaComVolta = async (
+    visitId: string,
+    dataVolta: string,
+    horario?: string,
+    observacao?: string,
+  ) => {
+    if (!isOnline) {
+      throw new Error("Sem internet: marcar a volta precisa de conexão.");
+    }
+    const { error } = await supabase.rpc("concluir_visita_e_agendar_volta", {
+      p_visita_id: visitId,
+      p_data_volta: dataVolta,
+      p_horario: horario || undefined,
+      p_observacao: observacao?.trim() || undefined,
+    });
+    if (error) throw error;
+    invalidateVisits();
+    await fetchScheduledVisits(false);
+  };
+
+  const remarcarComoLigacao = async (params: {
+    visitId: string;
+    novaData: string;
+    novoHorario?: string;
+    motivoChave: string;
+    notasOriginal: string;
+    notasNova: string;
+  }) => {
+    if (!isOnline) {
+      throw new Error("Sem internet: trocar por ligação precisa de conexão.");
+    }
+    const { error } = await supabase.rpc("remarcar_como_ligacao", {
+      p_visit_id: params.visitId,
+      p_nova_data: params.novaData,
+      p_novo_horario: params.novoHorario || undefined,
+      p_motivo_chave: params.motivoChave,
+      p_notas_original: params.notasOriginal,
+      p_notas_nova: params.notasNova,
+    });
+    if (error) throw error;
     invalidateVisits();
     await fetchScheduledVisits(false);
   };
@@ -5981,6 +6039,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     updateVisitStatus,
     requestVisitCancellation,
     concluirVisitaPedindoLigacao,
+    concluirVisitaComVolta,
+    remarcarComoLigacao,
     cancelScheduledContact,
     approveVisitCancellation,
     rejectVisitCancellation,
