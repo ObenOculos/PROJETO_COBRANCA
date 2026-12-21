@@ -9,8 +9,8 @@ import {
   pctRecuperacao,
   pontoDaRpc,
   type PontoInadimplencia,
-} from '../../../src/filters/inadimplenciaHistorico';
-import { periodoAnterior } from '../../../src/filters/inadimplencia';
+} from '../../../src/filters/inadimplenciaHistorico.ts';
+import { addDiasStr, diasEntreStr } from '../../../src/filters/periodo';
 
 /**
  * Edge Function: conector MCP da Cobranca. O ChatGPT do gestor consulta o app por aqui.
@@ -32,10 +32,11 @@ import { periodoAnterior } from '../../../src/filters/inadimplencia';
  * NAO pode ser revogada: a anon key do app e JWT HS256.
  *
  * Por que o `deno.json` desvia modulos: as contas vem de `src/filters` (as MESMAS da tela).
- * Esses arquivos importam `../types`, que puxa o cliente do Supabase do navegador so como
- * TIPO; o Deno segue ate os `import type`, entao o `deno.json` aponta esse modulo para
- * `so-tipos.ts`, vazio. E o runtime nao aceita import sem extensao, que o Vite aceita: cada
- * arquivo de `src` usado tem a sua linha. Arquivo novo puxado -> linha nova no `deno.json`.
+ * So arquivos SEM dependencias do app (inadimplenciaHistorico -> periodo): o runtime nao
+ * aceita import sem extensao (o Vite aceita), entao `periodo` tem a sua linha no
+ * `deno.json`. Arquivo novo puxado -> linha nova, e conferir que nenhuma chave e comeco
+ * de outra (o CLI troca por prefixo). Puxar algo que importe `../types` exige desviar o
+ * cliente do navegador para `so-tipos.ts`, como no OPTISTOCK.
  */
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
@@ -82,6 +83,16 @@ function metadadosOAuth(): Response {
 
 // ── Utilitarios ─────────────────────────────────────────────────────────────
 
+/** Periodo anterior de mesmo tamanho. COPIA de `periodoAnterior` em
+ * src/filters/inadimplencia.ts (mudou la, muda aqui): importar aquele arquivo
+ * puxaria a cadeia de tipos do app, e o deploy do CLI do Supabase troca os
+ * nomes do import map por prefixo (`inadimplencia` casou com
+ * `inadimplenciaHistorico`, 21/12). Por isso tambem os imports com `.ts`. */
+const periodoAnterior = (de: string, ateEfetivo: string): { de: string; ate: string } => {
+  const dias = diasEntreStr(de, ateEfetivo) + 1;
+  return { de: addDiasStr(de, -dias), ate: addDiasStr(de, -1) };
+};
+
 /** Erro de pedido (parametro invalido): a mensagem vai inteira para a IA. */
 class ErroPedido extends Error {}
 /** Erro do banco: a IA diz que nao conseguiu o dado, sem estimar. */
@@ -91,13 +102,6 @@ const hojeSP = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America
 const agoraSP = () => new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 const reais = (n: number) => Math.round(n * 100) / 100;
 const pct = (n: number) => Math.round(n * 10) / 10;
-
-/** Dias entre duas datas AAAA-MM-DD, sem fuso (so a string). */
-const diasEntre = (de: string, ate: string): number => {
-  const [y1, m1, d1] = de.split('-').map(Number);
-  const [y2, m2, d2] = ate.split('-').map(Number);
-  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
-};
 
 /** Meses entre dois AAAA-MM (inclusive). */
 const mesesEntre = (de: string, ate: string): number => {
@@ -236,7 +240,7 @@ function validarPeriodo(de: string, ate: string) {
   const hoje = hojeSP();
   const fim = ate > hoje ? hoje : ate;
   if (de > fim) throw new ErroPedido('Período invertido: "de" depois de "até" (ou no futuro).');
-  if (diasEntre(de, fim) > MAX_DIAS)
+  if (diasEntreStr(de, fim) > MAX_DIAS)
     throw new ErroPedido(`Período longo demais (máximo ${MAX_DIAS} dias). Use inadimplencia_mes_a_mes para séries longas.`);
   return { de, ate: fim, hoje };
 }

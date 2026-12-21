@@ -1,14 +1,6 @@
 {
   "imports": {
     "zod": "npm:zod@4",
-    "../../../src/types": "../../../src/types/index.ts",
-    "../../../src/types/status": "../../../src/types/status.ts",
-    "../../../src/services/clientesRegistry": "./so-tipos.ts",
-    "../../../src/utils/formatters": "../../../src/utils/formatters.ts",
-    "../../../src/filters/periodo": "../../../src/filters/periodo.ts",
-    "../../../src/filters/dates": "../../../src/filters/dates.ts",
-    "../../../src/filters/clientStatus": "../../../src/filters/clientStatus.ts",
-    "../../../src/filters/inadimplencia": "../../../src/filters/inadimplencia.ts",
-    "../../../src/filters/inadimplenciaHistorico": "../../../src/filters/inadimplenciaHistorico.ts"
+    "../../../src/filters/periodo": "../../../src/filters/periodo.ts"
   }
 }

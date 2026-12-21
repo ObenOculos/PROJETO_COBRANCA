@@ -127,3 +127,19 @@ nunca carregando a base na Edge Function.
 
 Falta: push do front (a Vercel publica a tela), deploy da função (só com
 pedido), adicionar o conector no ChatGPT e testar uma pergunta de ponta a ponta.
+
+### Deploy (21/12, feito)
+
+```bash
+npx supabase functions deploy mcp-cobranca --project-ref rseiuknbwhmfjaiiywkj --use-api
+```
+
+- `--use-api`: sem ele o CLI empacota no Docker, que não enxerga `src/`.
+- O CLI (2.106) troca as chaves do `deno.json` por **prefixo**: a chave
+  `inadimplencia` virou `inadimplencia.tsHistorico`, e a chave `periodo`
+  virou `periodo.ts.ts`. Regra: nenhuma chave pode ser começo de outra nem do
+  caminho importado. O `index.ts` importa `inadimplenciaHistorico.ts` com
+  extensão e `periodo` sem extensão (a chave completa).
+- Conferido no ar: metadados OK, 401 com `WWW-Authenticate`, anon key
+  recusada, descoberta OAuth do Supabase OK e `/oauth/autorizar` com 200 na
+  Vercel.
