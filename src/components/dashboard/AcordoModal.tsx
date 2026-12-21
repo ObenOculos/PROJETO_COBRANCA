@@ -20,6 +20,7 @@ import {
   CalendarDays,
   ChevronRight,
   Layers,
+  AlertTriangle,
 } from "lucide-react";
 import { SaldoAberto } from "../common/SaldoAberto";
 import AvisoOutroAcordo from "./AvisoOutroAcordo";
@@ -1173,8 +1174,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     return () => clearTimeout(timer);
   }, [step]);
 
+  // "Tem certeza?" do acrescimo do gestor (21/12/2026, usuario): evita que
+  // um valor digitado errado (um zero a mais) passe para as parcelas.
+  const [confirmarAcrescimoAberto, setConfirmarAcrescimoAberto] = useState(false);
+
   /** Valida a etapa 2 (multa/juros/desconto) e avanca pra parcelas. */
-  const handleAvancarEncargos = () => {
+  const handleAvancarEncargos = (acrescimoConfirmado = false) => {
     setError("");
         if (descontoExcede) {
       setError(
@@ -1182,6 +1187,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       );
       return;
     }
+    if (acrescimoGestor > 0 && !acrescimoConfirmado) {
+      setConfirmarAcrescimoAberto(true);
+      return;
+    }
+    setConfirmarAcrescimoAberto(false);
     setStep(3);
   };
 
@@ -2596,7 +2606,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 type="button"
                 onClick={
                   step === 2
-                    ? handleAvancarEncargos
+                    ? () => handleAvancarEncargos()
                     : step === 3
                       ? handleAvancarParcelas
                       : handleAvancarPagamento
@@ -2642,6 +2652,59 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           </div>
         </div>
           {/* Pedir liberacao de desconto: janela por cima do modal (03/12). */}
+          {confirmarAcrescimoAberto && step === 2 && acrescimoGestor > 0 && (
+            <JanelaSobreModal tituloId="confirmar-acrescimo-titulo">
+              <div className="w-full max-w-md space-y-4 rounded-2xl bg-white p-5 shadow-2xl dark:bg-dark-bg-secondary">
+                <h3
+                  id="confirmar-acrescimo-titulo"
+                  className="flex items-center gap-2 text-base font-semibold text-gray-900 dark:text-dark-text"
+                >
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-amber-500" />
+                  Fechar acima da dívida?
+                </h3>
+                <dl className="space-y-1.5 rounded-xl bg-gray-50 p-3 text-sm dark:bg-dark-bg">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-gray-600 dark:text-dark-text-secondary">Dívida com multa e juros</dt>
+                    <dd className="tabular-nums text-gray-900 dark:text-dark-text">
+                      {formatCurrency(totalSemDesconto)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-amber-700 dark:text-amber-400">Acréscimo do gestor</dt>
+                    <dd className="tabular-nums font-semibold text-amber-700 dark:text-amber-400">
+                      + {formatCurrency(acrescimoGestor)} (
+                      {((acrescimoGestor / totalSemDesconto) * 100).toFixed(2).replace(".", ",")}%)
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3 border-t border-gray-200 pt-1.5 dark:border-dark-border">
+                    <dt className="font-semibold text-gray-900 dark:text-dark-text">Valor do acordo</dt>
+                    <dd className="tabular-nums text-base font-bold text-gray-900 dark:text-dark-text">
+                      {formatCurrency(valorFechado)}
+                    </dd>
+                  </div>
+                </dl>
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O acréscimo vai nas parcelas depois da entrada e conta como juros.
+                </p>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmarAcrescimoAberto(false)}
+                    className="flex-1 px-4 py-3 border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-gray-50 transition-all dark:border-dark-border dark:text-dark-text-secondary"
+                  >
+                    Corrigir valor
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleAvancarEncargos(true)}
+                    className="flex-1 px-4 py-3 bg-amber-600 text-white font-bold rounded-xl hover:bg-amber-700 transition-all"
+                  >
+                    Sim, {formatCurrency(valorFechado)}
+                  </button>
+                </div>
+              </div>
+            </JanelaSobreModal>
+          )}
           {pedirLiberacaoAberto &&
             !pedidoEnviado &&
             step === 2 &&
