@@ -178,6 +178,15 @@ export const mesesDoPrazo = (hoje: string, ultima: string): number => {
   return m;
 };
 
+/** Pagamento de acordo (22/12): o dia em que o cliente pagou, ate 30 dias
+ * atras e nunca no futuro -- a mesma regra do Receber pagamento. Espelho em
+ * SQL: registrar_pagamento_acordo (migration 20261222000002). */
+export const DIAS_RETROATIVOS_PAGAMENTO = 30;
+export const primeiraDataDePagamento = (hoje: string): string =>
+  somarDias(hoje, -DIAS_RETROATIVOS_PAGAMENTO);
+export const dataDePagamentoValida = (data: string, hoje: string): boolean =>
+  !!data && data <= hoje && data >= primeiraDataDePagamento(hoje);
+
 /** Teto de parcelas da lista de planos (diario em 12 meses daria ~365). */
 export const MAX_PARCELAS_LISTA = 120;
 

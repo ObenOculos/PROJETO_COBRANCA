@@ -1,5 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import SeletorData from "../common/SeletorData";
+import ConfirmarDataPagamento from "../common/ConfirmarDataPagamento";
+import {
+  dataDePagamentoValida,
+  DIAS_RETROATIVOS_PAGAMENTO,
+  primeiraDataDePagamento,
+} from "../../filters/acordoCalculo";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
   X,
@@ -94,6 +100,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
   const [payingParcelaId, setPayingParcelaId] = useState<string | null>(null);
   const [payValue, setPayValue] = useState("");
   const [payDate, setPayDate] = useState(todayLocalStr());
+  const [confirmarDataAberto, setConfirmarDataAberto] = useState(false);
   const [saving, setSaving] = useState(false);
   const [showCancelForm, setShowCancelForm] = useState(false);
   const [cancelMotivoKey, setCancelMotivoKey] = useState("");
@@ -259,7 +266,8 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     }
   };
 
-  const confirmPayment = async () => {
+  /** `dataConfirmada`: ja passou pelo "Tem certeza?" da data (22/12). */
+  const confirmPayment = async (dataConfirmada = false) => {
     if (!payingParcelaId) return;
     const valor = parseFloat(payValue);
     if (!(valor > 0)) {
@@ -270,6 +278,18 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
       setError("Escolha para quem conta o pagamento.");
       return;
     }
+    const hoje = todayLocalStr();
+    if (!dataDePagamentoValida(payDate, hoje)) {
+      setError(
+        `A data do pagamento precisa ser de até ${DIAS_RETROATIVOS_PAGAMENTO} dias atrás, sem data futura.`,
+      );
+      return;
+    }
+    if (payDate !== hoje && !dataConfirmada) {
+      setConfirmarDataAberto(true);
+      return;
+    }
+    setConfirmarDataAberto(false);
     setSaving(true);
     setError("");
     try {
@@ -875,13 +895,15 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
                                 <SeletorData
                                   campo
                                   valor={payDate}
+                                  min={primeiraDataDePagamento(hojeStr)}
+                                  max={hojeStr}
                                   onChange={setPayDate}
                                   titulo="Data do pagamento"
                                   ariaLabel="Data do pagamento"
                                 />
                               </div>
                               <button
-                                onClick={confirmPayment}
+                                onClick={() => void confirmPayment()}
                                 disabled={
                                   saving ||
                                   (escolheCreditoPagamento && !payCredito)
@@ -1134,6 +1156,16 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
           )}
         </div>
       </div>
+      {confirmarDataAberto && payingParcelaId && (
+        <ConfirmarDataPagamento
+          oQue="do pagamento"
+          valor={parseFloat(payValue) || 0}
+          data={payDate}
+          hoje={hojeStr}
+          onCorrigir={() => setConfirmarDataAberto(false)}
+          onConfirmar={() => void confirmPayment(true)}
+        />
+      )}
     </div>
   );
 };

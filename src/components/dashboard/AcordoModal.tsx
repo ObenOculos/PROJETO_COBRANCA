@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import ListaRolavel from "../common/ListaRolavel";
 import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
+import ConfirmarDataPagamento from "../common/ConfirmarDataPagamento";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import QRCode from "qrcode";
 import {
@@ -64,6 +65,9 @@ import {
   MAX_PARCELAS_VALOR_FIXO,
   MAX_PARCELAS_LISTA,
   dataLimitePrazo,
+  dataDePagamentoValida,
+  DIAS_RETROATIVOS_PAGAMENTO,
+  primeiraDataDePagamento,
   mesesDoPrazo,
   parcelasNoPrazo,
 } from "../../filters/acordoCalculo";
@@ -611,6 +615,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   );
   const [dataEditada, setDataEditada] = useState(!!simulacao);
 
+  // Dia em que o cliente pagou a entrada (22/12, usuario): o Pix pode ter
+  // caido antes de o acordo ser feito. Muda so o PAGAMENTO (Recebido,
+  // historico); vencimento, prazo e juros seguem contando de hoje. O externo
+  // recebe na hora: fica sempre hoje, como no Receber pagamento.
+  const podeEscolherDataEntrada = user?.type !== "collector";
+  const [dataEntradaEscolhida, setDataEntradaEscolhida] = useState(hoje);
+  const dataEntrada = podeEscolherDataEntrada ? dataEntradaEscolhida : hoje;
+  const dataEntradaValida = dataDePagamentoValida(dataEntrada, hoje);
+  const entradaOutroDia = dataEntrada !== hoje;
+  const [confirmarDataAberto, setConfirmarDataAberto] = useState(false);
+
   // Entrada: campo proprio -- e SEMPRE uma linha a parte (parcela "numero
   // 1"), paga HOJE via Pix na criacao, nunca uma das N parcelas do
   // cronograma (as "demais"). O valor da entrada desconta do total ANTES de
@@ -924,7 +939,11 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // cobrador nunca perde de vista o que esta fechando.
   const valoresDemais = parcelasFinais.slice(1).map((p) => p.valor);
   const nDemais = valoresDemais.length;
-  const ultimaParcela = parcelas[parcelas.length - 1];
+  // A de data mais distante, nao a ultima linha: editando a mao, uma do meio
+  // podia passar do prazo sem a tela avisar (22/12).
+  const ultimaParcela = parcelas
+    .slice(1)
+    .reduce((m, p) => (p.data > m.data ? p : m), parcelas[parcelas.length - 1]);
   // Ultima parcela depois do prazo (cobrador): pede ao gestor. O banco
   // confere de novo no criar_acordo.
   const prazoExcede =
@@ -942,7 +961,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       acrescimoGestor > 0
         ? `Inclui ${formatCurrency(acrescimoGestor)} de juros do parcelamento.`
         : "",
-      `Entrada hoje: ${formatCurrency(valorEntrada)}`,
+      `Entrada ${entradaOutroDia ? `paga em ${formatDate(dataEntrada)}` : "hoje"}: ${formatCurrency(valorEntrada)}`,
       iguais
         ? `+ ${nDemais > 1 ? `${nDemais} parcelas ${PERIODICIDADE_PLURAL[periodicidade]}` : "1 parcela"} de ${formatCurrency(valoresDemais[0])}`
         : `+ ${nDemais} parcelas (de ${formatCurrency(Math.min(...valoresDemais))} a ${formatCurrency(Math.max(...valoresDemais))})`,
@@ -950,7 +969,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       `Valores válidos para hoje (${formatDate(hoje)}).`,
     ];
     return linhas.filter(Boolean).join("\n");
-  }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, acrescimoGestor, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje]);
+  }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, acrescimoGestor, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje, entradaOutroDia, dataEntrada]);
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
 
   // Depois de criar (cobrador, 01/12): tela "Acordo criado" que lembra de
@@ -1060,7 +1079,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           await registrarPagamentoAcordo({
             acordoParcelaId: parcelaEntrada.id,
             valorPago: valorEntrada,
-            dataPagamento: todayLocalStr(),
+            dataPagamento: dataEntrada,
             notes: "Entrada via Pix confirmada manualmente pelo cobrador na criação do acordo.",
             creditoPara: escolheCreditoEntrada ? creditoEntrada : null,
           });
@@ -1116,7 +1135,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         acrescimoTotal > 0
           ? `Multa e juros do parcelamento (plano de ${regraAcrescimo.aPartirParcela}+ parcelas): ${formatCurrency(acrescimoTotal)}`
           : "",
-        `Entrada paga hoje (Pix): ${formatCurrency(valorEntrada)}`,
+        `Entrada paga ${entradaOutroDia ? `em ${formatDate(dataEntrada)}` : "hoje"} (Pix): ${formatCurrency(valorEntrada)}`,
         `${demaisCriadas.length} parcela(s) – ${formaPagamentoParcelas}:`,
         ...demaisCriadas.map(
           (p) => `  ${p.numero - 1}ª ${formatDate(p.data)} – ${formatCurrency(p.valor)}`,
@@ -1312,6 +1331,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     }
     if (creditoEntradaPendente) {
       setError("Escolha para quem conta a entrada.");
+      return;
+    }
+    if (!dataEntradaValida) {
+      setError(
+        `A data em que o cliente pagou precisa ser de até ${DIAS_RETROATIVOS_PAGAMENTO} dias atrás, sem data futura.`,
+      );
+      return;
+    }
+    if (entradaOutroDia) {
+      setConfirmarDataAberto(true);
       return;
     }
 
@@ -1981,7 +2010,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     htmlFor="acordo-entrada"
                     className="text-sm font-semibold text-gray-800 dark:text-dark-text"
                   >
-                    Entrada hoje (Pix)
+                    {entradaOutroDia ? "Entrada (Pix)" : "Entrada hoje (Pix)"}
                   </label>
                   <button
                     type="button"
@@ -2025,6 +2054,26 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
                     Sai do total antes de dividir: as parcelas já vêm reduzidas.
                   </p>
+                )}
+                {podeEscolherDataEntrada && (
+                  <div className="mt-3">
+                    <div className="mb-1 text-xs font-semibold text-gray-700 dark:text-dark-text">
+                      Cliente pagou em
+                    </div>
+                    <SeletorData
+                      campo
+                      valor={dataEntrada}
+                      min={primeiraDataDePagamento(hoje)}
+                      max={hoje}
+                      titulo={`Dia em que o cliente pagou (até ${DIAS_RETROATIVOS_PAGAMENTO} dias atrás)`}
+                      ariaLabel="Dia em que o cliente pagou a entrada"
+                      onChange={(d) => {
+                        if (!d || d === dataEntrada) return;
+                        setDataEntradaEscolhida(d);
+                        setEntradaConfirmada(false);
+                      }}
+                    />
+                  </div>
                 )}
               </div>
 
@@ -2432,7 +2481,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 />
                 <span className="text-sm text-gray-700 dark:text-dark-text-secondary">
                   Confirmo que recebi o pagamento da entrada (
-                  {formatCurrency(valorEntrada)}) via Pix.
+                  {formatCurrency(valorEntrada)}) via Pix
+                  {entradaOutroDia && (
+                    <>
+                      {" "}em <strong>{formatDate(dataEntrada)}</strong>
+                    </>
+                  )}
+                  .
                 </span>
               </label>
 
@@ -2494,7 +2549,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     <strong className="tabular-nums">
                       {formatCurrency(valorEntrada)}
                     </strong>{" "}
-                    hoje +{" "}
+                    {entradaOutroDia ? `em ${formatDate(dataEntrada)}` : "hoje"} +{" "}
                     <strong className="tabular-nums">
                       {nDemais}× {formatCurrency(valoresDemais[0] ?? 0)}
                     </strong>{" "}
@@ -2646,6 +2701,22 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
           </div>
         </div>
+          {confirmarDataAberto && step === 5 && (
+            <ConfirmarDataPagamento
+              oQue="da entrada"
+              valor={valorEntrada}
+              data={dataEntrada}
+              hoje={hoje}
+              onCorrigir={() => {
+                setConfirmarDataAberto(false);
+                setStep(3);
+              }}
+              onConfirmar={() => {
+                setConfirmarDataAberto(false);
+                void doCreateAcordo();
+              }}
+            />
+          )}
           {/* Pedir liberacao de desconto: janela por cima do modal (03/12). */}
           {confirmarAcrescimoAberto && step === 2 && acrescimoGestor > 0 && (
             <JanelaSobreModal tituloId="confirmar-acrescimo-titulo">
