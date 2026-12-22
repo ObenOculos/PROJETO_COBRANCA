@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Loader2 } from "lucide-react";
+import { Loader2, Store, Users, X } from "lucide-react";
 import { Collection } from "../../types";
 import {
   ClienteRecebido,
   clientesDoRecebido,
+  filtrarClientesRecebido,
+  OrigemLancamento,
 } from "../../filters/resumoEmpresa";
 import { documentoCombina } from "../../filters/documento";
 import { rotuloDia } from "../../filters/inadimplenciaHistorico";
@@ -12,7 +14,9 @@ import { formatCpfCnpj, formatCurrency } from "../../utils/formatters";
 import { pilulaFiltro, POR_PAGINA_CORRECOES } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
 import { CampoBusca } from "../common/KitListaGestor";
+import FiltroMultiplo, { OpcaoFiltro } from "../common/FiltroMultiplo";
 import Pagination from "../common/Pagination";
+import SortTh from "../common/SortTh";
 import { Modal } from "../Modal";
 
 // Clientes do Recebido (22/12, pedido do gestor): clicar no Recebido abre
@@ -20,6 +24,19 @@ import { Modal } from "../Modal";
 // (filtros, busca, paginas e rodape fixo). Clicar no cliente abre a Ficha.
 
 type Qual = "pagaram" | "acionados";
+type Coluna = "cliente" | "loja" | "cobrador" | "origem" | "dia" | "recebido";
+const ORIGENS: [OrigemLancamento, string][] = [
+  ["ele mesmo", "Pelo cobrador"],
+  ["pago na loja", "Pago na loja"],
+  ["acordo", "Acordo"],
+];
+const nomeOrigem = (o: OrigemLancamento) =>
+  ORIGENS.find(([id]) => id === o)?.[1] ?? o;
+const nomesOrigens = (l?: OrigemLancamento[]) =>
+  (l ?? []).map(nomeOrigem).join(", ");
+/** Quem recebeu: origem (lista do cobrador) ou registro (empresa/loja). */
+type Quem = OrigemLancamento | "registrado" | "nao-registrado" | null;
+const VAZIO = new Set<string>();
 const POR_PAGINA = POR_PAGINA_CORRECOES;
 const TH =
   "px-3 py-2 text-xs font-semibold whitespace-nowrap bg-gray-50 text-gray-600 border-b border-gray-200 dark:bg-dark-bg dark:text-dark-text-secondary dark:border-dark-border";
@@ -38,6 +55,11 @@ export const ListaClientesRecebido: React.FC<{
   const [qual, setQual] = useState<Qual>(inicial);
   const [busca, setBusca] = useState("");
   const [pagina, setPagina] = useState(1);
+  const [coluna, setColuna] = useState<Coluna>("recebido");
+  const [dir, setDir] = useState<"asc" | "desc">("desc");
+  const [quem, setQuem] = useState<Quem>(null);
+  const [lojasFora, setLojasFora] = useState<Set<string>>(VAZIO);
+  const [cobradoresFora, setCobradoresFora] = useState<Set<string>>(VAZIO);
   const listaRef = useRef<HTMLDivElement>(null);
   const { abrir, pendente, falhou, ficha } = useFichaCliente({
     incluirQuitados: true,
@@ -50,18 +72,142 @@ export const ListaClientesRecebido: React.FC<{
     return () => document.removeEventListener("keydown", esc);
   }, [onClose, ficha]);
 
-  const pagaram = linhas.filter((c) => c.pagou);
-  const foramAcionados = linhas.filter((c) => c.acionado);
-  const base = qual === "pagaram" ? pagaram : foramAcionados;
+  const comOrigem = linhas.some((c) => c.origens);
+  const opcoesLoja = useMemo<OpcaoFiltro[]>(
+    () =>
+      [
+        ...new Set(
+          linhas.flatMap((c) => [...c.lojas, ...c.partes.map((p) => p.loja)]),
+        ),
+      ]
+        .map((id) => ({ id, nome: id ? nomeCurtoLoja(id) : "Sem loja" }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+    [linhas],
+  );
+  const opcoesCobrador = useMemo<OpcaoFiltro[]>(
+    () =>
+      nomeCobrador
+        ? [
+            ...new Set(
+              linhas.flatMap((c) =>
+                c.cobradores.length ? c.cobradores : [""],
+              ),
+            ),
+          ]
+            .map((id) => ({
+              id,
+              nome: id ? (nomeCobrador.get(id) ?? "—") : "Sem cobrador",
+            }))
+            .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR"))
+        : [],
+    [linhas, nomeCobrador],
+  );
+
+  // Busca e filtros valem para a lista inteira; a pagina e cortada so no fim.
   const termo = busca.trim().toLowerCase();
-  const lista = termo
-    ? base.filter(
+  const buscadas = termo
+    ? linhas.filter(
         (c) =>
           c.cliente.toLowerCase().includes(termo) ||
           c.lojas.some((l) => l.toLowerCase().includes(termo)) ||
           documentoCombina(c.documento, busca),
       )
-    : base;
+    : linhas;
+  const filtrar = (q: Quem) =>
+    filtrarClientesRecebido(buscadas, {
+      lojasFora,
+      cobradoresFora,
+      origem: q === "registrado" || q === "nao-registrado" ? null : q,
+      registrado:
+        q === "registrado" ? true : q === "nao-registrado" ? false : null,
+    });
+  const semQuem = filtrar(null);
+  const pagaram = semQuem.filter((c) => c.pagou);
+  const foramAcionados = semQuem.filter((c) => c.acionado);
+  const temAcionados = linhas.some((c) => c.acionado);
+  // "Quem recebeu" so faz sentido em quem pagou.
+  const opcoesQuem = (
+    qual !== "pagaram"
+      ? []
+      : comOrigem
+        ? ORIGENS.filter(([o]) => linhas.some((c) => c.origens?.includes(o)))
+        : ([
+            ["registrado", "Cobrador registrou"],
+            ["nao-registrado", "Só na loja"],
+          ] as [Quem, string][])
+  ).map(([id, nome]) => ({
+    id: id as Quem,
+    nome,
+    n: filtrar(id).filter((c) => c.pagou).length,
+  }));
+  const lista =
+    qual === "acionados"
+      ? foramAcionados
+      : quem
+        ? filtrar(quem).filter((c) => c.pagou)
+        : pagaram;
+  const temFiltro =
+    !!termo ||
+    lojasFora.size > 0 ||
+    cobradoresFora.size > 0 ||
+    (qual === "pagaram" && !!quem);
+  const limpar = () => {
+    setBusca("");
+    setQuem(null);
+    setLojasFora(VAZIO);
+    setCobradoresFora(VAZIO);
+    setPagina(1);
+  };
+  // Valor de cada coluna como aparece na tela; vazio fica sempre no fim.
+  const valorDa = (c: ClienteRecebido): string | number => {
+    switch (coluna) {
+      case "cliente":
+        return c.cliente;
+      case "loja":
+        return c.lojas.map(nomeCurtoLoja).join(", ");
+      case "cobrador":
+        return c.cobradores.map((id) => nomeCobrador?.get(id) ?? "").join(", ");
+      case "origem":
+        return nomesOrigens(c.origens);
+      case "dia":
+        return c.dias[c.dias.length - 1] ?? "";
+      case "recebido":
+        return c.recebido;
+    }
+  };
+  const ordenada = lista
+    .map((c) => ({ c, v: valorDa(c) }))
+    .sort((a, b) => {
+      if ((a.v === "") !== (b.v === "")) return a.v === "" ? 1 : -1;
+      const d =
+        typeof a.v === "number" && typeof b.v === "number"
+          ? a.v - b.v
+          : String(a.v).localeCompare(String(b.v), "pt-BR");
+      return (
+        (dir === "asc" ? d : -d) ||
+        a.c.cliente.localeCompare(b.c.cliente, "pt-BR")
+      );
+    })
+    .map(({ c }) => c);
+  const ordenar = (k: Coluna) => {
+    if (k === coluna) setDir((d) => (d === "desc" ? "asc" : "desc"));
+    else {
+      setColuna(k);
+      // Valor e data: maior/mais recente primeiro; texto: de A a Z.
+      setDir(k === "recebido" || k === "dia" ? "desc" : "asc");
+    }
+    setPagina(1);
+  };
+  const cabecalho = (k: Coluna, nome: string, classe = "") => (
+    <SortTh
+      active={coluna === k}
+      dir={dir}
+      onClick={() => ordenar(k)}
+      className={`${TH} ${classe}`}
+    >
+      {nome}
+    </SortTh>
+  );
   const total = lista.reduce((s, c) => s + c.recebido, 0);
   const paginaAtual = Math.min(
     pagina,
@@ -69,8 +215,7 @@ export const ListaClientesRecebido: React.FC<{
   );
   useEffect(() => {
     listaRef.current?.scrollTo({ top: 0 });
-  }, [paginaAtual, qual]);
-  const comOrigem = linhas.some((c) => c.origens);
+  }, [paginaAtual, qual, coluna, dir, quem, lojasFora, cobradoresFora]);
   const colunas = 4 + (nomeCobrador ? 1 : 0) + (comOrigem ? 1 : 0);
 
   // Um modal por vez: a Ficha entra no lugar da lista e a lista volta depois.
@@ -79,7 +224,7 @@ export const ListaClientesRecebido: React.FC<{
   return (
     <Modal isOpen onClose={onClose} title={titulo} size="5xl" tallHeight>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-4 sm:px-6">
-        {foramAcionados.length > 0 &&
+        {temAcionados &&
           (
             [
               ["pagaram", "Pagaram", pagaram.length],
@@ -109,6 +254,72 @@ export const ListaClientesRecebido: React.FC<{
           placeholder="Buscar por nome, CPF ou loja"
         />
       </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-2 sm:px-6">
+        {opcoesLoja.length > 1 && (
+          <FiltroMultiplo
+            opcoes={opcoesLoja}
+            excluidos={lojasFora}
+            onChange={(v) => {
+              setLojasFora(v);
+              setPagina(1);
+            }}
+            textos={{
+              todos: "Todas as lojas",
+              nenhum: "Nenhuma loja",
+              plural: "lojas",
+            }}
+            pilula={{
+              icone: <Store className="h-3.5 w-3.5" />,
+              classe: pilulaFiltro(lojasFora.size > 0),
+            }}
+          />
+        )}
+        {opcoesCobrador.length > 1 && (
+          <FiltroMultiplo
+            opcoes={opcoesCobrador}
+            excluidos={cobradoresFora}
+            onChange={(v) => {
+              setCobradoresFora(v);
+              setPagina(1);
+            }}
+            textos={{
+              todos: "Todos os cobradores",
+              nenhum: "Nenhum cobrador",
+              plural: "cobradores",
+            }}
+            pilula={{
+              icone: <Users className="h-3.5 w-3.5" />,
+              classe: pilulaFiltro(cobradoresFora.size > 0),
+            }}
+          />
+        )}
+        {opcoesQuem.length > 1 &&
+          opcoesQuem.map(({ id, nome, n }) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={quem === id}
+              onClick={() => {
+                setQuem(quem === id ? null : id);
+                setPagina(1);
+              }}
+              className={pilulaFiltro(quem === id)}
+            >
+              {nome}
+              <span className="opacity-70">{n.toLocaleString("pt-BR")}</span>
+            </button>
+          ))}
+        {temFiltro && (
+          <button
+            type="button"
+            onClick={limpar}
+            className="inline-flex items-center gap-1 px-1 py-1 text-xs font-medium text-gray-500 hover:text-gray-700 dark:text-dark-text-secondary dark:hover:text-dark-text"
+          >
+            <X className="h-3.5 w-3.5" />
+            Limpar filtros
+          </button>
+        )}
+      </div>
 
       <div className="flex min-h-0 flex-1 flex-col px-4 py-3 sm:px-6">
         <div
@@ -118,18 +329,18 @@ export const ListaClientesRecebido: React.FC<{
           <table className="w-full border-separate border-spacing-0 text-sm">
             <thead className="sticky top-0 z-10 text-left">
               <tr>
-                <th className={TH}>Cliente</th>
-                <th className={`${TH} hidden sm:table-cell`}>Loja</th>
-                {nomeCobrador && <th className={TH}>Cobrador</th>}
-                {comOrigem && (
-                  <th className={`${TH} hidden sm:table-cell`}>Origem</th>
-                )}
-                <th className={TH}>Pagou em</th>
-                <th className={`${TH} !text-right`}>Recebido</th>
+                {cabecalho("cliente", "Cliente")}
+                {cabecalho("loja", "Loja", "hidden sm:table-cell")}
+                {nomeCobrador &&
+                  cabecalho("cobrador", "Cobrador", "hidden sm:table-cell")}
+                {comOrigem &&
+                  cabecalho("origem", "Origem", "hidden sm:table-cell")}
+                {cabecalho("dia", "Pagou em")}
+                {cabecalho("recebido", "Recebido", "!text-right")}
               </tr>
             </thead>
             <tbody>
-              {lista
+              {ordenada
                 .slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA)
                 .map((c) => (
                   <tr
@@ -161,7 +372,11 @@ export const ListaClientesRecebido: React.FC<{
                       <div className={`text-xs sm:hidden ${SUAVE}`}>
                         {[
                           c.lojas.map(nomeCurtoLoja).join(", "),
-                          c.origens?.join(", "),
+                          nomesOrigens(c.origens),
+                          nomeCobrador &&
+                            c.cobradores
+                              .map((id) => nomeCobrador.get(id) ?? "—")
+                              .join(", "),
                         ]
                           .filter(Boolean)
                           .join(" · ")}
@@ -171,7 +386,7 @@ export const ListaClientesRecebido: React.FC<{
                       {c.lojas.map(nomeCurtoLoja).join(", ")}
                     </td>
                     {nomeCobrador && (
-                      <td className={TD}>
+                      <td className={`${TD} hidden sm:table-cell`}>
                         {c.cobradores
                           .map((id) => nomeCobrador.get(id) ?? "—")
                           .join(", ") || (
@@ -181,7 +396,7 @@ export const ListaClientesRecebido: React.FC<{
                     )}
                     {comOrigem && (
                       <td className={`${TD} hidden sm:table-cell`}>
-                        {c.origens?.join(", ")}
+                        {nomesOrigens(c.origens)}
                       </td>
                     )}
                     <td

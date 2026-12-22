@@ -480,8 +480,83 @@ export interface ClienteRecebido {
   pagou: boolean;
   acionado: boolean;
   /** De onde veio (so na lista do cobrador): "ele mesmo", "acordo"... */
-  origens?: string[];
+  origens?: OrigemLancamento[];
+  /** Cada pagamento que soma o `recebido`: filtrar por loja, origem ou
+   * cobrador conta so a parte escolhida. Vazio = sem baixa no periodo. */
+  partes: ParteRecebida[];
+  /** Algum cobrador registrou recebimento no app no periodo (so na lista da
+   * empresa/loja; a do cobrador usa `origens`). */
+  registrado?: boolean;
 }
+
+export type OrigemLancamento = "ele mesmo" | "acordo" | "pago na loja";
+
+export interface ParteRecebida {
+  dia: string;
+  valor: number;
+  loja: string;
+  /** So na lista do cobrador. */
+  origem?: OrigemLancamento;
+  collectorId?: string;
+}
+
+/** Recorte da lista de clientes do recebido (vazio = todos). */
+export interface FiltroClientesRecebido {
+  lojasFora: Set<string>;
+  /** Na lista da empresa vale o cobrador da carteira; "" = sem cobrador. */
+  cobradoresFora: Set<string>;
+  origem: OrigemLancamento | null;
+  registrado: boolean | null;
+}
+
+/** Aplica o filtro na lista INTEIRA (antes de paginar) e refaz valor, dias,
+ * lojas e origens de cada cliente so com os pagamentos que passaram. */
+export const filtrarClientesRecebido = (
+  linhas: ClienteRecebido[],
+  { lojasFora, cobradoresFora, origem, registrado }: FiltroClientesRecebido,
+): ClienteRecebido[] => {
+  const unicos = <T>(l: T[]): T[] => [...new Set(l)];
+  const cobradorPassa = (ids: string[]) =>
+    cobradoresFora.size === 0 ||
+    (ids.length > 0 ? ids : [""]).some((id) => !cobradoresFora.has(id));
+  return linhas.flatMap((c) => {
+    if (registrado !== null && !!c.registrado !== registrado) return [];
+    // Sem pagamento no periodo (acionado ou "sem baixa"): vale o cliente.
+    if (c.partes.length === 0) {
+      const passa =
+        !origem &&
+        (lojasFora.size === 0 || c.lojas.some((l) => !lojasFora.has(l))) &&
+        cobradorPassa(c.cobradores);
+      return passa ? [c] : [];
+    }
+    const porParte = c.partes.some((p) => p.collectorId);
+    if (!porParte && !cobradorPassa(c.cobradores)) return [];
+    const partes = c.partes.filter(
+      (p) =>
+        !lojasFora.has(p.loja) &&
+        (!origem || p.origem === origem) &&
+        (!porParte || cobradorPassa(p.collectorId ? [p.collectorId] : [])),
+    );
+    if (partes.length === c.partes.length) return [c];
+    const recebido = partes.reduce((t, p) => t + p.valor, 0);
+    if (Math.abs(recebido) <= 0.005) return [];
+    return [
+      {
+        ...c,
+        partes,
+        recebido,
+        dias: unicos(partes.map((p) => p.dia)).sort(),
+        lojas: unicos(partes.map((p) => p.loja)).filter((l) => !!l),
+        cobradores: porParte
+          ? unicos(partes.flatMap((p) => p.collectorId ?? []))
+          : c.cobradores,
+        origens: c.origens
+          ? unicos(partes.flatMap((p) => p.origem ?? []))
+          : undefined,
+      },
+    ];
+  });
+};
 
 /** Um lancamento que conta no recebido do cobrador. */
 export interface LancamentoCobrador {
@@ -490,7 +565,7 @@ export interface LancamentoCobrador {
   dia: string;
   valor: number;
   loja: string;
-  origem: "ele mesmo" | "acordo" | "pago na loja";
+  origem: OrigemLancamento;
   nome?: string;
 }
 
@@ -521,6 +596,13 @@ export const clientesDosLancamentos = (
       pagou: true,
       acionado: false,
       origens: unicos(ls.map((l) => l.origem)),
+      partes: ls.map(({ dia, valor, loja, origem, collectorId }) => ({
+        dia,
+        valor,
+        loja,
+        origem,
+        collectorId,
+      })),
     }))
     .filter((c) => Math.abs(c.recebido) > 0.005)
     .sort(
@@ -552,12 +634,19 @@ export const clientesDoRecebido = ({
       let recebido = 0;
       const lojasPagas = new Set<string>();
       const dias = new Set<string>();
+      const partes: ParteRecebida[] = [];
       lista.forEach((c) => {
         const v = recebidoNoPeriodo(c, dateFrom, dateTo);
         if (v <= 0) return;
         recebido += v;
         pagamentosDaParcela(c).forEach((p) => {
-          if (p.data >= dateFrom && p.data <= dateTo) dias.add(p.data);
+          if (p.data < dateFrom || p.data > dateTo) return;
+          dias.add(p.data);
+          partes.push({
+            dia: p.data,
+            valor: p.valor,
+            loja: c.nome_da_loja ?? "",
+          });
         });
         if (c.nome_da_loja) lojasPagas.add(c.nome_da_loja);
       });
@@ -580,6 +669,8 @@ export const clientesDoRecebido = ({
         dias: [...dias].sort(),
         pagou,
         acionado,
+        partes,
+        registrado: registradosCobrador.has(documento),
       });
     },
   );

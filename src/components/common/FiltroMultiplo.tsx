@@ -51,6 +51,13 @@ const FiltroMultiplo: React.FC<{
 }> = ({ opcoes, excluidos, onChange, textos, pilula }) => {
   const [aberto, setAberto] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+  // Pilula perto da borda (celular): o menu abre para a esquerda.
+  const [paraEsquerda, setParaEsquerda] = useState(false);
+  const alternarAberto = () => {
+    const x = ref.current?.getBoundingClientRect().left ?? 0;
+    setParaEsquerda(x + 256 + 8 > window.innerWidth);
+    setAberto((v) => !v);
+  };
 
   useEffect(() => {
     if (!aberto) return;
@@ -125,7 +132,7 @@ const FiltroMultiplo: React.FC<{
     <div className="relative" ref={ref}>
       <button
         type="button"
-        onClick={() => setAberto((v) => !v)}
+        onClick={alternarAberto}
         aria-expanded={aberto}
         className={
           pilula
@@ -140,7 +147,7 @@ const FiltroMultiplo: React.FC<{
 
       {aberto && (
         <div
-          className={`absolute ${pilula ? "left-0" : "right-0"} z-20 mt-1 w-64 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2`}
+          className={`absolute ${pilula && !paraEsquerda ? "left-0" : "right-0"} z-20 mt-1 w-64 max-h-80 overflow-y-auto rounded-xl border border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg-secondary shadow-lg p-2`}
         >
           <button
             type="button"
