@@ -138,7 +138,7 @@ const saldoParcela = (c: Collection) =>
   (c.valor_original || 0) - (c.valor_recebido || 0) - (c.desconto || 0);
 
 /** Titulos do recorte de lojas e os mesmos titulos agrupados por cliente. */
-const recorteDaBase = (
+export const recorteDaBase = (
   collections: Collection[],
   lojasExcluidas: Set<string>,
 ) => {

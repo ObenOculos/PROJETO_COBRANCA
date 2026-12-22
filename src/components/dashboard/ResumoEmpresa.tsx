@@ -21,8 +21,10 @@ import InfoDica from "../common/InfoDica";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { METRICA, TomPilula } from "../common/pilulaEstilo";
 import { useCollection } from "../../contexts/CollectionContext";
+import RecebidoComparadoModal from "./RecebidoComparadoModal";
 import {
   resumoEmpresa,
+  recorteDaBase,
   lojasDaBase,
   ResumoEmpresa as Resumo,
   RecebidoOrigem,
@@ -949,7 +951,9 @@ export const CardRecebidoEmpresa: React.FC<{
   r: Resumo;
   /** Registros dos cobradores ainda carregando. */
   registradoCarregando?: boolean;
-}> = ({ r, registradoCarregando = false }) => (
+  /** Abre a comparacao com o mes anterior (22/12). */
+  onComparar?: () => void;
+}> = ({ r, registradoCarregando = false, onComparar }) => (
   <CardSimples
     icon={Banknote}
     titulo="Recebido"
@@ -957,6 +961,11 @@ export const CardRecebidoEmpresa: React.FC<{
     numero={fmtValorCurto(r.recebido.erp)}
     numeroHint={fmtValor(r.recebido.erp)}
     frase="entrou no período"
+    acao={
+      onComparar
+        ? { rotulo: "comparar com o mês anterior", onClick: onComparar }
+        : undefined
+    }
     pilulas={[
       {
         valor: registradoCarregando ? "…" : fmtValorCurto(r.recebido.cobrador),
@@ -1642,7 +1651,18 @@ const ResumoEmpresa: React.FC<{
   // Minimizar/expandir, igual a visao dos cobradores (25/11).
   const [aberta, setAberta] = useState(true);
 
+  const [comparando, setComparando] = useState(false);
+
   const lojas = useMemo(() => lojasDaBase(collections), [collections]);
+  const titulosComparar = useMemo(
+    () =>
+      comparando
+        ? recorteDaBase(collections, lojasExcluidas).titulos.filter(
+            (c) => !!c.documento, // o card soma por cliente
+          )
+        : [],
+    [comparando, collections, lojasExcluidas],
+  );
 
   const r = useMemo(
     () =>
@@ -1743,12 +1763,22 @@ const ResumoEmpresa: React.FC<{
             <CardRecebidoEmpresa
               r={r}
               registradoCarregando={registradoCarregando}
+              onComparar={() => setComparando(true)}
             />
           </div>
           <div className="grid min-w-0 col-span-full xl:col-span-3">
             <CardClientes r={r} faixa faixaEmpilhada />
           </div>
         </div>
+      )}
+
+      {comparando && (
+        <RecebidoComparadoModal
+          titulos={titulosComparar}
+          comFiltroDeLoja={lojasExcluidas.size > 0}
+          today={today}
+          onClose={() => setComparando(false)}
+        />
       )}
     </div>
   );
