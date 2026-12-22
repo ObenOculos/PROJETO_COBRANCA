@@ -267,12 +267,13 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     // Boleto pago fora de ordem (17/11): o cliente pagou por engano uma
     // parcela mais nova com outra mais antiga em aberto (ex.: o boleto de
     // 17/12 com o de 17/11 aberto). "aviso" = alerta com espera antes de
-    // seguir; "ativo" = escolhe UMA parcela e so ela e baixada (p_parcelas do
-    // process_payment, migration 20261117000001). Qualquer perfil pode usar.
+    // seguir; "ativo" = escolhe uma ou mais parcelas e so elas sao baixadas
+    // (p_parcelas do process_payment, migration 20261117000001). Qualquer
+    // perfil pode usar.
     const [foraDeOrdem, setForaDeOrdem] = useState<"nao" | "aviso" | "ativo">(
       "nao",
     );
-    const [foraDeOrdemId, setForaDeOrdemId] = useState<number | null>(null);
+    const [foraDeOrdemIds, setForaDeOrdemIds] = useState<number[]>([]);
     const [esperaForaDeOrdem, setEsperaForaDeOrdem] = useState(0);
     useEffect(() => {
       if (foraDeOrdem !== "aviso" || esperaForaDeOrdem <= 0) return;
@@ -471,24 +472,38 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       parcelasAbertas.length,
     );
     const emForaDeOrdem = foraDeOrdem === "ativo";
-    const parcelaForaDeOrdem = emForaDeOrdem
-      ? (parcelasAbertas.find((p) => p.idParcela === foraDeOrdemId) ?? null)
-      : null;
-    // Parcelas mais antigas que a escolhida: continuam em aberto.
-    const anterioresForaDeOrdem = parcelaForaDeOrdem
-      ? parcelasAbertas.slice(0, parcelasAbertas.indexOf(parcelaForaDeOrdem))
+    const parcelasForaDeOrdem = emForaDeOrdem
+      ? parcelasAbertas.filter((p) => foraDeOrdemIds.includes(p.idParcela))
       : [];
+    const temEscolhaForaDeOrdem = parcelasForaDeOrdem.length > 0;
+    // Puladas: mais antigas que a ultima escolhida e nao escolhidas.
+    // Continuam em aberto.
+    const anterioresForaDeOrdem = temEscolhaForaDeOrdem
+      ? parcelasAbertas
+          .slice(
+            0,
+            parcelasAbertas.indexOf(
+              parcelasForaDeOrdem[parcelasForaDeOrdem.length - 1],
+            ),
+          )
+          .filter((p) => !foraDeOrdemIds.includes(p.idParcela))
+      : [];
+    /** "parcela de 17/12/2026" ou "parcelas de 17/12/2026, 17/01/2027". */
+    const textoForaDeOrdem = () =>
+      `${parcelasForaDeOrdem.length === 1 ? "parcela" : "parcelas"} de ${parcelasForaDeOrdem
+      .map((p) => dataTexto(p.vencimento.slice(0, 10)))
+      .join(", ")}`;
     const marcadasLista = useMemo(
       () =>
         emForaDeOrdem
-          ? parcelasAbertas.filter((p) => p.idParcela === foraDeOrdemId)
+          ? parcelasAbertas.filter((p) => foraDeOrdemIds.includes(p.idParcela))
           : parcelasAbertas.slice(0, qtdMarcadasOrdem),
-      [emForaDeOrdem, parcelasAbertas, foraDeOrdemId, qtdMarcadasOrdem],
+      [emForaDeOrdem, parcelasAbertas, foraDeOrdemIds, qtdMarcadasOrdem],
     );
     const qtdMarcadas = marcadasLista.length;
     const sairForaDeOrdem = () => {
       setForaDeOrdem("nao");
-      setForaDeOrdemId(null);
+      setForaDeOrdemIds([]);
       setErroEtapa(null);
     };
     // Item 67: multa + juros do Ciclone das parcelas marcadas (referencia de
@@ -940,11 +955,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       if (!dataPagamentoValida) {
         return `Escolha uma data entre ${dataMinima.split("-").reverse().join("/")} e hoje.`;
       }
-      if (modoParcelas && emForaDeOrdem && !parcelaForaDeOrdem) {
-        return "Escolha a parcela do boleto que o cliente pagou.";
+      if (modoParcelas && emForaDeOrdem && !temEscolhaForaDeOrdem) {
+        return "Escolha a(s) parcela(s) que o cliente pagou.";
       }
       if (emForaDeOrdem && anterioresForaDeOrdem.length === 0) {
-        return "Essa já é a parcela mais antiga em aberto: volte para a ordem normal.";
+        return "Nenhuma parcela mais antiga ficou de fora: volte para a ordem normal.";
       }
       if (modoParcelas && qtdMarcadas === 0) {
         return "Marque a(s) parcela(s) que o cliente está pagando.";
@@ -1154,7 +1169,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
         podeEscolherData && dataPagamento !== hoje
           ? ` pago em ${dataBR(dataPagamento)}`
           : "";
-      return `${parcelaForaDeOrdem ? "Boleto pago fora de ordem. " : ""}Pagamento de ${formatCurrency(amountToDistribute)} (${forma})${quando}${
+      return `${temEscolhaForaDeOrdem ? "Boleto pago fora de ordem. " : ""}Pagamento de ${formatCurrency(amountToDistribute)} (${forma})${quando}${
         partes.length ? `: ${partes.join("; ")}` : ""
       }. ${situacao}`;
     };
@@ -1191,12 +1206,17 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                   clientDocument: clientGroup.document || "",
                   paymentAmount: item.appliedAmount,
                   paymentMethod: paymentMethod,
-                  notes: parcelaForaDeOrdem
-                    ? `Boleto pago fora de ordem (parcela de ${dataTexto(parcelaForaDeOrdem.vencimento.slice(0, 10))}; as anteriores continuam em aberto).${observations.trim() ? " " + observations.trim() : ""}`
+                  notes: temEscolhaForaDeOrdem
+                    ? `Boleto pago fora de ordem (${textoForaDeOrdem()}; as anteriores continuam em aberto).${observations.trim() ? " " + observations.trim() : ""}`
                     : observations.trim(),
                   discountAmount: item.appliedDiscount,
-                  parcelas: parcelaForaDeOrdem
-                    ? [parcelaForaDeOrdem.idParcela]
+                  // O banco recusa parcela de outra venda: so as desta.
+                  parcelas: temEscolhaForaDeOrdem
+                    ? parcelasForaDeOrdem
+                        .filter(
+                          (p) => p.sale.saleNumber === item.sale.saleNumber,
+                        )
+                        .map((p) => p.idParcela)
                     : undefined,
                   jurosAmount: jurosPendente,
                   paymentDate: podeEscolherData ? dataPagamento : undefined,
@@ -1567,7 +1587,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       >
         <form
           onSubmit={handleSubmit}
-          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-full sm:h-auto sm:max-h-[90vh] relative flex flex-col overflow-hidden shadow-2xl`}
+          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-full sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] relative flex flex-col overflow-hidden shadow-2xl`}
         >
           {/* Cabecalho */}
           <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-gray-200 dark:border-dark-border shrink-0">
@@ -1642,7 +1662,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
           </div>
 
           {/* Conteudo da etapa (unica area com rolagem) */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-5 space-y-5">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-5">
             {etapa === 1 && (
               <>
                 {acordoAtivo && (
@@ -1659,10 +1679,40 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                 <div className={grade}>
                   {modoParcelas && (
                     <div>
-                      {seletorData && <div className="mb-4">{seletorData}</div>}
-                      <h3 className="text-sm font-semibold text-gray-900 dark:text-dark-text mb-2">
-                        O que o cliente está pagando?
-                      </h3>
+                      {seletorData && <div className="mb-3">{seletorData}</div>}
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+                        <h3 className="text-sm font-semibold text-gray-900 dark:text-dark-text">
+                          O que o cliente está pagando?
+                        </h3>
+                        {variasVendas && (
+                        <div
+                          role="group"
+                          aria-label="Organizar parcelas"
+                          className="inline-flex rounded-lg border border-gray-200 dark:border-dark-border p-0.5 text-xs"
+                        >
+                          {(
+                            [
+                              ["vencimento", "Por vencimento"],
+                              ["venda", "Por venda"],
+                            ] as const
+                          ).map(([valor, rotulo]) => (
+                            <button
+                              key={valor}
+                              type="button"
+                              onClick={() => setOrdenarPor(valor)}
+                              aria-pressed={ordenarPor === valor}
+                              className={`px-2.5 py-1 rounded-md font-medium ${
+                                ordenarPor === valor
+                                  ? "bg-indigo-600 text-white"
+                                  : "text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
+                              }`}
+                            >
+                              {rotulo}
+                            </button>
+                          ))}
+                        </div>
+                        )}
+                      </div>
                       {vendasComRenegociacaoParcial.length > 0 && (
                         <div className="mb-2">
                           <Aviso
@@ -1686,41 +1736,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       )}
                       {variasVendas && (
                         <div className="mb-2 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                              {vendasDaLista.length} vendas em aberto
-                            </span>
-                            <div
-                              role="group"
-                              aria-label="Organizar parcelas"
-                              className="inline-flex rounded-lg border border-gray-200 dark:border-dark-border p-0.5 text-xs"
-                            >
-                              {(
-                                [
-                                  ["vencimento", "Por vencimento"],
-                                  ["venda", "Por venda"],
-                                ] as const
-                              ).map(([valor, rotulo]) => (
-                                <button
-                                  key={valor}
-                                  type="button"
-                                  onClick={() => setOrdenarPor(valor)}
-                                  aria-pressed={ordenarPor === valor}
-                                  className={`px-2.5 py-1 rounded-md font-medium ${
-                                    ordenarPor === valor
-                                      ? "bg-indigo-600 text-white"
-                                      : "text-gray-600 hover:bg-gray-100 dark:text-dark-text-secondary dark:hover:bg-dark-bg-tertiary"
-                                  }`}
-                                >
-                                  {rotulo}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
                           {ordenarPor === "venda" ? (
                             <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                              O pagamento abate sempre da parcela mais antiga do
-                              cliente, em qualquer venda.
+                              {emForaDeOrdem
+                                ? "Só as parcelas marcadas são baixadas."
+                                : "O pagamento abate sempre da parcela mais antiga do cliente, em qualquer venda."}
                             </p>
                           ) : (
                             <div className="flex flex-wrap gap-1.5">
@@ -1748,8 +1768,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         {/* Altura fixa com rolagem: com muitas parcelas a
                             lista empurrava o modal para fora da tela. Nada de
                             paginar: marcar a 7a marca da 1a a 7a, e o
-                            cobrador precisa ver tudo o que esta marcado. */}
-                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                            cobrador precisa ver tudo o que esta marcado.
+                            A altura desconta o resto do modal (~29rem) para o
+                            rodape da lista ("Boleto fora de ordem?") nao ficar
+                            escondido em tela baixa. */}
+                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[clamp(7.5rem,calc(100dvh_-_29rem),38vh)] md:max-h-[clamp(7.5rem,calc(100dvh_-_29rem),15.5rem)]">
                           {(() => {
                             const linha = (
                               p: (typeof parcelasAbertas)[number],
@@ -1757,7 +1780,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             ) => {
                               if (!p.vencida && !aVencerVisivel) return null;
                               const marcada = emForaDeOrdem
-                                ? p.idParcela === foraDeOrdemId
+                                ? foraDeOrdemIds.includes(p.idParcela)
                                 : i < qtdMarcadasOrdem;
                               return (
                                 <li key={p.idParcela}>
@@ -1765,10 +1788,23 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                                     type="button"
                                     onClick={() => {
                                       if (emForaDeOrdem) {
-                                        // Uma parcela so, com o valor dela.
-                                        setForaDeOrdemId(p.idParcela);
+                                        // Marca/desmarca so esta; o valor
+                                        // acompanha a soma das marcadas.
+                                        const ids = marcada
+                                          ? foraDeOrdemIds.filter(
+                                              (id) => id !== p.idParcela,
+                                            )
+                                          : [...foraDeOrdemIds, p.idParcela];
+                                        const soma = round2(
+                                          parcelasAbertas
+                                            .filter((x) =>
+                                              ids.includes(x.idParcela),
+                                            )
+                                            .reduce((t, x) => t + x.saldo, 0),
+                                        );
+                                        setForaDeOrdemIds(ids);
                                         setDistributionAmount(
-                                          valorParaCampo(p.saldo),
+                                          soma > 0 ? valorParaCampo(soma) : "",
                                         );
                                       } else {
                                         setQtdMarcadasEscolhida(
@@ -1901,10 +1937,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                                   <span className="flex min-w-0 items-center gap-1.5">
                                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                                     <span className="min-w-0">
-                                      {!parcelaForaDeOrdem
-                                        ? "Fora de ordem: toque na parcela do boleto pago"
+                                      {!temEscolhaForaDeOrdem
+                                        ? "Fora de ordem: toque nas parcelas que o cliente pagou"
                                         : anterioresForaDeOrdem.length === 0
-                                          ? "Essa já é a mais antiga: não precisa da exceção"
+                                          ? "Nenhuma mais antiga ficou de fora: não precisa da exceção"
                                           : `${anterioresForaDeOrdem.length} mais ${anterioresForaDeOrdem.length === 1 ? "antiga continua" : "antigas continuam"} em aberto (${formatCurrency(somaAnteriores)}) — avise o cliente`}
                                     </span>
                                   </span>
@@ -1956,7 +1992,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                                       setErroEtapa(null);
                                     }}
                                     title="O cliente pagou um boleto mais novo com outro mais antigo em aberto"
-                                    className="px-3 py-2.5 text-xs text-gray-400 hover:text-gray-700 dark:text-dark-text-secondary dark:hover:text-dark-text"
+                                    className="px-3 py-2.5 text-xs font-medium text-gray-600 underline underline-offset-2 hover:text-gray-900 dark:text-dark-text-secondary dark:hover:text-dark-text"
                                   >
                                     Boleto fora de ordem?
                                   </button>
@@ -2735,19 +2771,21 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
 
             {etapa === 3 && (
               <>
-                {parcelaForaDeOrdem && anterioresForaDeOrdem.length > 0 && (
+                {temEscolhaForaDeOrdem && anterioresForaDeOrdem.length > 0 && (
                   <div
                     role="status"
                     className="flex items-start gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 dark:border-red-800 dark:bg-red-900/20 dark:text-red-300"
                   >
                     <AlertTriangle className="mt-px h-3.5 w-3.5 shrink-0" />
                     <span>
-                      <strong>Fora de ordem:</strong> só a parcela de{" "}
-                      {dataTexto(parcelaForaDeOrdem.vencimento.slice(0, 10))} é
-                      baixada;{" "}
+                      <strong>Fora de ordem:</strong> só{" "}
+                      {parcelasForaDeOrdem.length === 1
+                        ? `a ${textoForaDeOrdem()} é baixada`
+                        : `as ${textoForaDeOrdem()} são baixadas`}
+                      ;{" "}
                       {anterioresForaDeOrdem.length === 1
-                        ? "a mais antiga continua vencida."
-                        : `as ${anterioresForaDeOrdem.length} mais antigas continuam vencidas.`}
+                        ? "a mais antiga continua em aberto."
+                        : `as ${anterioresForaDeOrdem.length} mais antigas continuam em aberto.`}
                     </span>
                   </div>
                 )}
@@ -3213,9 +3251,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                   dezembro com o de novembro aberto).
                 </p>
                 <p className="mt-2 text-sm text-gray-700 dark:text-dark-text-secondary">
-                  Só a parcela que você escolher é baixada. As mais antigas{" "}
+                  Só as parcelas que você escolher (uma ou mais) são baixadas. As
+                  mais antigas que ficarem de fora{" "}
                   <strong className="text-red-700 dark:text-red-300">
-                    continuam em aberto e vencidas
+                    continuam em aberto
                   </strong>{" "}
                   — avise o cliente.
                 </p>
@@ -3232,7 +3271,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                     disabled={esperaForaDeOrdem > 0}
                     onClick={() => {
                       setForaDeOrdem("ativo");
-                      setForaDeOrdemId(null);
+                      setForaDeOrdemIds([]);
                       setDistributionAmount("");
                       setErroEtapa(null);
                     }}
@@ -3240,7 +3279,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                   >
                     {esperaForaDeOrdem > 0
                       ? `Leia o aviso (${esperaForaDeOrdem}s)`
-                      : "Entendi, escolher a parcela"}
+                      : "Entendi, escolher as parcelas"}
                   </button>
                 </div>
               </div>
