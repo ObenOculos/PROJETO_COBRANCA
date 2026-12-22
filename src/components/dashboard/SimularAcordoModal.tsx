@@ -3,7 +3,6 @@ import ListaRolavel from "../common/ListaRolavel";
 import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
-  CalendarDays,
   Calculator,
   ChevronRight,
   Handshake,
@@ -49,6 +48,7 @@ import {
   MAX_PARCELAS_LISTA,
   dataLimitePrazo,
   parcelasNoPrazo,
+  quantidadeNaFrequencia,
   parcelasDeValorFixo,
   MAX_PARCELAS_VALOR_FIXO,
 } from "../../filters/acordoCalculo";
@@ -243,7 +243,18 @@ const SimularAcordoModal: React.FC<{
   const [dataEditada, setDataEditada] = useState(false);
   const escolherPeriodicidade = (p: Periodicidade) => {
     setPeriodicidade(p);
-    if (!dataEditada) setPrimeiraData(primeiraDataSugerida(hoje, p));
+    const primeira = dataEditada ? primeiraData : primeiraDataSugerida(hoje, p);
+    setPrimeiraData(primeira);
+    const n = quantidadeNaFrequencia(
+      nParcelas,
+      primeira,
+      p,
+      dataLimitePrazo(hoje, prazoMeses),
+    );
+    if (n !== nParcelas) {
+      setNParcelas(n);
+      setNManual(null);
+    }
   };
 
   // Entrada comeca vazia (01/12, todos): e o campo que se digita.
@@ -437,6 +448,7 @@ const SimularAcordoModal: React.FC<{
       loja,
       titulos: Array.from(selecionados),
       aVencerConfirmados: Array.from(aVencerConfirmados),
+      dataEditada,
       descontoPercentual: desconto,
       descontoBase,
       periodicidade,
@@ -532,16 +544,17 @@ const SimularAcordoModal: React.FC<{
           </div>
         )}
         {etapa === 2 && (
-        <div ref={corpoRef} className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-6 md:items-start space-y-5 md:space-y-0">
-          {/* Coluna 1 (no computador): total, desconto, entrada e datas */}
-          <div className="space-y-5">
-          {/* Total; os titulos se escolhem na etapa 1 */}
-          <div>
-            <div className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+        <div ref={corpoRef} className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-4 md:items-start space-y-4 md:space-y-0">
+          {/* Mesmo desenho da etapa Parcelas do acordo (22/12): total no topo
+              e um bloco para cada assunto. */}
+          <div className="md:col-span-2">
+            <div className="flex flex-wrap items-baseline gap-x-3">
+            <div className="text-sm font-medium text-gray-500 dark:text-dark-text-secondary">
               Total do acordo
             </div>
             <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
               {formatCurrency(totalComAcrescimo)}
+            </div>
             </div>
             <button
               type="button"
@@ -566,8 +579,10 @@ const SimularAcordoModal: React.FC<{
             </button>
           </div>
 
+          {/* Coluna 1 (no computador): desconto, entrada e datas */}
+          <div className="space-y-4">
           {/* Desconto: botoes + "Outro" */}
-          <div>
+          <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
                 Desconto na multa e juros
@@ -577,11 +592,13 @@ const SimularAcordoModal: React.FC<{
                   ? "sem limite"
                   : liberado != null && liberado >= descontoMax
                     ? `até ${descontoMax}% (liberado pelo gestor)`
-                    : `até ${descontoMax}%`}
+                    : descontoMax <= 0
+                      ? "só com autorização"
+                      : `até ${descontoMax}%`}
               </span>
             </div>
             <div
-              className="mt-1.5 grid gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg p-1"
+              className="mt-1.5 grid gap-1 rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-border dark:bg-dark-bg-tertiary p-1"
               style={{
                 gridTemplateColumns: `repeat(${opcoesDesconto.length + 1}, minmax(0, 1fr))`,
               }}
@@ -612,7 +629,7 @@ const SimularAcordoModal: React.FC<{
                     : "text-gray-600 dark:text-dark-text-secondary"
                 }`}
               >
-                Outro
+                {!isGestor && descontoMax <= 0 ? "Pedir desconto" : "Outro"}
               </button>
             </div>
             {mostrarOutro && (
@@ -640,7 +657,7 @@ const SimularAcordoModal: React.FC<{
           </div>
 
           {/* Entrada: o unico campo digitado */}
-          <div>
+          <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
             <label
               htmlFor="simular-entrada"
               className="text-sm font-semibold text-gray-800 dark:text-dark-text"
@@ -672,58 +689,68 @@ const SimularAcordoModal: React.FC<{
           {/* Datas (01/12): um cartao so -- 1a e ultima parcela; tocar na
               data abre o calendario; o cronograma abre embaixo. */}
           {conta.total > 0 && (
-            <div className="rounded-xl border border-gray-200 dark:border-dark-border">
-              <div className="flex items-center gap-3 px-3 py-2.5">
-                <CalendarDays className="h-5 w-5 shrink-0 text-gray-400" />
-                <div className="flex-1 text-sm">
-                  <div className="text-gray-500 dark:text-dark-text-secondary">
-                    1ª parcela
-                  </div>
-                  {demais.length > 1 && (
-                    <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                      última em{" "}
-                      <span className="font-medium text-gray-700 dark:text-dark-text">
-                        {formatDate(demais[demais.length - 1].data)}
-                      </span>
-                    </div>
-                  )}
+            <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                  Datas das parcelas
                 </div>
-                <SeletorData
-                  valor={primeiraData}
-                  min={hoje}
-                  titulo="Data da 1ª parcela"
-                  ariaLabel="Mudar a data da 1ª parcela"
-                  destaques={demais.map((p) => p.data)}
-                  onChange={(d) => {
-                    setPrimeiraData(d);
-                    setDataEditada(true);
-                  }}
-                />
-              </div>
-              {cronograma.length > 0 && (
-                <>
+                {cronograma.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setVerDatas(true)}
-                    className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-blue-600"
+                    className="inline-flex items-center gap-0.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
                   >
-                    {`Ver as ${demais.length} datas`}
-                    <ChevronRight className="h-4 w-4" />
+                    {demais.length > 1 ? `Ver as ${demais.length} datas` : "Ver a data"}
+                    <ChevronRight className="h-3.5 w-3.5" />
                   </button>
-                </>
-              )}
+                )}
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">1ª parcela em</div>
+                  <div className="mt-1 [&>button]:h-12 [&>button]:bg-white dark:[&>button]:bg-dark-bg max-sm:[&_span_span]:hidden">
+                    <SeletorData
+                      campo
+                      valor={primeiraData}
+                      min={hoje}
+                      titulo="Data da 1ª parcela"
+                      ariaLabel="Mudar a data da 1ª parcela"
+                      destaques={demais.map((p) => p.data)}
+                      onChange={(d) => {
+                        setPrimeiraData(d);
+                        setDataEditada(true);
+                      }}
+                    />
+                  </div>
+                </div>
+                {demais.length > 1 && (
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Última em</div>
+                    <div className="mt-1 flex h-12 items-center text-sm tabular-nums text-gray-900 dark:text-dark-text">
+                      {formatDate(demais[demais.length - 1].data)}
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           )}
           </div>
 
           {/* Coluna 2 (no computador): como paga, planos */}
-          <div className="space-y-5">
+          <div className="space-y-4">
           {/* Frequencia + planos */}
-          <div>
-            <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-              Como paga o resto
+          <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                Como paga o resto
+              </div>
+              {entrada > 0 && entrada < totalComAcrescimo && (
+                <strong className="text-sm tabular-nums text-gray-900 dark:text-dark-text">
+                  {formatCurrency(totalComAcrescimo - entrada)}
+                </strong>
+              )}
             </div>
-            <div className="mt-1.5 grid grid-cols-4 gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg p-1">
+            <div className="mt-1.5 grid grid-cols-4 gap-1 rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-border dark:bg-dark-bg-tertiary p-1">
               {PERIODICIDADES.map((p) => (
                 <button
                   key={p.valor}
@@ -748,9 +775,9 @@ const SimularAcordoModal: React.FC<{
                   <div className="flex min-w-0 flex-col items-start">
                     <label
                     htmlFor="simular-parcela-fixa"
-                    className="text-xs font-semibold text-gray-700 dark:text-dark-text"
+                    className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary"
                   >
-                    Valor de cada parcela (R$)
+                    Ou valor fixo por parcela
                   </label>
                     {parcelaFixaInput && (
                     <button
@@ -816,10 +843,10 @@ const SimularAcordoModal: React.FC<{
               <div className="mt-2">
                 {/* Todos os planos numa lista com rolagem propria (~4 a
                     vista): ver mais nao muda a altura do modal (01/12). */}
-                <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                <div className="rounded-xl border border-gray-200 bg-white dark:border-dark-border dark:bg-dark-bg-secondary overflow-hidden">
                   {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
                       divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[11.5rem]">
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[9.5rem]">
                     {planos.map((pl) => {
                       const on = pl.n === nParcelas;
                       return (

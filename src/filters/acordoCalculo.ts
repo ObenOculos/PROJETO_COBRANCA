@@ -206,6 +206,39 @@ export const parcelasNoPrazo = (
   return n;
 };
 
+/** Taxas pedidas pelo cobrador -> desconto equivalente na multa e juros
+ * (22/12, usuario): so o gestor muda as taxas, entao o pedido segue na fila
+ * do desconto. Taxa maior que a da regra = 0. Teto 99,99: o pedido de
+ * desconto nao aceita 100. */
+export const descontoDasTaxas = (
+  titulos: { saldo: number; diasAtraso: number }[],
+  regra: { multa: number; juros: number },
+  pedida: { multa: number; juros: number },
+): number => {
+  const soma = (t: { multa: number; juros: number }) =>
+    titulos.reduce((s, x) => {
+      const e = encargosPorAtraso(x.saldo, x.diasAtraso, t.multa, t.juros);
+      return s + e.multa + e.juros;
+    }, 0);
+  const cheio = soma(regra);
+  if (cheio <= 0) return 0;
+  const pct = (1 - soma(pedida) / cheio) * 100;
+  return Math.min(99.99, Math.max(0, Math.round(pct * 100) / 100));
+};
+
+/** Quantidade ao trocar a frequencia (22/12, usuario): 50 diarias cabem no
+ * prazo, 50 mensais iam ate 2031. Se nao cabe mais, cai para o maximo que
+ * cabe; se cabe, fica como esta. */
+export const quantidadeNaFrequencia = (
+  n: number,
+  primeira: string,
+  periodicidade: Periodicidade,
+  limite: string,
+): number =>
+  dataDaParcela(primeira, n - 1, periodicidade) <= limite
+    ? n
+    : Math.max(1, parcelasNoPrazo(primeira, periodicidade, limite));
+
 /** Primeira data sugerida depois da entrada (hoje + 1 intervalo). */
 export const primeiraDataSugerida = (
   hoje: string,

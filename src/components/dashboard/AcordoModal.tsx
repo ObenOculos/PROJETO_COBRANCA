@@ -67,6 +67,8 @@ import {
   primeiraDataDePagamento,
   mesesDoPrazo,
   parcelasNoPrazo,
+  quantidadeNaFrequencia,
+  descontoDasTaxas,
 } from "../../filters/acordoCalculo";
 import { ClientGroup } from "../../types";
 import { gerarPixCopiaECola } from "../../utils/pix";
@@ -98,6 +100,7 @@ import {
 } from "../../utils/termoAcordo";
 import AvisoTopo from "../common/AvisoTopo";
 import EscolhaCreditoAcordo from "./EscolhaCreditoAcordo";
+import { MarcaSelecao } from "../common/KitListaGestor";
 import EscolhaTitulosAcordo from "./EscolhaTitulosAcordo";
 import AvisoTitulosAVencer from "./AvisoTitulosAVencer";
 
@@ -118,6 +121,8 @@ export interface SimulacaoAcordo {
   titulos: number[];
   /** Titulos a vencer ja confirmados na simulacao: nao pergunta de novo. */
   aVencerConfirmados?: number[];
+  /** A 1a data foi escolhida na simulacao: trocar a frequencia nao muda. */
+  dataEditada?: boolean;
   descontoPercentual: number;
   /** Sobre o que o desconto incide (desde 07/12 sempre multa e juros). */
   descontoBase?: DescontoBase;
@@ -276,10 +281,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // quando necessario"). Lido uma vez na abertura do modal: o modal e
   // remontado a cada abertura, entao nao precisa reagir a troca do padrao
   // enquanto o cobrador ja esta editando.
-  const [multaPercentual, setMultaPercentual] = useState(() =>
+  const [multaDigitada, setMultaPercentual] = useState(() =>
     String(acordoConfiguracaoPadrao?.multaPercentual ?? 0),
   );
-  const [jurosPercentualAm, setJurosPercentualAm] = useState(() =>
+  const [jurosDigitado, setJurosPercentualAm] = useState(() =>
     String(acordoConfiguracaoPadrao?.jurosPercentualAm ?? 0),
   );
   const [descontoPercentual, setDescontoPercentual] = useState(() =>
@@ -297,6 +302,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // percentual liberado. O gestor nao tem limite. O criar_acordo confere de
   // novo no banco (migration 20261124000007).
   const isGestor = user?.type === "manager";
+  // Multa e juros: so o gestor muda (22/12, usuario). O cobrador baixava as
+  // taxas e dava desconto sem liberacao; o criar_acordo recusa tambem
+  // (migration 20261222000003).
+  const multaPercentual = isGestor
+    ? multaDigitada
+    : String(acordoConfiguracaoPadrao?.multaPercentual ?? 0);
+  const jurosPercentualAm = isGestor
+    ? jurosDigitado
+    : String(acordoConfiguracaoPadrao?.jurosPercentualAm ?? 0);
   // Valor fechado (15/12, so gestor): ele digita o total do acordo e a
   // diferenca para a divida vira desconto (pode passar da multa e dos juros).
   // O valor e o final: sem acrescimo de parcelamento por cima.
@@ -385,6 +399,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   // sentido -- ver migration 20261221000005). Liberacao do gestor estende.
   const prazoMesesCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
   const prazoMeses = Math.max(prazoMesesCfg, mesesLiberados ?? 0);
+  const [testemunhasAbertas, setTestemunhasAbertas] = useState(false);
   const [formaPagamentoParcelas, setFormaPagamentoParcelas] = useState(
     FORMAS_PAGAMENTO_PARCELAS[0],
   );
@@ -526,6 +541,38 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       : 0
     : percentualDoAcordo(Number(descontoPercentual));
 
+  // Cobrador digita a multa e os juros que o cliente aceita (22/12,
+  // usuario): vira o desconto equivalente e segue o mesmo pedido ao gestor.
+  // Mexeu nos titulos ou no desconto, as taxas digitadas saem.
+  const [taxasPedidas, setTaxasPedidas] = useState<{
+    multa: string;
+    juros: string;
+  } | null>(null);
+  useEffect(() => setTaxasPedidas(null), [selecionados]);
+  const pedirTaxas = (t: { multa: string; juros: string }) => {
+    setTaxasPedidas(t);
+    const pct = descontoDasTaxas(
+      titulosComEncargo,
+      { multa: Number(multaPercentual) || 0, juros: Number(jurosPercentualAm) || 0 },
+      { multa: lerValorDigitado(t.multa), juros: lerValorDigitado(t.juros) },
+    );
+    setDescontoPercentual(String(pct));
+    setDescontoOutroAberto(pct > 0);
+  };
+  // Cobrador nao cobra mais que a regra: avisa e trava, em vez de ignorar
+  // calado (22/12, usuario digitou 60 e 80 e nada mudava).
+  const taxasAcimaDaRegra =
+    taxasPedidas != null &&
+    !(descontoDigitado > 0) &&
+    (lerValorDigitado(taxasPedidas.multa) > (Number(multaPercentual) || 0) ||
+      lerValorDigitado(taxasPedidas.juros) > (Number(jurosPercentualAm) || 0));
+  const semEncargo = !titulosComEncargo.some(
+    (t) => t.multaValor + t.jurosValor > 0,
+  );
+  const textoTaxasPedidas = taxasPedidas
+    ? `multa ${taxasPedidas.multa || "0"}% e juros ${taxasPedidas.juros || "0"}% ao mês`
+    : "";
+
   const enviarPedidoLiberacao = async () => {
     setErroLiberacao("");
     if (!motivoLiberacao.trim()) {
@@ -543,7 +590,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         titulos: titulosComEncargo.map((t) => t.collectionId),
         percentual: descontoDigitado,
         valorBruto: Math.round(totalSemDesconto * 100) / 100,
-        motivo: motivoLiberacao,
+        motivo: textoTaxasPedidas
+          ? `Pediu ${textoTaxasPedidas}. ${motivoLiberacao.trim()}`
+          : motivoLiberacao,
       });
       setError("");
       setLiberacaoEnviada(descontoDigitado);
@@ -615,7 +664,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
         simulacao?.periodicidade ?? periodicidadeDoIntervalo(diasEntreParcelasPadrao),
       ),
   );
-  const [dataEditada, setDataEditada] = useState(!!simulacao);
+  const [dataEditada, setDataEditada] = useState(
+    () => simulacao?.dataEditada ?? false,
+  );
 
   // Dia em que o cliente pagou a entrada (22/12, usuario): o Pix pode ter
   // caido antes de o acordo ser feito. Muda so o PAGAMENTO (Recebido,
@@ -754,6 +805,16 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     const primeira = dataEditada ? dataPrimeiraParcela : primeiraDataSugerida(hoje, per);
     setDataPrimeiraParcela(primeira);
     redatar(primeira, per);
+    // Valor fixo: a quantidade sai do valor. Editada a mao: nao mexe.
+    if (parcelaFixa > 0 || parcelasDirty) return;
+    setNumeroParcelas(
+      quantidadeNaFrequencia(
+        numeroParcelas,
+        primeira,
+        per,
+        dataLimitePrazo(hoje, prazoMeses),
+      ),
+    );
   };
   // "Limpar alteracoes" da etapa 3 (21/12/2026, usuario): volta ao padrao
   // -- entrada vazia, sem valor fixo, frequencia e 1a data do padrao, 2
@@ -1012,6 +1073,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     navigator.canShare({
       files: [new File([criado.pdf], criado.nomePdf, { type: "application/pdf" })],
     });
+  const baixarTermo = () => {
+    if (!criado?.pdf) return;
+    const url = URL.createObjectURL(criado.pdf);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = criado.nomePdf;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
   const compartilharTermo = async () => {
     if (!criado?.pdf) return;
     try {
@@ -1297,6 +1367,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
    * cinza enquanto falta algo). null = pode seguir. Os handlers seguem
    * conferindo e dizem o que fazer. */
   const faltaParaContinuar = (ignorarPrazo = false): string | null => {
+    if (step === 2 && taxasAcimaDaRegra) return "A multa ou os juros estão acima da regra.";
     if (step === 2) {
       if (descontoExcede) return "O desconto passa do máximo permitido.";
       return null;
@@ -1496,7 +1567,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               ) : (
                 <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
                   O gestor ainda não cadastrou o WhatsApp do financeiro
-                  (Configurações › Acordos). Use o Termo abaixo.
+                  (Configurações › Acordos).{" "}
+                  {criado.pdf
+                    ? "Mande o Termo abaixo."
+                    : "Gere o Termo na ficha do cliente."}
                 </p>
               )}
               {podeCompartilharPdf && (
@@ -1507,6 +1581,18 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 >
                   <FileDown className="h-5 w-5" />
                   Compartilhar o Termo (PDF)
+                </button>
+              )}
+              {/* Computador nao compartilha arquivo: sem isto o texto dizia
+                  "use o Termo abaixo" e nao havia botao (22/12). */}
+              {criado.pdf && !podeCompartilharPdf && (
+                <button
+                  type="button"
+                  onClick={baixarTermo}
+                  className="w-full h-12 inline-flex items-center justify-center gap-2 rounded-xl border border-gray-200 dark:border-dark-border text-gray-800 dark:text-dark-text font-semibold hover:bg-gray-50 dark:hover:bg-dark-bg-secondary"
+                >
+                  <FileDown className="h-5 w-5" />
+                  Baixar o Termo (PDF)
                 </button>
               )}
               {!enviado && (
@@ -1602,7 +1688,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 rounded-xl space-y-1">
               <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
-                Pedido de {liberacaoEnviada}% enviado ao gestor
+                Pedido de {String(liberacaoEnviada).replace(".", ",")}% enviado ao gestor
               </p>
               <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
                 Quando ele aprovar, abra o acordo deste cliente de novo: o
@@ -1746,6 +1832,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   )}
                 </div>
               )}
+              {isGestor ? (
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-sm font-semibold text-gray-800 dark:text-dark-text">
@@ -1776,6 +1863,83 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   />
                 </div>
               </div>
+              ) : (
+                <div>
+                  <div className="grid grid-cols-2 gap-3">
+                    {(
+                      [
+                        ["multa", "Multa (%)", multaPercentual],
+                        ["juros", "Juros (% a.m.)", jurosPercentualAm],
+                      ] as const
+                    ).map(([campo, rotulo, regra]) => (
+                      <div key={campo}>
+                        <label
+                          htmlFor={`acordo-taxa-${campo}`}
+                          className="text-sm font-semibold text-gray-800 dark:text-dark-text"
+                        >
+                          {rotulo}
+                        </label>
+                        <input
+                          id={`acordo-taxa-${campo}`}
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          disabled={semEncargo}
+                          value={taxasPedidas?.[campo] ?? regra.replace(".", ",")}
+                          onChange={(e) =>
+                            pedirTaxas({
+                              multa: multaPercentual.replace(".", ","),
+                              juros: jurosPercentualAm.replace(".", ","),
+                              ...taxasPedidas,
+                              [campo]: limitarDuasCasas(e.target.value),
+                            })
+                          }
+                          aria-invalid={taxasAcimaDaRegra}
+                          className={`mt-1.5 w-full px-3 py-2.5 rounded-xl border bg-white text-sm disabled:opacity-60 dark:bg-dark-bg-secondary dark:text-dark-text ${
+                            taxasAcimaDaRegra
+                              ? "border-red-400"
+                              : "border-gray-200 dark:border-dark-border"
+                          }`}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-1.5 flex items-baseline justify-between gap-3">
+                    <p
+                      className={`min-w-0 text-xs ${taxasAcimaDaRegra ? "text-red-600 dark:text-red-400" : "text-gray-500 dark:text-dark-text-secondary"}`}
+                    >
+                      {!taxasPedidas ? (
+                        `Regra: ${multaPercentual.replace(".", ",")}% e ${jurosPercentualAm.replace(".", ",")}% ao mês. Para baixar, digite a taxa.`
+                      ) : descontoDigitado > 0 ? (
+                        <>
+                          Equivale a{" "}
+                          <strong className="text-gray-900 dark:text-dark-text">
+                            {String(descontoDigitado).replace(".", ",")}% de desconto
+                          </strong>{" "}
+                          na multa e juros.
+                        </>
+                      ) : (
+                        taxasAcimaDaRegra
+                          ? `Acima da regra (${multaPercentual.replace(".", ",")}% e ${jurosPercentualAm.replace(".", ",")}% ao mês). Aqui só dá para baixar a taxa.`
+                          : "Igual à regra do acordo."
+                      )}
+                    </p>
+                    {taxasPedidas && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTaxasPedidas(null);
+                          setDescontoPercentual("0");
+                          setDescontoOutroAberto(false);
+                        }}
+                        className="shrink-0 text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
+                      >
+                        Voltar à regra
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               {!modoFechado && (
               <div>
                 <div className="flex items-baseline justify-between gap-2">
@@ -1785,7 +1949,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
                     {isGestor
                       ? "sem limite"
-                      : `até ${descontoMaximoPercentual}%`}
+                      : descontoMaximoPercentual <= 0
+                        ? "só com autorização"
+                        : `até ${descontoMaximoPercentual}%`}
                   </span>
                 </div>
                 <div
@@ -1799,6 +1965,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       key={d}
                       type="button"
                       onClick={() => {
+                        setTaxasPedidas(null);
                         setDescontoPercentual(String(d));
                         setDescontoOutroAberto(false);
                       }}
@@ -1820,7 +1987,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                         : "text-gray-600 dark:text-dark-text-secondary"
                     }`}
                   >
-                    Outro
+                    {!isGestor && descontoMaximoPercentual <= 0 ? "Pedir desconto" : "Outro"}
                   </button>
                 </div>
                 {descontoOutro && (
@@ -1831,11 +1998,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       autoComplete="off"
                       aria-label="Desconto em %"
                       value={descontoPercentual}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        setTaxasPedidas(null);
                         setDescontoPercentual(
                           limitarDuasCasas(e.target.value.replace(",", ".")),
-                        )
-                      }
+                        );
+                      }}
                       className="w-full pl-3 pr-8 py-2.5 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400">
@@ -2216,182 +2384,278 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
 
           {!pedidoEnviado && step === 4 && (
-            <>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-gray-400">
-                  Forma de pagamento das demais parcelas
-                </label>
-                <select
-                  value={formaPagamentoParcelas}
-                  onChange={(e) => setFormaPagamentoParcelas(e.target.value)}
-                  className="w-full px-4 py-2.5 rounded-xl border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                >
-                  {FORMAS_PAGAMENTO_PARCELAS.map((forma) => (
-                    <option key={forma} value={forma}>
-                      {forma}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-gray-400">
-                  Testemunhas (opcional)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <input
-                    type="text"
-                    placeholder="Testemunha 1 — nome completo"
-                    value={testemunha1Nome}
-                    onChange={(e) => setTestemunha1Nome(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                  />
-                  <input
-                    type="text"
-                    placeholder="CPF"
-                    value={testemunha1Cpf}
-                    onChange={(e) => setTestemunha1Cpf(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                  />
-                  <input
-                    type="text"
-                    placeholder="Testemunha 2 — nome completo"
-                    value={testemunha2Nome}
-                    onChange={(e) => setTestemunha2Nome(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                  />
-                  <input
-                    type="text"
-                    placeholder="CPF"
-                    value={testemunha2Cpf}
-                    onChange={(e) => setTestemunha2Cpf(e.target.value)}
-                    className="px-3 py-2 rounded-lg border border-gray-200 bg-gray-50 text-sm dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
-                  />
+            // Mesmo desenho das etapas 3 e 5 (22/12, usuario). A escolha da
+            // forma e o assunto; testemunha e rara e fica recolhida.
+            <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 md:space-y-0 md:items-start">
+              <div className="flex flex-wrap items-baseline gap-x-3 md:col-span-2">
+                <div className="text-sm font-medium text-gray-500 dark:text-dark-text-secondary">
+                  A receber nas parcelas
+                </div>
+                <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
+                  {formatCurrency(Math.max(totalComAcrescimo - valorEntrada, 0))}
                 </div>
               </div>
-            </>
+
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <div
+                  id="forma-parcelas-titulo"
+                  className="text-sm font-semibold text-gray-800 dark:text-dark-text"
+                >
+                  Como o cliente vai pagar as parcelas?
+                </div>
+                <div
+                  role="group"
+                  aria-labelledby="forma-parcelas-titulo"
+                  className="mt-2 grid grid-cols-2 gap-2"
+                >
+                  {FORMAS_PAGAMENTO_PARCELAS.map((forma) => {
+                    const on = formaPagamentoParcelas === forma;
+                    return (
+                      <div
+                        key={forma}
+                        onClick={() => setFormaPagamentoParcelas(forma)}
+                        className={`flex min-h-[2.75rem] cursor-pointer items-center gap-3 rounded-xl border px-3 py-2 text-sm text-gray-900 transition-colors dark:text-dark-text ${
+                          on
+                            ? "border-teal-500 bg-teal-50 font-semibold dark:bg-dark-bg"
+                            : "border-gray-200 bg-white hover:border-teal-500 dark:border-dark-border dark:bg-dark-bg"
+                        }`}
+                      >
+                        <MarcaSelecao
+                          marcado={on}
+                          onChange={() => setFormaPagamentoParcelas(forma)}
+                          titulo={forma}
+                        />
+                        {forma}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                    Testemunhas{" "}
+                    <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
+                      (opcional)
+                    </span>
+                  </div>
+                  {!testemunhasAbertas && (
+                    <button
+                      type="button"
+                      onClick={() => setTestemunhasAbertas(true)}
+                      className="text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
+                    >
+                      + Adicionar
+                    </button>
+                  )}
+                </div>
+                {testemunhasAbertas ? (
+                  <div className="mt-2 space-y-3">
+                    {[
+                      {
+                        n: 1,
+                        nome: testemunha1Nome,
+                        setNome: setTestemunha1Nome,
+                        cpf: testemunha1Cpf,
+                        setCpf: setTestemunha1Cpf,
+                      },
+                      {
+                        n: 2,
+                        nome: testemunha2Nome,
+                        setNome: setTestemunha2Nome,
+                        cpf: testemunha2Cpf,
+                        setCpf: setTestemunha2Cpf,
+                      },
+                    ].map((t) => (
+                      <div key={t.n}>
+                        <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">
+                          Testemunha {t.n}
+                        </div>
+                        <div className="mt-1 grid grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)] gap-2">
+                          <input
+                            type="text"
+                            autoComplete="off"
+                            placeholder="Nome completo"
+                            aria-label={`Nome da testemunha ${t.n}`}
+                            value={t.nome}
+                            onChange={(e) => t.setNome(e.target.value)}
+                            className="h-11 min-w-0 rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-indigo-200 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text"
+                          />
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            autoComplete="off"
+                            placeholder="CPF"
+                            aria-label={`CPF da testemunha ${t.n}`}
+                            value={t.cpf}
+                            onChange={(e) => t.setCpf(e.target.value)}
+                            className="h-11 min-w-0 rounded-xl border border-gray-200 bg-white px-3 text-sm text-gray-900 outline-none focus:ring-2 focus:ring-indigo-200 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+                    Só se alguém for assinar o Termo junto com o cliente.
+                  </p>
+                )}
+              </div>
+            </div>
           )}
 
           {!pedidoEnviado && step === 5 && (
-            <div className="space-y-4">
-              <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
-                A entrada de <strong>{formatCurrency(valorEntrada)}</strong> precisa
-                ser paga via Pix antes do acordo ser criado. Mostre o QR Code ou
-                envie o código copia-e-cola para o cliente e confirme o
-                recebimento abaixo.
-              </p>
-
-              {!credor.empresaChavePix ? (
-                <div className="p-3 bg-amber-50 border border-amber-100 text-amber-700 text-sm rounded-xl flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  Nenhuma chave Pix cadastrada. Peça para o gestor configurar em
-                  "Config. de Acordos".
+            // Mesmo desenho da etapa Parcelas (22/12, usuario): o valor a
+            // receber no topo e um bloco para cada passo.
+            <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 md:space-y-0 md:items-start">
+              <div className="md:col-span-2">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <div className="text-sm font-medium text-gray-500 dark:text-dark-text-secondary">
+                    Entrada a receber
+                  </div>
+                  <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
+                    {formatCurrency(valorEntrada)}
+                  </div>
                 </div>
-              ) : (
-                <div className="flex flex-col items-center gap-3 p-4 bg-gray-50 dark:bg-dark-bg-tertiary rounded-xl border border-gray-100 dark:border-dark-border">
-                  <div className="w-full flex items-center gap-2 text-xs text-gray-500 dark:text-dark-text-secondary">
-                    {credor.logoUrl && (
-                      <img
-                        src={credor.logoUrl}
-                        alt=""
-                        className="h-6 max-w-[6rem] object-contain"
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O acordo só é criado depois que o Pix da entrada cair.
+                </p>
+              </div>
+
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                  1. Cliente paga o Pix
+                </div>
+                {!credor.empresaChavePix ? (
+                  <div className="mt-2 flex items-center gap-2 rounded-xl border border-amber-100 bg-amber-50 p-3 text-sm text-amber-700 dark:border-amber-900 dark:bg-dark-bg dark:text-amber-300">
+                    <AlertCircle className="h-4 w-4 shrink-0" />
+                    Nenhuma chave Pix cadastrada. Peça para o gestor configurar
+                    em "Config. de Acordos".
+                  </div>
+                ) : (
+                  <>
+                    <div className="mt-2 flex items-center gap-4">
+                      {pixQrDataUrl ? (
+                        <img
+                          src={pixQrDataUrl}
+                          alt="QR Code Pix da entrada"
+                          className="h-36 w-36 shrink-0 rounded-xl border border-gray-200 bg-white p-1.5 dark:border-dark-border"
+                        />
+                      ) : (
+                        <div className="flex h-36 w-36 shrink-0 items-center justify-center rounded-xl border border-gray-200 bg-white text-gray-300 dark:border-dark-border">
+                          <QrCode className="h-10 w-10" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        {credor.logoUrl && (
+                          <img
+                            src={credor.logoUrl}
+                            alt=""
+                            className="mb-2 h-6 max-w-[6rem] object-contain"
+                          />
+                        )}
+                        <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Pix para</div>
+                        <div className="break-words text-sm font-semibold text-gray-900 dark:text-dark-text">
+                          {credor.empresaNome || "—"}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="mt-3 text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Código copia e cola</div>
+                    <div className="mt-1 flex items-center gap-2">
+                      <input
+                        type="text"
+                        readOnly
+                        aria-label="Código Pix copia e cola"
+                        value={pixCopiaECola}
+                        className="h-10 min-w-0 flex-1 truncate rounded-xl border border-gray-200 bg-white px-3 text-xs text-gray-500 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text-secondary"
                       />
-                    )}
-                    <span className="min-w-0">
-                      Pix para{" "}
-                      <strong className="text-gray-700 dark:text-dark-text">
-                        {credor.empresaNome || "—"}
-                      </strong>
+                      <button
+                        type="button"
+                        onClick={copiarPix}
+                        className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl border border-gray-200 bg-white px-3 text-xs font-semibold text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:bg-dark-bg dark:text-dark-text dark:hover:bg-dark-bg-tertiary"
+                      >
+                        {pixCopiado ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-green-600" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {pixCopiado ? "Copiado" : "Copiar"}
+                      </button>
+                    </div>
+                  </>
+                )}
+                {/* Unico lugar do PDF/WhatsApp nesta etapa (o rodape repetia,
+                    e o texto de la nao levava o codigo Pix). */}
+                <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-gray-200 pt-3 dark:border-dark-border">
+                  <EnviarPdfWhatsApp
+                    gerar={gerarPdfProposta}
+                    telefone={telefoneCliente}
+                    texto={mensagemResumoAcordo()}
+                    rotulo={pixCopiaECola ? "Enviar resumo e Pix" : "Enviar resumo"}
+                  />
+                  <BaixarPdf gerar={gerarPdfProposta} />
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                    2. Confirme o recebimento
+                  </div>
+                  <div className="mt-2 text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Cliente pagou em</div>
+                  <div className="mt-1 [&>button]:h-12 [&>button]:bg-white dark:[&>button]:bg-dark-bg">
+                    {campoDataEntrada}
+                  </div>
+                  <div
+                    onClick={() => setEntradaConfirmada((v) => !v)}
+                    className={`mt-3 flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition-colors ${
+                      entradaConfirmada
+                        ? "border-teal-500 bg-teal-50 dark:bg-dark-bg"
+                        : "border-gray-200 bg-white hover:border-teal-500 dark:border-dark-border dark:bg-dark-bg"
+                    }`}
+                  >
+                    <MarcaSelecao
+                      marcado={entradaConfirmada}
+                      onChange={() => setEntradaConfirmada((v) => !v)}
+                      titulo="Confirmar que a entrada foi recebida"
+                    />
+                    <span className="text-sm text-gray-800 dark:text-dark-text">
+                      Recebi <strong>{formatCurrency(valorEntrada)}</strong> via Pix
+                      {entradaOutroDia ? (
+                        <>
+                          {" "}em <strong>{formatDate(dataEntrada)}</strong>
+                        </>
+                      ) : (
+                        " hoje"
+                      )}
                     </span>
                   </div>
-                  {pixQrDataUrl ? (
-                    <img
-                      src={pixQrDataUrl}
-                      alt="QR Code Pix da entrada"
-                      className="w-48 h-48 rounded-lg bg-white p-2"
-                    />
-                  ) : (
-                    <div className="w-48 h-48 flex items-center justify-center text-gray-300">
-                      <QrCode className="w-10 h-10" />
-                    </div>
-                  )}
-                  <div className="w-full flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={pixCopiaECola}
-                      className="flex-1 px-3 py-2 rounded-lg border border-gray-200 bg-white text-xs text-gray-500 dark:bg-dark-bg-secondary dark:border-dark-border"
-                    />
-                    <button
-                      type="button"
-                      onClick={copiarPix}
-                      className="shrink-0 px-3 py-2 bg-gray-100 dark:bg-dark-bg-secondary text-gray-700 dark:text-dark-text text-xs font-bold rounded-lg hover:bg-gray-200 flex items-center gap-1"
-                    >
-                      {pixCopiado ? (
-                        <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                      {pixCopiado ? "Copiado" : "Copiar"}
-                    </button>
-                  </div>
                 </div>
-              )}
 
-              {/* Padrao PDF (07/12): baixar + WhatsApp com o PDF e o texto
-                  (com o Pix da entrada). */}
-              <div className="flex items-center gap-2">
-                <BaixarPdf gerar={gerarPdfProposta} rotulo="Baixar resumo em PDF" />
-                <EnviarPdfWhatsApp
-                  gerar={gerarPdfProposta}
-                  telefone={telefoneCliente}
-                  texto={mensagemResumoAcordo()}
-                  rotulo="Enviar resumo pelo WhatsApp"
-                />
-              </div>
-              <p className="text-[11px] text-gray-400 -mt-2">
-                O resumo em PDF é informativo (mini-acordo) — o Termo de
-                Acordo oficial é gerado depois de criar o acordo.
-              </p>
-
-              <label className="flex items-start gap-3 p-3 bg-green-50 dark:bg-dark-bg-tertiary border border-green-100 dark:border-dark-border rounded-xl cursor-pointer">
-                <input
-                  type="checkbox"
-                  className="mt-0.5"
-                  checked={entradaConfirmada}
-                  onChange={(e) => setEntradaConfirmada(e.target.checked)}
-                />
-                <span className="text-sm text-gray-700 dark:text-dark-text-secondary">
-                  Confirmo que recebi o pagamento da entrada (
-                  {formatCurrency(valorEntrada)}) via Pix
-                  {entradaOutroDia && (
-                    <>
-                      {" "}em <strong>{formatDate(dataEntrada)}</strong>
-                    </>
+                  {escolheCreditoEntrada && (
+                    <EscolhaCreditoAcordo
+                      titulo={`A entrada de ${formatCurrency(valorEntrada)} conta para:`}
+                      escolhido={creditoEntrada}
+                      onEscolher={setCreditoEntrada}
+                      opcoes={[
+                        {
+                          id: emNomeDe ?? "",
+                          nome: nomeResponsavelAcordo,
+                          dica: "Cobrador da carteira — entra no desempenho e na meta dele",
+                        },
+                        {
+                          id: user?.id ?? "",
+                          nome: `Eu (${user?.name ?? "gestor"})`,
+                          dica: "Fica no seu nome",
+                        },
+                      ]}
+                    />
                   )}
-                  .
-                </span>
-              </label>
-
-              {escolheCreditoEntrada && (
-                <EscolhaCreditoAcordo
-                  titulo={`A entrada de ${formatCurrency(valorEntrada)} conta para:`}
-                  escolhido={creditoEntrada}
-                  onEscolher={setCreditoEntrada}
-                  opcoes={[
-                    {
-                      id: emNomeDe ?? "",
-                      nome: nomeResponsavelAcordo,
-                      dica: "Cobrador da carteira — entra no desempenho e na meta dele",
-                    },
-                    {
-                      id: user?.id ?? "",
-                      nome: `Eu (${user?.name ?? "gestor"})`,
-                      dica: "Fica no seu nome",
-                    },
-                  ]}
-                />
-              )}
+                <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                  O Termo de Acordo para o cliente é gerado depois de criar.
+                </p>
+              </div>
             </div>
           )}
         </div>
@@ -2454,7 +2718,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 )}
               </div>
               {/* Padrao PDF (07/12, igual Simulacao e Extrato). */}
-              {step >= 3 && textoProposta && (
+              {step >= 3 && step !== 5 && textoProposta && (
                 <div className="flex shrink-0 items-center gap-1.5">
                   <BaixarPdf gerar={gerarPdfProposta} />
                   <EnviarPdfWhatsApp
@@ -2516,7 +2780,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   className="flex-1 px-4 py-3 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 shadow-lg shadow-indigo-200 dark:shadow-none transition-all flex items-center justify-center gap-2"
                 >
                   <Send className="w-4 h-4" />
-                  Pedir {descontoDigitado}% ao gestor
+                  Pedir {String(descontoDigitado).replace(".", ",")}% ao gestor
                 </button>
               ) : step === 3 && prazoExcede && !pedidoPrazoEmAnalise ? (
                 // Prazo acima do limite (21/12/2026): mesmo padrao do desconto.
@@ -2666,7 +2930,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     id="pedir-liberacao-titulo"
                     className="text-base font-semibold text-gray-900 dark:text-dark-text"
                   >
-                    Pedir liberação de {descontoDigitado}% ao gestor
+                    Pedir liberação de {String(descontoDigitado).replace(".", ",")}% ao gestor
                   </h3>
                   <button
                     type="button"
@@ -2685,6 +2949,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </strong>
                   .
                 </p>
+                {textoTaxasPedidas && (
+                  <p className="text-sm text-gray-600 dark:text-dark-text-secondary">
+                    Taxas pedidas:{" "}
+                    <strong className="text-gray-900 dark:text-dark-text">
+                      {textoTaxasPedidas}
+                    </strong>
+                    .
+                  </p>
+                )}
                 <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
                   O gestor aprova este percentual ou um menor; a liberação vale
                   3 dias.
