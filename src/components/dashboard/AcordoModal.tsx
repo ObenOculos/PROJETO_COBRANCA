@@ -400,9 +400,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const prazoMesesCfg = acordoConfiguracaoPadrao?.maxParcelas ?? MAX_PARCELAS_PADRAO;
   const prazoMeses = Math.max(prazoMesesCfg, mesesLiberados ?? 0);
   const [testemunhasAbertas, setTestemunhasAbertas] = useState(false);
-  const [formaPagamentoParcelas, setFormaPagamentoParcelas] = useState(
-    FORMAS_PAGAMENTO_PARCELAS[0],
-  );
+  // Nada marcado de inicio (22/12, usuario): o Boleto ja vinha escolhido e
+  // passava sem ninguem conferir. Ate escolher, o PDF diz "a combinar".
+  const [formaPagamentoParcelas, setFormaPagamentoParcelas] = useState("");
   const [testemunha1Nome, setTestemunha1Nome] = useState("");
   const [testemunha1Cpf, setTestemunha1Cpf] = useState("");
   const [testemunha2Nome, setTestemunha2Nome] = useState("");
