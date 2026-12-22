@@ -21,6 +21,7 @@ import InfoDica from "../common/InfoDica";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { METRICA, TomPilula } from "../common/pilulaEstilo";
 import { useCollection } from "../../contexts/CollectionContext";
+import ClientesRecebidoModal from "./ClientesRecebidoModal";
 import RecebidoComparadoModal from "./RecebidoComparadoModal";
 import {
   resumoEmpresa,
@@ -953,7 +954,9 @@ export const CardRecebidoEmpresa: React.FC<{
   registradoCarregando?: boolean;
   /** Abre a comparacao com o mes anterior (22/12). */
   onComparar?: () => void;
-}> = ({ r, registradoCarregando = false, onComparar }) => (
+  /** Abre a lista de clientes (22/12): quem pagou ou quem foi acionado. */
+  onClientes?: (qual: "pagaram" | "acionados") => void;
+}> = ({ r, registradoCarregando = false, onComparar, onClientes }) => (
   <CardSimples
     icon={Banknote}
     titulo="Recebido"
@@ -977,11 +980,29 @@ export const CardRecebidoEmpresa: React.FC<{
       {
         valor:
           r.clientes.acionados === null ? "…" : fmtNum(r.clientes.acionados),
-        rotulo: "clientes acionados",
+        rotulo: onClientes ? "clientes acionados ›" : "clientes acionados",
         tom: "gray",
         loading: r.clientes.acionados === null,
-        hint: "Clientes diferentes que algum cobrador ligou, mandou mensagem ou visitou no período",
+        hint: "Clientes diferentes que algum cobrador ligou, mandou mensagem ou visitou no período. Clique para ver a lista.",
+        onClick:
+          onClientes && r.clientes.acionados !== null
+            ? () => onClientes("acionados")
+            : undefined,
       },
+      ...(onClientes
+        ? [
+            {
+              valor: registradoCarregando ? "…" : fmtNum(r.clientes.pagaram),
+              rotulo: "clientes pagaram ›",
+              tom: "gray" as const,
+              loading: registradoCarregando,
+              hint: "Clientes que pagaram algo no período. Clique para ver a lista.",
+              onClick: registradoCarregando
+                ? undefined
+                : () => onClientes("pagaram"),
+            },
+          ]
+        : []),
     ]}
     detalhes={[
       {
@@ -1643,8 +1664,12 @@ const ResumoEmpresa: React.FC<{
   registradoCarregando = false,
   onVerInadimplencia,
 }) => {
-  const { collections, scheduledVisits, acordoAtivoOverdueMap } =
+  const { collections, scheduledVisits, acordoAtivoOverdueMap, users } =
     useCollection();
+  const nomeCobrador = useMemo(
+    () => new Map(users.map((u) => [u.id, u.name])),
+    [users],
+  );
   const [lojasExcluidas, setLojasExcluidas] = useState<Set<string>>(
     () => new Set(),
   );
@@ -1652,6 +1677,9 @@ const ResumoEmpresa: React.FC<{
   const [aberta, setAberta] = useState(true);
 
   const [comparando, setComparando] = useState(false);
+  const [listaClientes, setListaClientes] = useState<
+    "pagaram" | "acionados" | null
+  >(null);
 
   const lojas = useMemo(() => lojasDaBase(collections), [collections]);
   const titulosComparar = useMemo(
@@ -1764,6 +1792,7 @@ const ResumoEmpresa: React.FC<{
               r={r}
               registradoCarregando={registradoCarregando}
               onComparar={() => setComparando(true)}
+              onClientes={setListaClientes}
             />
           </div>
           <div className="grid min-w-0 col-span-full xl:col-span-3">
@@ -1772,6 +1801,24 @@ const ResumoEmpresa: React.FC<{
         </div>
       )}
 
+      {listaClientes && (
+        <ClientesRecebidoModal
+          inicial={listaClientes}
+          collections={collections}
+          lojasExcluidas={lojasExcluidas}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          periodo={rotuloPeriodo(
+            dateFrom,
+            dateTo < today ? dateTo : today,
+            today,
+          )}
+          acionados={acionados}
+          registradosCobrador={registradosCobrador}
+          nomeCobrador={nomeCobrador}
+          onClose={() => setListaClientes(null)}
+        />
+      )}
       {comparando && (
         <RecebidoComparadoModal
           titulos={titulosComparar}

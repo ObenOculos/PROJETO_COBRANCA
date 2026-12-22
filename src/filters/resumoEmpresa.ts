@@ -464,3 +464,71 @@ export const origemVazia = (): RecebidoOrigem => ({
   acordo: 0,
   qtd: 0,
 });
+
+/** Uma linha da lista de clientes do card Recebido (22/12). */
+export interface ClienteRecebido {
+  documento: string;
+  cliente: string;
+  lojas: string[];
+  /** user_id das parcelas do cliente (carteira de hoje). */
+  cobradores: string[];
+  /** Entrou no periodo (mesma conta do numero do card). */
+  recebido: number;
+  pagou: boolean;
+  acionado: boolean;
+}
+
+/** Quem pagou e quem foi acionado no periodo: as MESMAS regras de
+ * `clientes.pagaram` e `clientes.acionados`, para a lista bater com o card. */
+export const clientesDoRecebido = ({
+  collections,
+  lojasExcluidas,
+  dateFrom,
+  dateTo,
+  acionados,
+  registradosCobrador,
+}: {
+  collections: Collection[];
+  lojasExcluidas: Set<string>;
+  dateFrom: string;
+  dateTo: string;
+  acionados: Set<string> | null;
+  registradosCobrador: Set<string>;
+}): ClienteRecebido[] => {
+  const linhas: ClienteRecebido[] = [];
+  recorteDaBase(collections, lojasExcluidas).porCliente.forEach(
+    (lista, documento) => {
+      let recebido = 0;
+      const lojasPagas = new Set<string>();
+      lista.forEach((c) => {
+        const v = recebidoNoPeriodo(c, dateFrom, dateTo);
+        if (v <= 0) return;
+        recebido += v;
+        if (c.nome_da_loja) lojasPagas.add(c.nome_da_loja);
+      });
+      const pagou = recebido > 0 || registradosCobrador.has(documento);
+      const acionado = !!acionados?.has(documento);
+      if (!pagou && !acionado) return;
+      const todasLojas = new Set(
+        lista.map((c) => c.nome_da_loja).filter((l): l is string => !!l),
+      );
+      linhas.push({
+        documento,
+        cliente: lista.find((c) => c.cliente)?.cliente ?? documento,
+        lojas: [...(lojasPagas.size > 0 ? lojasPagas : todasLojas)],
+        cobradores: [
+          ...new Set(
+            lista.map((c) => c.user_id).filter((u): u is string => !!u),
+          ),
+        ],
+        recebido,
+        pagou,
+        acionado,
+      });
+    },
+  );
+  return linhas.sort(
+    (a, b) =>
+      b.recebido - a.recebido || a.cliente.localeCompare(b.cliente, "pt-BR"),
+  );
+};
