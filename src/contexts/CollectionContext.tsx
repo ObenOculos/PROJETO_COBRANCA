@@ -1207,6 +1207,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         invalidatePayments();
         void fetchSalePayments(false);
       }
+      // Acordo feito por outra pessoa (22/12): lista pequena.
+      atualizarAcordosSeAntigos();
       if (!collectionsRequestedRef.current) return;
       const carregadaEm = collectionsCarregadasEmRef.current;
       if (carregadaEm === 0) return; // primeira carga ainda em andamento
@@ -2018,10 +2020,13 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
    * ativos entram aqui (lista naturalmente pequena); detalhe completo de um
    * acordo específico continua em fetchAcordoDetalhe.
    */
-  const fetchAcordoAtivoOverdueMap = async (acordosAtivos: Acordo[]) => {
+  const fetchAcordoAtivoOverdueMap = async (
+    acordosAtivos: Acordo[],
+    aindaVale: () => boolean,
+  ): Promise<boolean> => {
     if (acordosAtivos.length === 0) {
-      setAcordoAtivoOverdueMap(new Map());
-      return;
+      if (aindaVale()) setAcordoAtivoOverdueMap(new Map());
+      return true;
     }
 
     const acordoIdParaDocumento = new Map(
@@ -2037,7 +2042,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
       );
     if (parcelasError) {
       console.error("Erro ao buscar parcelas de acordos ativos:", parcelasError);
-      return;
+      return false;
     }
 
     const parcelaIds = (parcelasData ?? []).map((p) => p.id);
@@ -2052,7 +2057,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         "Erro ao buscar pagamentos de acordos ativos:",
         pagamentosError,
       );
-      return;
+      return false;
     }
 
     // 16/12: parcela quitada no titulo do Ciclone nao e atraso (migration
@@ -2109,10 +2114,19 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         ),
       );
     }
-    setAcordoAtivoOverdueMap(resultado);
+    if (aindaVale()) setAcordoAtivoOverdueMap(resultado);
+    return true;
   };
 
-  const fetchAcordos = async () => {
+  // Ordem das buscas de acordo (22/12): so a ULTIMA grava na tela. Uma busca
+  // que saiu antes de o acordo nascer e voltou depois apagava o acordo novo.
+  const acordosBuscaRef = React.useRef(0);
+  const acordosAtualizadosEmRef = React.useRef(0);
+
+  /** Devolve false se alguma consulta falhou (a tela fica com o que tinha). */
+  const fetchAcordos = async (): Promise<boolean> => {
+    const busca = ++acordosBuscaRef.current;
+    const aindaVale = () => busca === acordosBuscaRef.current;
     try {
       const { data, error: fetchError } = await supabase
         .from("acordos")
@@ -2121,13 +2135,26 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
 
       if (fetchError) throw fetchError;
       const acordosMapeados = (data ?? []).map(mapAcordoRow);
+      if (!aindaVale()) return true;
       setAcordos(acordosMapeados);
-      await fetchAcordoAtivoOverdueMap(
+      const ok = await fetchAcordoAtivoOverdueMap(
         acordosMapeados.filter((a) => a.status === "ativo"),
+        aindaVale,
       );
+      if (ok) acordosAtualizadosEmRef.current = Date.now();
+      return ok;
     } catch (err) {
       console.error("Erro ao buscar acordos:", err);
+      return false;
     }
+  };
+
+  /** Ao abrir a ficha (22/12): busca os acordos se a ultima carga tem mais de
+   * 1 minuto. Sem realtime, o acordo feito por outra pessoa so aparecia
+   * depois do F5. */
+  const atualizarAcordosSeAntigos = () => {
+    if (Date.now() - acordosAtualizadosEmRef.current > 60_000)
+      void fetchAcordos();
   };
 
   /** Acordo ATIVO do cliente, se houver -- o MAIS RECENTE (acordos vem por
@@ -2244,6 +2271,8 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     }
 
     const acordo = mapAcordoRow(data);
+    // Descarta busca que saiu antes de o acordo existir.
+    acordosBuscaRef.current++;
     setAcordos((prev) => [acordo, ...prev]);
     // situacao do cliente mudou para "Em acordo" no banco (trigger) —
     // refletir no estado local sem esperar um refetch de collections.
@@ -2294,6 +2323,14 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         "Erro ao registrar contato automatico do acordo:",
         attemptError,
       );
+    }
+
+    // Confere com o banco antes de devolver (22/12): alem da lista, o saldo
+    // do cliente passa a seguir as parcelas do acordo. Uma nova tentativa se
+    // a rede falhar; o acordo ja esta na lista de qualquer jeito.
+    if (!(await fetchAcordos())) {
+      await new Promise((r) => setTimeout(r, 1500));
+      await fetchAcordos();
     }
 
     return acordo;
@@ -3928,6 +3965,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
         fetchMonthlyGoals(false), // Force fetch monthly goals
         fetchActiveAddressHistory(),
         fetchReincidenciaResets(),
+        fetchAcordos(),
       ]);
     } finally {
       if (showLoading) setGlobalLoading(false);
@@ -6014,6 +6052,7 @@ export const CollectionProvider: React.FC<CollectionProviderProps> = ({
     applyLocalStatus,
     acordos,
     fetchAcordos,
+    atualizarAcordosSeAntigos,
     getAcordoAtivoDoCliente,
     getAcordosAtivosDoCliente,
     getAcordoQuebradoDoCliente,

@@ -340,6 +340,7 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     users,
     getAcordoAtivoDoCliente,
     getAcordosAtivosDoCliente,
+    atualizarAcordosSeAntigos,
     clientesRegistry,
     acordoAtivoOverdueMap,
     cadastroCredor,
@@ -578,6 +579,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const [isAcordoOpen, setIsAcordoOpen] = useState(false);
+  // Acordo feito por outra pessoa com o app ja aberto (22/12).
+  useEffect(() => {
+    atualizarAcordosSeAntigos();
+    // So ao abrir a ficha.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Simular acordo (01/12): tela unica; "Fechar acordo com isto" abre o
   // Fazer acordo ja preenchido.
   const [isSimularOpen, setIsSimularOpen] = useState(false);

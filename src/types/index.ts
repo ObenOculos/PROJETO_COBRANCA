@@ -575,7 +575,10 @@ export interface CollectionContextType {
   // Acordos de renegociacao (perfis carteira: Interno/Terceirizado/
   // Juridico). Ver supabase/migrations/20261030000005_criar_acordos_renegociacao.sql.
   acordos: Acordo[];
-  fetchAcordos: () => Promise<void>;
+  /** false = alguma consulta falhou (a tela fica com o que tinha). */
+  fetchAcordos: () => Promise<boolean>;
+  /** Rebusca os acordos se a ultima carga tem mais de 1 minuto. */
+  atualizarAcordosSeAntigos: () => void;
   getAcordoAtivoDoCliente: (clientDocument: string) => Acordo | undefined;
   /** Todos os acordos ativos do cliente (17/12, acordo por venda). */
   getAcordosAtivosDoCliente: (clientDocument: string) => Acordo[];
