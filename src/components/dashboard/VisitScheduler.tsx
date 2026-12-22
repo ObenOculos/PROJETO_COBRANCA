@@ -75,6 +75,7 @@ import {
   visitReleaseSituacao,
 } from "../../config/visitOutcomes";
 import LogContactModal from "./LogContactModal";
+import CancelContactModal from "./CancelContactModal";
 import { CANAIS_LIGACAO_EXTERNO } from "../../config/profiles";
 import {
   visitStatusLabel,
@@ -337,6 +338,9 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
   const [notasLigacao, setNotasLigacao] = useState("");
   const [salvandoLigacao, setSalvandoLigacao] = useState(false);
   const [erroLigacao, setErroLigacao] = useState("");
+  // Ligacao a cancelar (motivo no CancelContactModal, 22/12).
+  const [ligacaoACancelar, setLigacaoACancelar] =
+    useState<ScheduledVisit | null>(null);
   // Ligacao aberta no registro (LogContactModal).
   const [ligacaoEmRegistro, setLigacaoEmRegistro] = useState<{
     visit: ScheduledVisit;
@@ -2817,7 +2821,8 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
             }
           >
             {/* Ligacoes do Externo ("Pediu para ligar", 21/12/2026): fora do
-                calendario e do agrupamento por cidade. So Ligar + Registrar. */}
+                calendario e do agrupamento por cidade. Ligar, Registrar e
+                Cancelar. */}
             {ligacoesAgendadas.length > 0 && (
               <div
                 className={`bg-white rounded-2xl shadow-sm border border-indigo-200 overflow-hidden ${duasColunas ? "xl:col-start-2 xl:row-start-1 xl:mb-4 xl:max-h-[35vh] xl:overflow-y-auto minimal-scrollbar" : ""}`}
@@ -2887,6 +2892,14 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                             Registrar
                           </button>
                         )}
+                        <button
+                          type="button"
+                          onClick={() => setLigacaoACancelar(lig)}
+                          className="flex-shrink-0 px-2 py-1.5 rounded-xl text-xs font-semibold text-red-600 hover:bg-red-50"
+                          aria-label={`Cancelar a ligação de ${lig.clientName}`}
+                        >
+                          Cancelar
+                        </button>
                       </li>
                     );
                   })}
@@ -4303,10 +4316,25 @@ const VisitScheduler: React.FC<VisitSchedulerProps> = ({
                 ? ligacaoEmRegistro.visit.collectorId
                 : undefined
             }
+            onCancelarAgendamento={(visita) => {
+              setLigacaoEmRegistro(null);
+              setLigacaoACancelar(visita);
+            }}
             onClose={() => setLigacaoEmRegistro(null)}
             onSuccess={() => {
               setLigacaoEmRegistro(null);
               triggerNotification("Ligação registrada.", "success");
+            }}
+          />
+        )}
+
+        {ligacaoACancelar && (
+          <CancelContactModal
+            visit={ligacaoACancelar}
+            onClose={() => setLigacaoACancelar(null)}
+            onSuccess={() => {
+              setLigacaoACancelar(null);
+              triggerNotification("Ligação cancelada.", "success");
             }}
           />
         )}

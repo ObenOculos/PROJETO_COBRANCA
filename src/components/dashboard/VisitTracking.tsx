@@ -32,6 +32,7 @@ import { distinctSorted } from "../../filters/facets";
 import { documentoCombina } from "../../filters/documento";
 import VisitScheduler from "./VisitScheduler"; // Import the VisitScheduler component
 import RoteiroDatasProgramadas from "./RoteiroDatasProgramadas";
+import CancelContactModal from "./CancelContactModal";
 import ClearVisitsModal, { pendingVisitsCount } from "./ClearVisitsModal";
 import {
   VISIT_OUTCOME_OPTIONS,
@@ -94,6 +95,13 @@ const LocationOrChannelCell: React.FC<{
 };
 
 // Helper function to parse YYYY-MM-DD date strings safely
+/** Ligacao/WhatsApp agendado que o gestor pode cancelar direto (22/12). A
+ * visita presencial segue pela Agenda. */
+const podeCancelarContato = (visit: ScheduledVisit): boolean =>
+  visit.status === "agendada" &&
+  !!visit.channel &&
+  visit.channel !== "presencial";
+
 const parseDateString = (dateString: string): Date | null => {
   if (!dateString) return null;
   try {
@@ -176,6 +184,8 @@ const VisitTracking: React.FC<VisitTrackingProps> = ({ onClose }) => {
   const [visitsPerPage, setVisitsPerPage] = useState(5);
   const [overdueFilter, setOverdueFilter] = useState<string>("all"); // 'all', 'overdue', 'not_overdue'
 
+  const [contatoACancelar, setContatoACancelar] =
+    useState<ScheduledVisit | null>(null);
   // Estados para cancelamentos
   const [pendingRequests, setPendingRequests] = useState<ScheduledVisit[]>([]);
   const [selectedRequest, setSelectedRequest] = useState<ScheduledVisit | null>(
@@ -1693,6 +1703,18 @@ const VisitTracking: React.FC<VisitTrackingProps> = ({ onClose }) => {
                                                 Dias
                                               </div>
                                             ) : null}
+                                            {user?.type === "manager" &&
+                                              podeCancelarContato(visit) && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() =>
+                                                    setContatoACancelar(visit)
+                                                  }
+                                                  className="ml-2 rounded-lg px-2 py-1 text-xs font-semibold text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-900/20"
+                                                >
+                                                  Cancelar
+                                                </button>
+                                              )}
                                           </td>
                                         </tr>
                                       );
@@ -1819,6 +1841,21 @@ const VisitTracking: React.FC<VisitTrackingProps> = ({ onClose }) => {
                                             {getOverdueDays(visit)}{" "}
                                             Dias
                                           </div>
+                                        )}
+                                      {user?.type === "manager" &&
+                                        podeCancelarContato(visit) && (
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setContatoACancelar(visit)
+                                            }
+                                            className="mt-2 w-full rounded-xl border border-red-200 py-2.5 text-xs font-semibold text-red-600 dark:border-red-800 dark:text-red-400"
+                                          >
+                                            Cancelar{" "}
+                                            {visit.channel === "whatsapp"
+                                              ? "WhatsApp"
+                                              : "ligação"}
+                                          </button>
                                         )}
                                     </div>
                                   );
@@ -2763,6 +2800,13 @@ const VisitTracking: React.FC<VisitTrackingProps> = ({ onClose }) => {
           collectorId={clearTarget.id}
           collectorName={clearTarget.name}
           onClose={() => setClearTarget(null)}
+        />
+      )}
+      {contatoACancelar && (
+        <CancelContactModal
+          visit={contatoACancelar}
+          onClose={() => setContatoACancelar(null)}
+          onSuccess={() => setContatoACancelar(null)}
         />
       )}
     </>
