@@ -9,6 +9,7 @@ import {
   X,
 } from "lucide-react";
 import { Collection } from "../../types";
+import FiltroMultiplo from "../common/FiltroMultiplo";
 import InfoDica from "../common/InfoDica";
 import {
   compararRecebido,
@@ -16,6 +17,7 @@ import {
   fontesAtrasadas,
   GrupoLojas,
   LinhaComparada,
+  noGrupo,
   Pareamento,
 } from "../../filters/recebidoComparado";
 import {
@@ -276,13 +278,25 @@ const RecebidoComparadoModal: React.FC<{
   /** O card esta com alguma loja fora do filtro. */
   comFiltroDeLoja: boolean;
   today: string;
+  /** Uma loja so (aba Por loja): titulos ja vem dela. */
+  loja?: string;
+  tabelaInicial?: "dias" | "lojas";
   onClose: () => void;
-}> = ({ titulos, comFiltroDeLoja, today, onClose }) => {
+}> = ({
+  titulos,
+  comFiltroDeLoja,
+  today,
+  loja,
+  tabelaInicial = "dias",
+  onClose,
+}) => {
   const mesHoje = today.slice(0, 7);
   const [mes, setMes] = useState(mesHoje);
   const [grupo, setGrupo] = useState<GrupoLojas>("tudo");
   const [modo, setModo] = useState<Pareamento>("data");
-  const [tabela, setTabela] = useState<"dias" | "lojas">("dias");
+  const [tabela, setTabela] = useState<"dias" | "lojas">(
+    loja ? "dias" : tabelaInicial,
+  );
   // Mes atual: ate ONTEM (hoje ainda esta entrando); no dia 1o, hoje.
   const ontem = addDiasStr(today, -1);
   const cortePadrao = ontem.slice(0, 7) === mesHoje ? ontem : today;
@@ -298,10 +312,25 @@ const RecebidoComparadoModal: React.FC<{
     return () => document.removeEventListener("keydown", esc);
   }, [onClose]);
 
-  const entradas = useMemo(
-    () => entradasPorLojaDia(titulos, `${mesAnt}-01`, fimDoMes(`${mes}-01`)),
-    [titulos, mes, mesAnt],
+  // Oticas: escolher quais lojas entram (22/12). Vale so nessa opcao.
+  const [oticasFora, setOticasFora] = useState<Set<string>>(new Set());
+  const oticas = useMemo(
+    () =>
+      [...new Set(titulos.map((c) => (c.nome_da_loja || "").trim()))]
+        .filter((l) => l && noGrupo(l, "oticas"))
+        .map((l) => ({ id: l, nome: nomeCurtoLoja(l) }))
+        .sort((a, b) => a.nome.localeCompare(b.nome, "pt-BR")),
+    [titulos],
   );
+  const entradas = useMemo(() => {
+    const m = entradasPorLojaDia(
+      titulos,
+      `${mesAnt}-01`,
+      fimDoMes(`${mes}-01`),
+    );
+    if (grupo === "oticas") oticasFora.forEach((l) => m.delete(l));
+    return m;
+  }, [titulos, mes, mesAnt, grupo, oticasFora]);
   const r = useMemo(
     () => compararRecebido(entradas, grupo, mes, mesAnt, corte, modo),
     [entradas, grupo, mes, mesAnt, corte, modo],
@@ -318,20 +347,21 @@ const RecebidoComparadoModal: React.FC<{
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2"
       onClick={onClose}
     >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Recebido comparado com o mês anterior"
-        className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-dark-border dark:bg-dark-bg-secondary"
+        className="flex max-h-[98vh] lg:h-[96vh] w-full max-w-[1600px] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl dark:border-dark-border dark:bg-dark-bg-secondary"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-gray-200 px-4 py-3 dark:border-dark-border">
           <span className="flex items-center gap-1.5 text-base font-bold text-gray-900 dark:text-dark-text">
             <Banknote className="h-5 w-5 text-green-600 dark:text-green-400" />
             Recebido
+            {loja && ` · ${nomeCurtoLoja(loja)}`}
           </span>
           <div className="flex items-center gap-1">
             <button
@@ -355,16 +385,30 @@ const RecebidoComparadoModal: React.FC<{
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
-          <Chave
-            rotulo="Lojas"
-            valor={grupo}
-            onChange={setGrupo}
-            opcoes={[
-              ["tudo", NOME_GRUPO.tudo],
-              ["focco", NOME_GRUPO.focco],
-              ["oticas", NOME_GRUPO.oticas],
-            ]}
-          />
+          {!loja && (
+            <Chave
+              rotulo="Lojas"
+              valor={grupo}
+              onChange={setGrupo}
+              opcoes={[
+                ["tudo", NOME_GRUPO.tudo],
+                ["focco", NOME_GRUPO.focco],
+                ["oticas", NOME_GRUPO.oticas],
+              ]}
+            />
+          )}
+          {!loja && grupo === "oticas" && oticas.length > 1 && (
+            <FiltroMultiplo
+              opcoes={oticas}
+              excluidos={oticasFora}
+              onChange={setOticasFora}
+              textos={{
+                todos: "Todas as óticas",
+                nenhum: "Nenhuma ótica",
+                plural: "óticas",
+              }}
+            />
+          )}
           <button
             type="button"
             onClick={onClose}
@@ -463,8 +507,8 @@ const RecebidoComparadoModal: React.FC<{
               >
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <span>
-                  {NOME_GRUPO[a.grupo]}: nada entrou depois de{" "}
-                  {rotuloDia(a.ultimo)}.
+                  {loja ? nomeCurtoLoja(loja) : NOME_GRUPO[a.grupo]}: nada
+                  entrou depois de {rotuloDia(a.ultimo)}.
                   {a.ultimo.slice(0, 7) === mesHoje && (
                     <strong> Comparar só até esse dia</strong>
                   )}
@@ -486,15 +530,17 @@ const RecebidoComparadoModal: React.FC<{
           {/* Tabela */}
           <div className="flex min-w-0 flex-col gap-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <Chave
-                rotulo="Tabela"
-                valor={tabela}
-                onChange={setTabela}
-                opcoes={[
-                  ["dias", "Dia a dia"],
-                  ["lojas", "Por loja"],
-                ]}
-              />
+              {!loja && (
+                <Chave
+                  rotulo="Tabela"
+                  valor={tabela}
+                  onChange={setTabela}
+                  opcoes={[
+                    ["dias", "Dia a dia"],
+                    ["lojas", "Por loja"],
+                  ]}
+                />
+              )}
               <Chave
                 rotulo="Comparar por"
                 valor={modo}
@@ -505,7 +551,7 @@ const RecebidoComparadoModal: React.FC<{
                 ]}
               />
             </div>
-            <div className="isolate overflow-auto rounded-xl border border-gray-300 dark:border-dark-border lg:max-h-[68vh]">
+            <div className="isolate overflow-auto rounded-xl border border-gray-300 dark:border-dark-border lg:max-h-[78vh]">
               {tabela === "dias" ? (
                 <table className="w-full border-separate border-spacing-0 text-[13px] tabular-nums">
                   <thead className="sticky top-0 z-10 text-xs text-white">

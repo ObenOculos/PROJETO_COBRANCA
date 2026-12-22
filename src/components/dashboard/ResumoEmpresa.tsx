@@ -138,6 +138,8 @@ export const CardSimples: React.FC<{
   numero: string;
   numeroHint?: string;
   numeroLoading?: boolean;
+  /** Clicar no numero grande (22/12, Recebido: abre os clientes). */
+  onNumero?: () => void;
   frase: string;
   pilulas?: Pilula[];
   /** 4 = quadrinhos numa linha so (card da largura toda, sm+). */
@@ -167,6 +169,7 @@ export const CardSimples: React.FC<{
   numero,
   numeroHint,
   numeroLoading = false,
+  onNumero,
   frase,
   pilulas = [],
   colunas = 2,
@@ -221,7 +224,17 @@ export const CardSimples: React.FC<{
             title={numeroHint}
             className={`mt-1 text-3xl font-extrabold leading-tight tracking-tight truncate text-gray-900 dark:text-dark-text ${numeroLoading ? "animate-pulse" : ""}`}
           >
-            {numero}
+            {onNumero ? (
+              <button
+                type="button"
+                onClick={onNumero}
+                className="tracking-tight decoration-dotted decoration-2 underline-offset-4 hover:underline"
+              >
+                {numero}
+              </button>
+            ) : (
+              numero
+            )}
           </div>
           <div className="text-sm text-gray-500 dark:text-dark-text-secondary">
             {frase}
@@ -962,7 +975,16 @@ export const CardRecebidoEmpresa: React.FC<{
     titulo="Recebido"
     tema="green"
     numero={fmtValorCurto(r.recebido.erp)}
-    numeroHint={fmtValor(r.recebido.erp)}
+    numeroHint={
+      onClientes
+        ? `${fmtValor(r.recebido.erp)} · clique para ver quem pagou`
+        : fmtValor(r.recebido.erp)
+    }
+    onNumero={
+      onClientes && !registradoCarregando
+        ? () => onClientes("pagaram")
+        : undefined
+    }
     frase="entrou no período"
     acao={
       onComparar
@@ -1090,6 +1112,8 @@ export const CardDesempenho: React.FC<{
   origem?: RecebidoOrigem;
   /** Abre o recebido por loja. */
   onPorLoja?: () => void;
+  /** Clicar no valor abre os clientes que pagaram (22/12). */
+  onClientes?: () => void;
   /** Mes da meta ("nov/26"): o do "Ate" do filtro, no maximo o atual. */
   mesMeta?: string;
   titulo?: string;
@@ -1108,6 +1132,7 @@ export const CardDesempenho: React.FC<{
   atendimentos,
   origem,
   onPorLoja,
+  onClientes,
   mesMeta,
   titulo = "Recebido",
   ritmo,
@@ -1215,7 +1240,12 @@ export const CardDesempenho: React.FC<{
       titulo={titulo}
       tema="green"
       numero={loading ? "…" : fmtValorCurto(recebido)}
-      numeroHint={fmtValor(recebido)}
+      numeroHint={
+        onClientes
+          ? `${fmtValor(recebido)} · clique para ver quem pagou`
+          : fmtValor(recebido)
+      }
+      onNumero={loading ? undefined : onClientes}
       numeroLoading={loading}
       frase="recebido no período"
       extra={barraOrigem}

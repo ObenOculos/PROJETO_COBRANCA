@@ -50,6 +50,7 @@ import FiltroMultiplo from "../common/FiltroMultiplo";
 import SortTh from "../common/SortTh";
 import ModoVisualizacao, { Modo } from "../common/ModoVisualizacao";
 import ResumoPorLoja from "./ResumoPorLoja";
+import { ListaClientesRecebido } from "./ClientesRecebidoModal";
 import CabecalhoResumoGeral, { AbaResumoGeral } from "./CabecalhoResumoGeral";
 import ResumoEmpresa, {
   CardAgenda,
@@ -61,7 +62,12 @@ import ResumoEmpresa, {
   CardRecuperacao,
   CardSimples,
 } from "./ResumoEmpresa";
-import { origemVazia, RecebidoOrigem } from "../../filters/resumoEmpresa";
+import {
+  clientesDosLancamentos,
+  LancamentoCobrador,
+  origemVazia,
+  RecebidoOrigem,
+} from "../../filters/resumoEmpresa";
 import { ritmoDaMeta } from "../../filters/ritmoMeta";
 import RecebidoPorLojaModal from "./RecebidoPorLojaModal";
 import OrigemRecebidoCobradores, {
@@ -1328,6 +1334,68 @@ const CollectorsSummary: React.FC<{
 
   // Janela "Recebido por loja": id do cobrador ou "todos" (Visao geral).
   const [porLojaAlvo, setPorLojaAlvo] = useState<string | null>(null);
+  // Clientes do recebido (22/12): cobrador ou "todos". Os lancamentos sao os
+  // mesmos que `rows` soma em recebidoOrigem.
+  const [clientesAlvo, setClientesAlvo] = useState<string | null>(null);
+  const clientesDoAlvo = useMemo(() => {
+    if (!clientesAlvo) return [];
+    const ids = new Set(
+      clientesAlvo === "todos" ? rows.map((r) => r.id) : [clientesAlvo],
+    );
+    const vale = (id: string, dia: string) =>
+      ids.has(id) && !!dia && dia >= dateFrom && dia <= dateTo;
+    const l: LancamentoCobrador[] = [];
+    salePayments.forEach((p) => {
+      if (!vale(p.collectorId, p.paymentDate)) return;
+      l.push({
+        documento: p.clientDocument,
+        collectorId: p.collectorId,
+        dia: p.paymentDate.slice(0, 10),
+        valor: valorRecebidoTotal(p),
+        loja: lojaDoRecebido(p.clientDocument, p.saleNumber),
+        origem: "ele mesmo",
+        nome: p.clientName,
+      });
+    });
+    atribuicoesAprovadas.forEach((a) => {
+      if (!vale(a.collectorId, a.data)) return;
+      l.push({
+        documento: a.documento,
+        collectorId: a.collectorId,
+        dia: a.data.slice(0, 10),
+        valor: a.valor,
+        loja: lojaDoRecebido(a.documento, a.venda),
+        origem: "pago na loja",
+      });
+    });
+    (acordoPagosProntos ? acordoPagos!.linhas : []).forEach((x) => {
+      if (!vale(x.collectorId, x.data)) return;
+      l.push({
+        documento: x.documento,
+        collectorId: x.collectorId,
+        dia: x.data,
+        valor: x.valor,
+        loja: lojaDoRecebido(x.documento, null),
+        origem: "acordo",
+      });
+    });
+    const nomes = new Map<string, string>();
+    collections.forEach((c) => {
+      if (c.documento && c.cliente) nomes.set(c.documento, c.cliente);
+    });
+    return clientesDosLancamentos(l, nomes);
+  }, [
+    clientesAlvo,
+    rows,
+    salePayments,
+    atribuicoesAprovadas,
+    acordoPagos,
+    acordoPagosProntos,
+    collections,
+    lojaDoRecebido,
+    dateFrom,
+    dateTo,
+  ]);
 
   // Secao dos cobradores somada: a MESMA conta do painel Empresa sobre os
   // titulos dos cobradores marcados (cliente com 2 cobradores conta 1 vez).
@@ -1934,6 +2002,7 @@ const CollectorsSummary: React.FC<{
                   loading={!atribuicoesProntas || !acordoPagosProntos}
                   origem={recebidoGeral.origem}
                   onPorLoja={() => setPorLojaAlvo("todos")}
+                  onClientes={() => setClientesAlvo("todos")}
                   meta={metaGeral.meta > 0 ? metaGeral : null}
                   mesMeta={rotuloMes(`${mesMeta}-01`)}
                   ritmo={ritmoEquipe}
@@ -2213,6 +2282,7 @@ const CollectorsSummary: React.FC<{
                       loading={!atribuicoesProntas || !acordoPagosProntos}
                       origem={row.recebidoOrigem}
                       onPorLoja={() => setPorLojaAlvo(row.id)}
+                      onClientes={() => setClientesAlvo(row.id)}
                       meta={metaPorCobrador.get(row.id) ?? null}
                       mesMeta={rotuloMes(`${mesMeta}-01`)}
                       semEle={semEleDe(row.id)}
@@ -2677,7 +2747,15 @@ const CollectorsSummary: React.FC<{
                         <div
                           className={`font-semibold text-green-600 dark:text-green-400 ${atribuicoesProntas ? "" : "animate-pulse"}`}
                         >
-                          {fmtRecebido(row.recebidoPeriodo)}
+                          <button
+                            type="button"
+                            disabled={!atribuicoesProntas || !acordoPagosProntos}
+                            onClick={() => setClientesAlvo(row.id)}
+                            title="Ver quem pagou"
+                            className="decoration-dotted underline-offset-2 hover:underline"
+                          >
+                            {fmtRecebido(row.recebidoPeriodo)}
+                          </button>
                         </div>
                         <div
                           className="text-[10px] text-gray-500 dark:text-dark-text-secondary"
@@ -2963,6 +3041,21 @@ const CollectorsSummary: React.FC<{
             />
           );
         })()}
+
+      {clientesAlvo && (
+        <ListaClientesRecebido
+          titulo={`Clientes do recebido · ${
+            clientesAlvo === "todos"
+              ? rows.length === 1
+                ? rows[0].name
+                : `${rows.length} cobradores`
+              : (nomePorIdOrigem.get(clientesAlvo) ?? "")
+          } · ${rotuloPeriodo(dateFrom, dateTo, today)}`}
+          linhas={clientesDoAlvo}
+          nomeCobrador={clientesAlvo === "todos" ? nomePorIdOrigem : undefined}
+          onClose={() => setClientesAlvo(null)}
+        />
+      )}
 
       {saidasCobrador && (
         <SaidasSemAcaoModal

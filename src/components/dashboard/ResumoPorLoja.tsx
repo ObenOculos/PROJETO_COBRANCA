@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import { Download, Search, Store, Users } from "lucide-react";
+import { Download, GitCompareArrows, Search, Store, Users } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { Collection } from "../../types";
 import { formatCurrency, formatValorCurto } from "../../utils/formatters";
@@ -16,7 +16,11 @@ import {
 } from "../../filters/inadimplencia";
 import SortTh from "../common/SortTh";
 import ModoVisualizacao, { Modo } from "../common/ModoVisualizacao";
+import ClientesRecebidoModal from "./ClientesRecebidoModal";
+import RecebidoComparadoModal from "./RecebidoComparadoModal";
 import QuemDeveLoja from "./QuemDeveLoja";
+import { nomeCurtoLoja } from "../../config/lojas";
+import { rotuloPeriodo } from "../../filters/inadimplenciaHistorico";
 import {
   CardCarteira,
   CardClientes,
@@ -92,6 +96,35 @@ const ResumoPorLoja: React.FC<{
   const [busca, setBusca] = useState("");
   // Loja com o modal "Quem deve" aberto.
   const [quemDeve, setQuemDeve] = useState<string | null>(null);
+  // Loja com os clientes do Recebido abertos (22/12).
+  const [clientesDe, setClientesDe] = useState<{
+    loja: string;
+    qual: "pagaram" | "acionados";
+  } | null>(null);
+  // Comparar com o mes anterior (22/12): uma loja, ou "" = todas.
+  const [comparando, setComparando] = useState<string | null>(null);
+  const titulosComparar = useMemo(
+    () =>
+      comparando === null
+        ? []
+        : collections.filter(
+            (c) =>
+              !!c.documento &&
+              (comparando === "" || c.nome_da_loja === comparando),
+          ),
+    [comparando, collections],
+  );
+  const outrasLojas = useMemo(
+    () =>
+      new Set(
+        clientesDe
+          ? collections
+              .map((c) => c.nome_da_loja ?? "")
+              .filter((l) => l !== clientesDe.loja)
+          : [],
+      ),
+    [clientesDe, collections],
+  );
   // Padrao: pior inadimplencia primeiro.
   const [chave, setChave] = useState<Chave>("inadimplencia");
   const [dir, setDir] = useState<"asc" | "desc">("desc");
@@ -344,8 +377,17 @@ const ResumoPorLoja: React.FC<{
         </span>
         <button
           type="button"
-          onClick={exportarCsv}
+          onClick={() => setComparando("")}
           className="ml-auto inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-700 dark:text-dark-text hover:text-blue-600"
+          title="Recebido de todas as lojas, mês contra mês"
+        >
+          <GitCompareArrows className="h-4 w-4" />
+          Comparar com o mês anterior
+        </button>
+        <button
+          type="button"
+          onClick={exportarCsv}
+          className="inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded-lg border border-gray-300 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-700 dark:text-dark-text hover:text-blue-600"
           title="Baixar a tabela em planilha (CSV)"
         >
           <Download className="h-4 w-4" />
@@ -405,6 +447,8 @@ const ResumoPorLoja: React.FC<{
                   <CardRecebidoEmpresa
                     r={l.r}
                     registradoCarregando={registradoCarregando}
+                    onComparar={() => setComparando(l.loja)}
+                    onClientes={(qual) => setClientesDe({ loja: l.loja, qual })}
                   />
                   <div className="sm:col-span-2">
                     <CardClientes r={l.r} faixa faixaEmpilhada />
@@ -545,7 +589,17 @@ const ResumoPorLoja: React.FC<{
                       </td>
                       <td className="px-2 py-3 text-center whitespace-nowrap">
                         <div className="font-semibold text-green-600 dark:text-green-400">
-                          {fmtValor(l.r.recebido.erp)}
+                          <button
+                            type="button"
+                            disabled={registradoCarregando}
+                            onClick={() =>
+                              setClientesDe({ loja: l.loja, qual: "pagaram" })
+                            }
+                            title="Ver quem pagou"
+                            className="decoration-dotted underline-offset-2 hover:underline"
+                          >
+                            {fmtValor(l.r.recebido.erp)}
+                          </button>
                         </div>
                         <div
                           className={`text-[10px] leading-tight text-gray-500 dark:text-dark-text-secondary ${registradoCarregando ? "animate-pulse" : ""}`}
@@ -561,6 +615,15 @@ const ResumoPorLoja: React.FC<{
                           <br />
                           pelos cobradores
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setComparando(l.loja)}
+                          title="Comparar o recebido desta loja com o mês anterior"
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-bold text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                        >
+                          <GitCompareArrows className="h-3 w-3" />
+                          comparar
+                        </button>
                       </td>
                       <td className="px-2 py-3 text-center whitespace-nowrap font-semibold text-blue-700 dark:text-blue-400">
                         {fmtValor(l.r.previsao.total)}
@@ -719,6 +782,34 @@ const ResumoPorLoja: React.FC<{
         Os valores das lojas somam o total da empresa. O número de clientes não:
         quem comprou em mais de uma loja aparece em cada uma.
       </p>
+      {comparando !== null && (
+        <RecebidoComparadoModal
+          titulos={titulosComparar}
+          comFiltroDeLoja={false}
+          today={today}
+          loja={comparando || undefined}
+          tabelaInicial="lojas"
+          onClose={() => setComparando(null)}
+        />
+      )}
+      {clientesDe && (
+        <ClientesRecebidoModal
+          inicial={clientesDe.qual}
+          collections={collections}
+          lojasExcluidas={outrasLojas}
+          dateFrom={dateFrom}
+          dateTo={dateTo}
+          periodo={`${nomeCurtoLoja(clientesDe.loja)} · ${rotuloPeriodo(
+            dateFrom,
+            dateTo < today ? dateTo : today,
+            today,
+          )}`}
+          acionados={acionados}
+          registradosCobrador={registradosCobrador}
+          nomeCobrador={userNames}
+          onClose={() => setClientesDe(null)}
+        />
+      )}
     </div>
   );
 };

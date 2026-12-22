@@ -31,6 +31,7 @@ import {
   AcordoAtivoOverdueMap,
   clientBalanceSplit,
   hasInstallmentBalance,
+  pagamentosDaParcela,
   parcelaNoPeriodo,
   recebidoNoPeriodo,
   tituloForaDeAcordo,
@@ -474,9 +475,59 @@ export interface ClienteRecebido {
   cobradores: string[];
   /** Entrou no periodo (mesma conta do numero do card). */
   recebido: number;
+  /** Dias (YYYY-MM-DD) em que entrou algo no periodo, em ordem. */
+  dias: string[];
   pagou: boolean;
   acionado: boolean;
+  /** De onde veio (so na lista do cobrador): "ele mesmo", "acordo"... */
+  origens?: string[];
 }
+
+/** Um lancamento que conta no recebido do cobrador. */
+export interface LancamentoCobrador {
+  documento: string;
+  collectorId: string;
+  dia: string;
+  valor: number;
+  loja: string;
+  origem: "ele mesmo" | "acordo" | "pago na loja";
+  nome?: string;
+}
+
+/** Clientes do recebido de cobrador(es): agrupa os MESMOS lancamentos que
+ * somam o "Recebido" do card dele (estorno entra negativo). */
+export const clientesDosLancamentos = (
+  lancamentos: LancamentoCobrador[],
+  nomePorDocumento: Map<string, string>,
+): ClienteRecebido[] => {
+  const mapa = new Map<string, LancamentoCobrador[]>();
+  lancamentos.forEach((l) => {
+    const lista = mapa.get(l.documento);
+    if (lista) lista.push(l);
+    else mapa.set(l.documento, [l]);
+  });
+  const unicos = <T>(l: T[]): T[] => [...new Set(l)];
+  return [...mapa]
+    .map(([documento, ls]) => ({
+      documento,
+      cliente:
+        nomePorDocumento.get(documento) ??
+        ls.find((l) => l.nome)?.nome ??
+        (documento || "Cliente não identificado"),
+      lojas: unicos(ls.map((l) => l.loja)),
+      cobradores: unicos(ls.map((l) => l.collectorId)),
+      recebido: ls.reduce((s, l) => s + l.valor, 0),
+      dias: unicos(ls.map((l) => l.dia)).sort(),
+      pagou: true,
+      acionado: false,
+      origens: unicos(ls.map((l) => l.origem)),
+    }))
+    .filter((c) => Math.abs(c.recebido) > 0.005)
+    .sort(
+      (a, b) =>
+        b.recebido - a.recebido || a.cliente.localeCompare(b.cliente, "pt-BR"),
+    );
+};
 
 /** Quem pagou e quem foi acionado no periodo: as MESMAS regras de
  * `clientes.pagaram` e `clientes.acionados`, para a lista bater com o card. */
@@ -500,10 +551,14 @@ export const clientesDoRecebido = ({
     (lista, documento) => {
       let recebido = 0;
       const lojasPagas = new Set<string>();
+      const dias = new Set<string>();
       lista.forEach((c) => {
         const v = recebidoNoPeriodo(c, dateFrom, dateTo);
         if (v <= 0) return;
         recebido += v;
+        pagamentosDaParcela(c).forEach((p) => {
+          if (p.data >= dateFrom && p.data <= dateTo) dias.add(p.data);
+        });
         if (c.nome_da_loja) lojasPagas.add(c.nome_da_loja);
       });
       const pagou = recebido > 0 || registradosCobrador.has(documento);
@@ -522,6 +577,7 @@ export const clientesDoRecebido = ({
           ),
         ],
         recebido,
+        dias: [...dias].sort(),
         pagou,
         acionado,
       });
