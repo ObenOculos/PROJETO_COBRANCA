@@ -20,10 +20,8 @@ import {
   Send,
   CalendarDays,
   ChevronRight,
-  Layers,
   AlertTriangle,
 } from "lucide-react";
-import { SaldoAberto } from "../common/SaldoAberto";
 import AvisoOutroAcordo from "./AvisoOutroAcordo";
 import { useAcordosAtivosDoCliente } from "../../hooks/useAcordosAtivosDoCliente";
 import { useCollection } from "../../contexts/CollectionContext";
@@ -74,7 +72,6 @@ import {
 import { ClientGroup } from "../../types";
 import { gerarPixCopiaECola } from "../../utils/pix";
 import { resolverCredorAcordo } from "../../utils/credorAcordo";
-import { nomeCurtoLoja } from "../../config/lojas";
 import {
   nomeJuridicoCliente,
   razaoSocialDistinta,
@@ -101,8 +98,9 @@ import {
   nomeArquivoResumoAcordo,
 } from "../../utils/termoAcordo";
 import AvisoTopo from "../common/AvisoTopo";
-import { MarcaSelecao } from "../common/KitListaGestor";
 import EscolhaCreditoAcordo from "./EscolhaCreditoAcordo";
+import EscolhaTitulosAcordo from "./EscolhaTitulosAcordo";
+import AvisoTitulosAVencer from "./AvisoTitulosAVencer";
 
 interface AcordoModalProps {
   client: ClientGroup;
@@ -119,6 +117,8 @@ interface AcordoModalProps {
 export interface SimulacaoAcordo {
   loja: string;
   titulos: number[];
+  /** Titulos a vencer ja confirmados na simulacao: nao pergunta de novo. */
+  aVencerConfirmados?: number[];
   descontoPercentual: number;
   /** Sobre o que o desconto incide (desde 07/12 sempre multa e juros). */
   descontoBase?: DescontoBase;
@@ -130,9 +130,6 @@ export interface SimulacaoAcordo {
   /** Desconto acima do maximo de quem simula: abre na etapa do desconto,
    * onde se pede a liberacao ao gestor. */
   pedirLiberacao?: boolean;
-  /** Ultima parcela depois do prazo de quem simula (21/12/2026): abre na
-   * etapa das parcelas, onde se pede o prazo ao gestor. */
-  pedirPrazo?: boolean;
   /** Valor fixo da parcela escolhido na simulacao (21/12/2026). */
   parcelaFixa?: number;
   /** Parcela 1 = entrada (hoje); valor em reais. */
@@ -249,13 +246,19 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [aVencerPendentes, setAVencerPendentes] = useState<TituloAberto[]>([]);
+  /** Titulos a vencer ja confirmados: so pergunta de novo se entrar outro. */
+  const [aVencerConfirmados, setAVencerConfirmados] = useState<Set<number>>(
+    () => new Set(simulacao?.aVencerConfirmados),
+  );
   const [step, setStep] = useState<Etapa>(
     simulacao?.pedirLiberacao
       ? 2
-      : simulacao?.pedirPrazo
-        ? 3
-        : simulacao?.travada
-          ? 4
+      : simulacao?.travada
+        ? 4
+        : // Titulos e desconto ja saem decididos da simulacao: abre nas
+          // parcelas (22/12, usuario). "Voltar" ainda leva as etapas 2 e 1.
+          simulacao
+          ? 3
           : 1,
   );
   // Desconto so em multa e juros para todos os perfis (07/12, migration
@@ -617,14 +620,28 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   // Dia em que o cliente pagou a entrada (22/12, usuario): o Pix pode ter
   // caido antes de o acordo ser feito. Muda so o PAGAMENTO (Recebido,
-  // historico); vencimento, prazo e juros seguem contando de hoje. O externo
-  // recebe na hora: fica sempre hoje, como no Receber pagamento.
-  const podeEscolherDataEntrada = user?.type !== "collector";
-  const [dataEntradaEscolhida, setDataEntradaEscolhida] = useState(hoje);
-  const dataEntrada = podeEscolherDataEntrada ? dataEntradaEscolhida : hoje;
+  // historico); vencimento, prazo e juros seguem contando de hoje. Vale para
+  // todos os perfis, inclusive o externo (usuario, 22/12).
+  const [dataEntrada, setDataEntrada] = useState(hoje);
   const dataEntradaValida = dataDePagamentoValida(dataEntrada, hoje);
   const entradaOutroDia = dataEntrada !== hoje;
   const [confirmarDataAberto, setConfirmarDataAberto] = useState(false);
+  /** Mesmo campo na etapa 3 e na janela "Parcelas do acordo". */
+  const campoDataEntrada = (
+    <SeletorData
+      campo
+      valor={dataEntrada}
+      min={primeiraDataDePagamento(hoje)}
+      max={hoje}
+      titulo={`Dia em que o cliente pagou (até ${DIAS_RETROATIVOS_PAGAMENTO} dias atrás)`}
+      ariaLabel="Dia em que o cliente pagou a entrada"
+      onChange={(d) => {
+        if (!d || d === dataEntrada) return;
+        setDataEntrada(d);
+        setEntradaConfirmada(false);
+      }}
+    />
+  );
 
   // Entrada: campo proprio -- e SEMPRE uma linha a parte (parcela "numero
   // 1"), paga HOJE via Pix na criacao, nunca uma das N parcelas do
@@ -817,25 +834,6 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     if (step === 3) planoMarcadoRef.current?.scrollIntoView({ block: "nearest" });
   }, [step, numeroParcelas]);
 
-  const toggleTitulo = (collectionId: number) => {
-    setSelecionados((prev) => {
-      const next = new Set(prev);
-      if (next.has(collectionId)) next.delete(collectionId);
-      else next.add(collectionId);
-      return next;
-    });
-  };
-  // Venda inteira: toda marcada -> desmarca; senao marca todas as dela.
-  const toggleVenda = (titulos: TituloAberto[]) => {
-    setSelecionados((prev) => {
-      const next = new Set(prev);
-      const toda = titulos.every((t) => next.has(t.collectionId));
-      titulos.forEach((t) =>
-        toda ? next.delete(t.collectionId) : next.add(t.collectionId),
-      );
-      return next;
-    });
-  };
   const vendasMarcadas = gruposPorVenda.filter((v) =>
     v.titulos.some((t) => selecionados.has(t.collectionId)),
   ).length;
@@ -1160,12 +1158,27 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     }
   };
 
+  const temVencidoSelecionado = titulosEmAberto.some(
+    (t) => selecionados.has(t.collectionId) && t.vencido,
+  );
+  /** Abre o aviso se ha titulo a vencer ainda nao confirmado. */
+  const perguntarAVencer = (): boolean => {
+    const aVencer = titulosEmAberto.filter(
+      (t) => selecionados.has(t.collectionId) && !t.vencido,
+    );
+    if (aVencer.every((t) => aVencerConfirmados.has(t.collectionId))) return false;
+    setAVencerPendentes(aVencer);
+    return true;
+  };
+
   const handleContinuar = () => {
     setError("");
     if (selecionados.size === 0) {
       setError("Selecione ao menos um título.");
       return;
     }
+    // O aviso vem aqui, na escolha dos titulos (22/12, usuario).
+    if (perguntarAVencer()) return;
     setStep(2);
   };
 
@@ -1272,7 +1285,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   /** Valida a etapa 4 (forma de pagamento/testemunhas) e avanca pra
    * confirmacao da entrada -- ou pede confirmacao de titulos a vencer
-   * antes, igual o fluxo anterior fazia no submit final. */
+   * antes, se a etapa 1 foi pulada. */
   /** O que falta para o Continuar da etapa (21/12/2026, usuario: o botao fica
    * cinza enquanto falta algo). null = pode seguir. Os handlers seguem
    * conferindo e dizem o que fazer. */
@@ -1309,13 +1322,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       return;
     }
 
-    const aVencer = titulosEmAberto.filter(
-      (t) => selecionados.has(t.collectionId) && !t.vencido,
-    );
-    if (aVencer.length > 0) {
-      setAVencerPendentes(aVencer);
-      return;
-    }
+    // Quem veio da simulacao direto nas etapas 2 ou 3 (pedir desconto ou
+    // prazo) nao passou pelo aviso da etapa 1.
+    if (perguntarAVencer()) return;
 
     setStep(5);
   };
@@ -1348,8 +1357,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   };
 
   const confirmarComAVencer = () => {
+    setAVencerConfirmados(new Set(aVencerPendentes.map((t) => t.collectionId)));
     setAVencerPendentes([]);
-    setStep(5);
+    setStep(step === 1 ? 2 : 5);
   };
 
   // Gera o QR Code/copia-e-cola da entrada ao entrar na etapa 5 (ou se o
@@ -1616,158 +1626,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
             />
           )}
           {!pedidoEnviado && step === 1 && (
-            <div className="space-y-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                  {gruposPorVenda.length > 1
-                    ? `${gruposPorVenda.length} vendas em aberto · ${titulosDaLoja.length} parcelas`
-                    : `Parcelas em aberto (${titulosDaLoja.length})`}
-                </span>
-                {titulosDaLoja.length > 1 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setSelecionados(
-                        selecionados.size === titulosDaLoja.length
-                          ? new Set()
-                          : new Set(titulosDaLoja.map((t) => t.collectionId)),
-                      )
-                    }
-                    className="text-xs font-semibold text-indigo-600 hover:text-indigo-800"
-                  >
-                    {selecionados.size === titulosDaLoja.length
-                      ? "Desmarcar todos"
-                      : "Marcar todos"}
-                  </button>
-                )}
-              </div>
-              {lojasDoCliente.length > 1 && (
-                <div className="space-y-1.5">
-                  <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                    Este cliente deve em {lojasDoCliente.length} lojas. O acordo é
-                    feito por loja, cada uma com o seu Pix.
-                  </p>
-                  <div className="flex flex-wrap gap-1.5">
-                    {lojasDoCliente.map((l) => (
-                      <button
-                        key={l.loja}
-                        type="button"
-                        onClick={() => trocarLojaAcordo(l.loja)}
-                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition-colors ${
-                          lojaAcordo === l.loja
-                            ? "bg-indigo-600 border-indigo-600 text-white"
-                            : "bg-white dark:bg-dark-bg-secondary border-gray-200 dark:border-dark-border text-gray-600 dark:text-dark-text-secondary hover:border-indigo-300"
-                        }`}
-                      >
-                        {l.loja ? nomeCurtoLoja(l.loja) : "Sem loja"} ·{" "}
-                        {formatCurrency(l.saldo)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              {gruposPorVenda.length > 1 && (
-                <p className="flex items-start gap-2 rounded-xl bg-indigo-50 px-3 py-2 text-xs text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200">
-                  <Layers className="mt-0.5 h-4 w-4 shrink-0" />
-                  <span>
-                    O acordo pode ser de <strong>uma venda só</strong>: toque
-                    na venda para tirar ou pôr ela inteira.
-                  </span>
-                </p>
-              )}
-              {/* Lista no padrao do Receber pagamento (03/12): altura fixa,
-                  linhas baixas, selecao em circulo. O saldo marcado fica no
-                  rodape ("N titulos · R$"). */}
-              {titulosDaLoja.length === 0 ? (
-                <p className="rounded-xl border border-gray-200 p-3 text-sm text-gray-400 dark:border-dark-border">
-                  Este cliente não tem título em aberto.
-                </p>
-              ) : (
-                <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
-                  <ListaRolavel className="max-h-[38vh] md:max-h-[18rem]">
-                    {gruposPorVenda.map((grupo) => {
-                      const nMarcadas = grupo.titulos.filter((t) =>
-                        selecionados.has(t.collectionId),
-                      ).length;
-                      const toda = nMarcadas === grupo.titulos.length;
-                      return (
-                      <React.Fragment key={grupo.saleNumber}>
-                        {/* Cabecalho da venda (17/12): nome, quantas parcelas
-                            e Vencido x A vencer; o circulo marca a venda
-                            inteira. Fica preso no topo ao rolar. */}
-                        <li
-                          onClick={() => toggleVenda(grupo.titulos)}
-                          className="sticky top-0 z-[1] flex cursor-pointer items-center gap-3 border-b border-t-2 border-b-gray-200 border-t-indigo-200 bg-indigo-50 px-3 py-2 first:border-t-0 dark:border-b-dark-border dark:border-t-indigo-800 dark:bg-indigo-950"
-                        >
-                          <MarcaSelecao
-                            marcado={toda}
-                            parcial={nMarcadas > 0 && !toda}
-                            onChange={() => toggleVenda(grupo.titulos)}
-                            titulo={toda ? "Tirar a venda do acordo" : "Pôr a venda inteira no acordo"}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-bold text-gray-900 dark:text-dark-text">
-                              {grupo.saleLabel}
-                            </span>
-                            <span className="block truncate text-xs text-gray-500 dark:text-dark-text-secondary">
-                              {grupo.saleTipo ? `${grupo.saleTipo} · ` : ""}
-                              {nMarcadas === grupo.titulos.length
-                                ? `${grupo.titulos.length} ${grupo.titulos.length === 1 ? "parcela" : "parcelas"}`
-                                : `${nMarcadas} de ${grupo.titulos.length} parcelas no acordo`}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-right">
-                            <SaldoAberto saldo={grupo} variante="linhas" />
-                          </span>
-                        </li>
-                        {grupo.titulos.map((t) => {
-                          const marcado = selecionados.has(t.collectionId);
-                          return (
-                            <li
-                              key={t.collectionId}
-                              onClick={() => toggleTitulo(t.collectionId)}
-                              className={`flex cursor-pointer items-center gap-3 border-b border-l-4 border-gray-100 border-l-indigo-100 py-2 pl-5 pr-3 text-sm last:border-b-0 transition-colors dark:border-dark-border dark:border-l-indigo-900 ${
-                                marcado
-                                  ? "bg-indigo-50/60 dark:bg-indigo-900/20"
-                                  : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-                              }`}
-                            >
-                              <MarcaSelecao
-                                marcado={marcado}
-                                onChange={() => toggleTitulo(t.collectionId)}
-                              />
-                              <span className="min-w-0 flex-1">
-                                <span
-                                  className={`block ${t.vencido ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
-                                >
-                                  venc. {formatDate(t.vencimento)}
-                                  {!t.vencido && (
-                                    <span className="ml-1.5 rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-bold text-blue-600">
-                                      a vencer
-                                    </span>
-                                  )}
-                                </span>
-                                {/* 17/12: parcela da venda; antes "Título" +
-                                    id interno, que o cobrador nao acha no ERP. */}
-                                {t.parcela && (
-                                  <span className="block truncate text-xs text-gray-400">
-                                    Parcela {t.parcela}
-                                  </span>
-                                )}
-                              </span>
-                              <span className="shrink-0 font-semibold tabular-nums text-gray-900 dark:text-dark-text">
-                                {formatCurrency(t.saldo)}
-                              </span>
-                            </li>
-                          );
-                        })}
-                      </React.Fragment>
-                      );
-                    })}
-                  </ListaRolavel>
-                </div>
-              )}
-            </div>
+            <EscolhaTitulosAcordo
+              lojas={lojasDoCliente}
+              loja={lojaAcordo}
+              onTrocarLoja={trocarLojaAcordo}
+              titulos={titulosDaLoja}
+              vendas={gruposPorVenda}
+              selecionados={selecionados}
+              onSelecionar={setSelecionados}
+            />
           )}
 
           {!pedidoEnviado && step === 2 && (
@@ -2055,26 +1922,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     Sai do total antes de dividir: as parcelas já vêm reduzidas.
                   </p>
                 )}
-                {podeEscolherDataEntrada && (
-                  <div className="mt-3">
-                    <div className="mb-1 text-xs font-semibold text-gray-700 dark:text-dark-text">
-                      Cliente pagou em
-                    </div>
-                    <SeletorData
-                      campo
-                      valor={dataEntrada}
-                      min={primeiraDataDePagamento(hoje)}
-                      max={hoje}
-                      titulo={`Dia em que o cliente pagou (até ${DIAS_RETROATIVOS_PAGAMENTO} dias atrás)`}
-                      ariaLabel="Dia em que o cliente pagou a entrada"
-                      onChange={(d) => {
-                        if (!d || d === dataEntrada) return;
-                        setDataEntradaEscolhida(d);
-                        setEntradaConfirmada(false);
-                      }}
-                    />
+                <div className="mt-3">
+                  <div className="mb-1 text-xs font-semibold text-gray-700 dark:text-dark-text">
+                    Cliente pagou em
                   </div>
-                )}
+                  {campoDataEntrada}
+                </div>
               </div>
 
               {/* Datas + parcelas (editar a mao continua possivel) */}
@@ -2144,7 +1997,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       key={p.valor}
                       type="button"
                       onClick={() => escolherPeriodicidade(p.valor)}
-                      className={`rounded-lg py-2.5 text-sm font-medium transition-colors ${
+                      className={`rounded-lg py-2.5 md:py-2 text-sm font-medium transition-colors ${
                         periodicidade === p.valor
                           ? "bg-white dark:bg-dark-bg-secondary text-gray-900 dark:text-dark-text shadow-sm"
                           : "text-gray-600 dark:text-dark-text-secondary"
@@ -2159,14 +2012,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     cobradores (21/12/2026). */}
                 {(
                   <div className="mt-2">
-                    <div className="flex items-baseline justify-between gap-2">
-                      <label
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex min-w-0 flex-col items-start">
+                        <label
                         htmlFor="acordo-parcela-fixa"
                         className="text-xs font-semibold text-gray-700 dark:text-dark-text"
                       >
                         Valor de cada parcela (R$)
                       </label>
-                      {parcelaFixaInput && (
+                        {parcelaFixaInput && (
                         <button
                           type="button"
                           onClick={() => setParcelaFixaInput("")}
@@ -2174,9 +2028,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                         >
                           voltar aos planos
                         </button>
-                      )}
-                    </div>
-                    <div className="relative mt-1">
+                        )}
+                      </div>
+                      <div className="relative w-40 shrink-0">
                       <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
                         R$
                       </span>
@@ -2185,11 +2039,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                         type="text"
                         inputMode="decimal"
                         autoComplete="off"
-                        placeholder="opcional: ex. 500"
+                        placeholder="opcional"
                         value={parcelaFixaInput}
                         onChange={(e) => setParcelaFixaInput(e.target.value)}
-                        className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums outline-none focus:ring-2 focus:ring-indigo-200 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                        className="w-full pl-10 pr-3 py-2 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums outline-none focus:ring-2 focus:ring-indigo-200 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                       />
+                    </div>
                     </div>
                     {parcelaFixaExcede && (
                       <p className="mt-1 text-xs text-red-600">
@@ -2229,7 +2084,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                 <div className="mt-2 rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
                   {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
                       divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[11.5rem]">
                     {planos.map((pl) => {
                       const on = pl.n === numeroParcelas;
                       return (
@@ -2239,7 +2094,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                             type="button"
                             onClick={() => setNumeroParcelas(pl.n)}
                             aria-pressed={on}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 md:py-2 text-left text-sm transition-colors ${
                               on
                                 ? "bg-indigo-50 dark:bg-indigo-900/20"
                                 : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
@@ -2951,6 +2806,24 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       Seleção mudou — parcelas recalculadas, revise os valores.
                     </p>
                   )}
+                  {/* A entrada aparece junto (22/12, usuario); o valor dela
+                      se muda no campo da etapa. */}
+                  <div className="flex items-center gap-2 rounded-xl border border-indigo-100 bg-indigo-50 px-3 py-2 dark:border-indigo-900 dark:bg-dark-bg">
+                    <div className="w-[9.25rem] shrink-0">
+                      <div className="text-xs font-semibold text-gray-600 dark:text-dark-text-secondary">
+                        Entrada (Pix)
+                      </div>
+                      <div className="font-semibold tabular-nums text-gray-900 dark:text-dark-text">
+                        {formatCurrency(valorEntrada)}
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="mb-0.5 text-xs text-gray-600 dark:text-dark-text-secondary">
+                        Cliente pagou em
+                      </div>
+                      {campoDataEntrada}
+                    </div>
+                  </div>
                   <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
                     <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[45vh] md:max-h-[20rem]">
                       {demaisIndices.map((realIndex, posicao) => {
@@ -3045,54 +2918,24 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       </div>
 
       {aVencerPendentes.length > 0 && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-[110]">
-          <div className="bg-white dark:bg-dark-bg rounded-2xl w-full max-w-md shadow-2xl p-6 space-y-4 border border-gray-200 dark:border-dark-border">
-            <div className="flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-amber-500 shrink-0 mt-0.5" />
-              <div>
-                <h4 className="font-bold text-gray-900 dark:text-dark-text">
-                  Incluir títulos que ainda não venceram?
-                </h4>
-                <p className="text-sm text-gray-500 dark:text-dark-text-secondary mt-1">
-                  Este cliente tem {aVencerPendentes.length} título
-                  {aVencerPendentes.length > 1 ? "s" : ""} que ainda não{" "}
-                  {aVencerPendentes.length > 1
-                    ? "estão vencidos"
-                    : "está vencido"}{" "}
-                  e {aVencerPendentes.length > 1 ? "serão" : "será"} incluído
-                  {aVencerPendentes.length > 1 ? "s" : ""} neste acordo:
-                </p>
-              </div>
-            </div>
-            <ul className="text-sm space-y-1 max-h-32 overflow-y-auto minimal-scrollbar pl-8">
-              {aVencerPendentes.map((t) => (
-                <li
-                  key={t.collectionId}
-                  className="text-gray-600 dark:text-dark-text-secondary"
-                >
-                  Título {t.collectionId} — venc. {formatDate(t.vencimento)} —{" "}
-                  {formatCurrency(t.saldo)}
-                </li>
-              ))}
-            </ul>
-            <div className="flex gap-3 pt-1">
-              <button
-                type="button"
-                onClick={() => setAVencerPendentes([])}
-                className="flex-1 px-4 py-2.5 border border-gray-200 text-gray-600 font-bold rounded-xl hover:bg-gray-50 transition-all dark:border-dark-border dark:text-dark-text-secondary"
-              >
-                Revisar seleção
-              </button>
-              <button
-                type="button"
-                onClick={confirmarComAVencer}
-                className="flex-1 px-4 py-2.5 bg-indigo-600 text-white font-bold rounded-xl hover:bg-indigo-700 transition-all"
-              >
-                Confirmar e continuar
-              </button>
-            </div>
-          </div>
-        </div>
+        <AvisoTitulosAVencer
+          aVencer={aVencerPendentes}
+          temVencido={temVencidoSelecionado}
+          onRevisar={() => {
+            setAVencerPendentes([]);
+            setStep(1);
+          }}
+          onSoVencidos={() => {
+            const fora = new Set(aVencerPendentes.map((t) => t.collectionId));
+            setSelecionados(
+              new Set([...selecionados].filter((id) => !fora.has(id))),
+            );
+            setAVencerPendentes([]);
+            // O total mudou: depois da etapa 1, volta para rever as parcelas.
+            setStep(step === 1 ? 2 : 3);
+          }}
+          onIncluir={confirmarComAVencer}
+        />
       )}
     </div>
   );

@@ -5,14 +5,14 @@ import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
   CalendarDays,
   Calculator,
-  ChevronDown,
   ChevronRight,
   Handshake,
+  Pencil,
   X,
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
-import { MarcaSelecao } from "../common/KitListaGestor";
-import { SaldoAberto } from "../common/SaldoAberto";
+import EscolhaTitulosAcordo from "./EscolhaTitulosAcordo";
+import AvisoTitulosAVencer from "./AvisoTitulosAVencer";
 import AvisoOutroAcordo from "./AvisoOutroAcordo";
 import { useAcordosAtivosDoCliente } from "../../hooks/useAcordosAtivosDoCliente";
 import { useAuth } from "../../contexts/AuthContext";
@@ -23,7 +23,6 @@ import {
   formatCurrency,
   formatDate,
 } from "../../utils/formatters";
-import { nomeCurtoLoja } from "../../config/lojas";
 import {
   dataDaParcela,
   descontoMaximoDoPerfil,
@@ -323,14 +322,27 @@ const SimularAcordoModal: React.FC<{
   // Acordo por venda (17/12): com mais de uma venda a lista ja abre, cada
   // venda em bloco proprio com o circulo que marca a venda inteira.
   const vendas = useMemo(() => vendasDosTitulos(titulosDaLoja), [titulosDaLoja]);
-  const [titulosAbertos, setTitulosAbertos] = useState(() => vendas.length > 1);
-  const alternarVenda = (ids: number[]) =>
-    setSelecionados((prev) => {
-      const n = new Set(prev);
-      const toda = ids.every((id) => n.has(id));
-      ids.forEach((id) => (toda ? n.delete(id) : n.add(id)));
-      return n;
-    });
+  // Duas etapas (22/12, usuario): 1 = titulos (a mesma do acordo), 2 = a
+  // proposta. A pergunta dos titulos a vencer sai ao passar da 1.
+  const [etapa, setEtapa] = useState<1 | 2>(1);
+  const corpoRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    corpoRef.current?.scrollTo({ top: 0 });
+  }, [etapa]);
+  const [aVencerAberto, setAVencerAberto] = useState(false);
+  const [aVencerConfirmados, setAVencerConfirmados] = useState<Set<number>>(
+    () => new Set(),
+  );
+  const marcados = titulosDaLoja.filter((t) => selecionados.has(t.collectionId));
+  const aVencerMarcados = marcados.filter((t) => !t.vencido);
+  const continuar = () => {
+    if (marcados.length === 0) return;
+    if (aVencerMarcados.some((t) => !aVencerConfirmados.has(t.collectionId))) {
+      setAVencerAberto(true);
+      return;
+    }
+    setEtapa(2);
+  };
   const vendasMarcadas = vendas.filter((v) =>
     v.titulos.some((t) => selecionados.has(t.collectionId)),
   ).length;
@@ -424,17 +436,14 @@ const SimularAcordoModal: React.FC<{
     onFecharAcordo({
       loja,
       titulos: Array.from(selecionados),
+      aVencerConfirmados: Array.from(aVencerConfirmados),
       descontoPercentual: desconto,
       descontoBase,
       periodicidade,
       // Tudo escolhido aqui: o Fazer acordo abre na forma de pagamento. Acima
       // do maximo, abre na etapa do desconto, onde se pede a liberacao.
-      // Interno (usuario, 01/12): segue o fluxo antigo inteiro (etapa 1 em
-      // diante, ja preenchido) -- confere titulos, multa/juros e entrada.
+      // Sem isso, o acordo abre nas parcelas, ja preenchido (22/12, usuario).
       pedirLiberacao: descontoExcede,
-      // Prazo acima do limite (21/12/2026): abre nas parcelas, onde se pede
-      // o prazo ao gestor.
-      pedirPrazo: !descontoExcede && prazoExcede,
       parcelaFixa: parcelaFixa > 0 ? parcelaFixa : undefined,
       parcelas: cronograma.map((p) => ({
         numero: p.numero,
@@ -459,7 +468,7 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`relative w-full max-w-6xl h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`relative w-full ${etapa === 1 ? "max-w-4xl" : "max-w-6xl"} h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}
@@ -486,14 +495,47 @@ const SimularAcordoModal: React.FC<{
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-6 md:items-start space-y-5 md:space-y-0">
-          {/* Coluna 1 (no computador): total, desconto e entrada */}
+        <div className="flex items-center gap-1.5 px-4 pt-4 md:px-6">
+          {(["Títulos", "Proposta"] as const).map((nome, i) => (
+            <React.Fragment key={nome}>
+              {i > 0 && <span className="h-px flex-1 bg-gray-200 dark:bg-dark-border" />}
+              <span
+                aria-current={etapa === i + 1 ? "step" : undefined}
+                className={`flex shrink-0 items-center gap-1 text-[11px] font-bold ${etapa === i + 1 ? "text-amber-700 dark:text-amber-300" : "text-gray-500 dark:text-dark-text-secondary"}`}
+              >
+                <span
+                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${etapa === i + 1 ? "bg-amber-600 text-white" : "bg-gray-100 dark:bg-dark-bg-tertiary"}`}
+                >
+                  {i + 1}
+                </span>
+                {nome}
+              </span>
+            </React.Fragment>
+          ))}
+        </div>
+
+        {etapa === 1 && (
+          <div className="flex-1 space-y-4 overflow-y-auto minimal-scrollbar px-4 py-4 md:px-6">
+            <AvisoOutroAcordo
+              quantidade={outrosAcordos.acordos.length}
+              vendas={outrosAcordos.vendasEmAcordo}
+            />
+            <EscolhaTitulosAcordo
+              lojas={lojas}
+              loja={loja}
+              onTrocarLoja={trocarLoja}
+              titulos={titulosDaLoja}
+              vendas={vendas}
+              selecionados={selecionados}
+              onSelecionar={setSelecionados}
+            />
+          </div>
+        )}
+        {etapa === 2 && (
+        <div ref={corpoRef} className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-6 md:items-start space-y-5 md:space-y-0">
+          {/* Coluna 1 (no computador): total, desconto, entrada e datas */}
           <div className="space-y-5">
-          <AvisoOutroAcordo
-            quantidade={outrosAcordos.acordos.length}
-            vendas={outrosAcordos.vendasEmAcordo}
-          />
-          {/* Total + titulos (recolhidos: quase sempre vao todos) */}
+          {/* Total; os titulos se escolhem na etapa 1 */}
           <div>
             <div className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
               Total do acordo
@@ -503,8 +545,9 @@ const SimularAcordoModal: React.FC<{
             </div>
             <button
               type="button"
-              onClick={() => setTitulosAbertos((v) => !v)}
-              className="mt-1 inline-flex items-center gap-1 text-xs text-gray-600 dark:text-dark-text-secondary"
+              onClick={() => setEtapa(1)}
+              title="Voltar à escolha dos títulos"
+              className="mt-1 inline-flex items-center gap-1 text-left text-xs text-gray-600 dark:text-dark-text-secondary"
             >
               {vendas.length > 1 && `${vendasMarcadas} de ${vendas.length} vendas · `}
               {selecionados.size} {selecionados.size === 1 ? "parcela" : "parcelas"} ·{" "}
@@ -519,118 +562,8 @@ const SimularAcordoModal: React.FC<{
                   {" "}+ {formatCurrency(acrescimoTotal)} do parcelamento
                 </span>
               )}
-              <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${titulosAbertos ? "rotate-180" : ""}`}
-              />
+              <Pencil className="h-3 w-3 shrink-0" />
             </button>
-            {lojas.length > 1 && (
-              <select
-                value={loja}
-                onChange={(e) => trocarLoja(e.target.value)}
-                aria-label="Loja (um acordo por loja)"
-                className={`${inputClass} mt-2`}
-              >
-                {lojas.map((l) => (
-                  <option key={l.loja} value={l.loja}>
-                    Loja {nomeCurtoLoja(l.loja) || "sem nome"} · {formatCurrency(l.saldo)}
-                  </option>
-                ))}
-              </select>
-            )}
-            {titulosAbertos && (
-              <div className="mt-2 space-y-2">
-                {vendas.length > 1 && (
-                  <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                    O acordo pode ser de uma venda só: toque na venda para tirar ou pôr ela inteira.
-                  </p>
-                )}
-                <div className="max-h-64 overflow-y-auto minimal-scrollbar rounded-lg border border-gray-200 dark:border-dark-border">
-                  {vendas.map((v) => {
-                    const ids = v.titulos.map((t) => t.collectionId);
-                    const n = ids.filter((id) => selecionados.has(id)).length;
-                    const toda = n === ids.length;
-                    return (
-                      <div key={v.saleNumber}>
-                        <div
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => alternarVenda(ids)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              alternarVenda(ids);
-                            }
-                          }}
-                          className="sticky top-0 z-[1] flex cursor-pointer items-center gap-2 border-b border-gray-200 bg-indigo-50 px-3 py-2 dark:border-dark-border dark:bg-indigo-950"
-                        >
-                          <MarcaSelecao
-                            marcado={toda}
-                            parcial={n > 0 && !toda}
-                            onChange={() => alternarVenda(ids)}
-                            titulo={toda ? "Tirar a venda do acordo" : "Pôr a venda inteira no acordo"}
-                          />
-                          <span className="min-w-0 flex-1">
-                            <span className="block text-sm font-bold text-gray-900 dark:text-dark-text">
-                              {v.saleLabel}
-                            </span>
-                            <span className="block truncate text-xs text-gray-500 dark:text-dark-text-secondary">
-                              {v.saleTipo ? `${v.saleTipo} · ` : ""}
-                              {toda
-                                ? `${ids.length} ${ids.length === 1 ? "parcela" : "parcelas"}`
-                                : `${n} de ${ids.length} parcelas no acordo`}
-                            </span>
-                          </span>
-                          <span className="shrink-0 text-right">
-                            <SaldoAberto saldo={v} variante="linhas" />
-                          </span>
-                        </div>
-                        {v.titulos.map((t) => {
-                          const on = selecionados.has(t.collectionId);
-                          return (
-                            <div
-                              key={t.collectionId}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() =>
-                                setSelecionados((prev) => {
-                                  const n2 = new Set(prev);
-                                  if (n2.has(t.collectionId)) n2.delete(t.collectionId);
-                                  else n2.add(t.collectionId);
-                                  return n2;
-                                })
-                              }
-                              className="flex w-full cursor-pointer items-center gap-2 border-b border-l-4 border-gray-100 border-l-indigo-100 py-2 pl-5 pr-3 text-left text-sm last:border-b-0 dark:border-dark-border dark:border-l-indigo-900"
-                            >
-                              <MarcaSelecao
-                                marcado={on}
-                                onChange={() =>
-                                  setSelecionados((prev) => {
-                                    const n2 = new Set(prev);
-                                    if (n2.has(t.collectionId)) n2.delete(t.collectionId);
-                                    else n2.add(t.collectionId);
-                                    return n2;
-                                  })
-                                }
-                              />
-                              <span className="min-w-0 flex-1 truncate text-gray-700 dark:text-dark-text">
-                                {t.parcela ? `Parcela ${t.parcela} · ` : ""}
-                                {t.vencimento ? formatDate(t.vencimento) : "sem venc."}
-                                {t.vencido && (
-                                  <span className="ml-1 text-red-600">({t.diasAtraso} d)</span>
-                                )}
-                              </span>
-                              <span className="tabular-nums text-gray-900 dark:text-dark-text">
-                                {formatCurrency(t.saldo)}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
           </div>
 
           {/* Desconto: botoes + "Outro" */}
@@ -736,9 +669,54 @@ const SimularAcordoModal: React.FC<{
             )}
           </div>
 
+          {/* Datas (01/12): um cartao so -- 1a e ultima parcela; tocar na
+              data abre o calendario; o cronograma abre embaixo. */}
+          {conta.total > 0 && (
+            <div className="rounded-xl border border-gray-200 dark:border-dark-border">
+              <div className="flex items-center gap-3 px-3 py-2.5">
+                <CalendarDays className="h-5 w-5 shrink-0 text-gray-400" />
+                <div className="flex-1 text-sm">
+                  <div className="text-gray-500 dark:text-dark-text-secondary">
+                    1ª parcela
+                  </div>
+                  {demais.length > 1 && (
+                    <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
+                      última em{" "}
+                      <span className="font-medium text-gray-700 dark:text-dark-text">
+                        {formatDate(demais[demais.length - 1].data)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+                <SeletorData
+                  valor={primeiraData}
+                  min={hoje}
+                  titulo="Data da 1ª parcela"
+                  ariaLabel="Mudar a data da 1ª parcela"
+                  destaques={demais.map((p) => p.data)}
+                  onChange={(d) => {
+                    setPrimeiraData(d);
+                    setDataEditada(true);
+                  }}
+                />
+              </div>
+              {cronograma.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setVerDatas(true)}
+                    className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-blue-600"
+                  >
+                    {`Ver as ${demais.length} datas`}
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
           </div>
 
-          {/* Coluna 2 (no computador): como paga, planos e datas */}
+          {/* Coluna 2 (no computador): como paga, planos */}
           <div className="space-y-5">
           {/* Frequencia + planos */}
           <div>
@@ -751,7 +729,7 @@ const SimularAcordoModal: React.FC<{
                   key={p.valor}
                   type="button"
                   onClick={() => escolherPeriodicidade(p.valor)}
-                  className={`rounded-lg py-2.5 text-sm font-medium transition-colors ${
+                  className={`rounded-lg py-2.5 md:py-2 text-sm font-medium transition-colors ${
                     periodicidade === p.valor
                       ? "bg-white dark:bg-dark-bg-secondary text-gray-900 dark:text-dark-text shadow-sm"
                       : "text-gray-600 dark:text-dark-text-secondary"
@@ -766,14 +744,15 @@ const SimularAcordoModal: React.FC<{
                 acordo -- todas iguais, a ultima com o que sobra. */}
             {conta.total > 0 && (
               <div className="mt-2">
-                <div className="flex items-baseline justify-between gap-2">
-                  <label
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-col items-start">
+                    <label
                     htmlFor="simular-parcela-fixa"
                     className="text-xs font-semibold text-gray-700 dark:text-dark-text"
                   >
                     Valor de cada parcela (R$)
                   </label>
-                  {parcelaFixaInput && (
+                    {parcelaFixaInput && (
                     <button
                       type="button"
                       onClick={() => setParcelaFixaInput("")}
@@ -781,9 +760,9 @@ const SimularAcordoModal: React.FC<{
                     >
                       voltar aos planos
                     </button>
-                  )}
-                </div>
-                <div className="relative mt-1">
+                    )}
+                  </div>
+                  <div className="relative w-40 shrink-0">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
                     R$
                   </span>
@@ -792,11 +771,12 @@ const SimularAcordoModal: React.FC<{
                     type="text"
                     inputMode="decimal"
                     autoComplete="off"
-                    placeholder="opcional: ex. 113"
+                    placeholder="opcional"
                     value={parcelaFixaInput}
                     onChange={(e) => setParcelaFixaInput(e.target.value)}
-                    className={`${inputClass} pl-10 py-2.5 text-base font-semibold tabular-nums`}
+                    className={`${inputClass} pl-10 py-2 text-base font-semibold tabular-nums`}
                   />
+                </div>
                 </div>
                 {parcelaFixaExcede && (
                   <p className="mt-1 text-xs text-red-600">
@@ -839,7 +819,7 @@ const SimularAcordoModal: React.FC<{
                 <div className="rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
                   {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
                       divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[11.5rem]">
                     {planos.map((pl) => {
                       const on = pl.n === nParcelas;
                       return (
@@ -849,7 +829,7 @@ const SimularAcordoModal: React.FC<{
                             type="button"
                             onClick={() => setNParcelas(pl.n)}
                             aria-pressed={on}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 text-left text-sm transition-colors ${
+                            className={`w-full flex items-center gap-3 px-3 py-2.5 md:py-2 text-left text-sm transition-colors ${
                               on
                                 ? "bg-amber-50 dark:bg-amber-900/20"
                                 : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
@@ -909,53 +889,51 @@ const SimularAcordoModal: React.FC<{
             )}
           </div>
 
-          {/* Datas (01/12): um cartao so -- 1a e ultima parcela; tocar na
-              data abre o calendario; o cronograma abre embaixo. */}
-          {conta.total > 0 && (
-            <div className="rounded-xl border border-gray-200 dark:border-dark-border">
-              <div className="flex items-center gap-3 px-3 py-2.5">
-                <CalendarDays className="h-5 w-5 shrink-0 text-gray-400" />
-                <div className="flex-1 text-sm">
-                  <div className="text-gray-500 dark:text-dark-text-secondary">
-                    1ª parcela
-                  </div>
-                  {demais.length > 1 && (
-                    <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                      última em{" "}
-                      <span className="font-medium text-gray-700 dark:text-dark-text">
-                        {formatDate(demais[demais.length - 1].data)}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                <SeletorData
-                  valor={primeiraData}
-                  min={hoje}
-                  titulo="Data da 1ª parcela"
-                  ariaLabel="Mudar a data da 1ª parcela"
-                  destaques={demais.map((p) => p.data)}
-                  onChange={(d) => {
-                    setPrimeiraData(d);
-                    setDataEditada(true);
-                  }}
-                />
-              </div>
-              {cronograma.length > 0 && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setVerDatas(true)}
-                    className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-blue-600"
-                  >
-                    {`Ver as ${demais.length} datas`}
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </>
-              )}
-            </div>
-          )}
           </div>
         </div>
+        )}
+        {etapa === 1 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-gray-200 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5 dark:border-dark-border md:px-6 md:py-3">
+            <div className="text-sm text-gray-800 dark:text-dark-text">
+              {vendas.length > 1 && `${vendasMarcadas} de ${vendas.length} vendas · `}
+              {marcados.length} {marcados.length === 1 ? "parcela" : "parcelas"} ·{" "}
+              <strong className="tabular-nums">{formatCurrency(conta.saldo)}</strong>
+              {aVencerMarcados.length > 0 && (
+                <span className="text-gray-500 dark:text-dark-text-secondary">
+                  {" "}({aVencerMarcados.length} a vencer)
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={continuar}
+              disabled={marcados.length === 0}
+              className="h-12 w-full rounded-xl bg-amber-600 text-base font-semibold text-white hover:bg-amber-700 disabled:opacity-40 sm:w-auto sm:px-12"
+            >
+              Continuar
+            </button>
+          </div>
+        )}
+        {aVencerAberto && (
+          <AvisoTitulosAVencer
+            aVencer={aVencerMarcados}
+            temVencido={marcados.length > aVencerMarcados.length}
+            onRevisar={() => setAVencerAberto(false)}
+            onSoVencidos={() => {
+              setSelecionados(
+                new Set(marcados.filter((t) => t.vencido).map((t) => t.collectionId)),
+              );
+              setAVencerAberto(false);
+              setEtapa(2);
+            }}
+            onIncluir={() => {
+              setAVencerConfirmados(new Set(aVencerMarcados.map((t) => t.collectionId)));
+              setAVencerAberto(false);
+              setEtapa(2);
+            }}
+          />
+        )}
+        {etapa === 2 && (
         <>
             {/* Rodape fixo: o resultado junto do botao */}
             <div className="border-t border-gray-200 dark:border-dark-border px-4 md:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:py-3 md:flex md:items-center md:justify-between md:gap-4">
@@ -985,6 +963,13 @@ const SimularAcordoModal: React.FC<{
                 )}
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEtapa(1)}
+                  className="h-12 shrink-0 rounded-xl border border-gray-200 px-4 text-base font-semibold text-gray-700 hover:bg-gray-50 dark:border-dark-border dark:text-dark-text dark:hover:bg-dark-bg-tertiary"
+                >
+                  Voltar
+                </button>
                 {/* Padrao PDF (07/12): baixar + WhatsApp com PDF e texto. */}
                 <BaixarPdf
                   aparencia="quadrado"
@@ -1065,6 +1050,7 @@ const SimularAcordoModal: React.FC<{
           </JanelaSobreModal>
         )}
         </>
+        )}
       </div>
     </div>
   );
