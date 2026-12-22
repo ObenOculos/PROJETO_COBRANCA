@@ -49,7 +49,8 @@ parágrafo no card**: vai no ícone (i) do canto (`info` do `CardSimples`), em
 - Card de largura toda (faixa): número à esquerda (`lg:w-56`) e o visual à
   direita (`lg:flex-1`). Em espaço estreito (card de cada cobrador/loja) use
   `faixaEmpilhada`.
-- Métricas: 2 colunas no card normal (3 lado a lado corta rótulo); 4 só em
+- Métricas: 3 colunas sempre que der (gestor, 22/12), com o rótulo quebrando em
+  2 linhas; 4 métricas = 2 × 2; 4 lado a lado só em
   card da largura toda.
 
 ## Componentes para reutilizar (`components/dashboard/ResumoEmpresa.tsx`)

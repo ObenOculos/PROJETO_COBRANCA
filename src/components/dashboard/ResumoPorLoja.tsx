@@ -448,6 +448,7 @@ const ResumoPorLoja: React.FC<{
                     r={l.r}
                     registradoCarregando={registradoCarregando}
                     onComparar={() => setComparando(l.loja)}
+                    rotuloComparar="comparar meses"
                     onClientes={(qual) => setClientesDe({ loja: l.loja, qual })}
                   />
                   <div className="sm:col-span-2">

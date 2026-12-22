@@ -190,12 +190,15 @@ export const CardSimples: React.FC<{
   // assunto fica so no icone e na borda do topo); 2o a barra/partes; 3o as
   // metricas secundarias, em texto sem caixa (cor so quando e alerta);
   // 4o os links. Antes tudo tinha caixa, borda e cor e disputava atencao.
-  // 2 colunas no card normal (3 lado a lado cortava o rotulo); 4 so no
+  // 3 colunas sempre que der (22/12), 2 se o card e estreito (cortava o valor); com 4 metricas, 2 x 2 (nao sobra uma
+  // sozinha). O rotulo quebra em 2 linhas em vez de cortar. 4 lado a lado so no
   // card da largura toda.
   const colsMetricas =
     pilulas.length >= 4 && colunas === 4
       ? "grid-cols-2 sm:grid-cols-4"
-      : "grid-cols-2";
+      : pilulas.length >= 3 && pilulas.length !== 4
+        ? "grid-cols-[repeat(auto-fill,minmax(max(5.25rem,30%),1fr))]"
+        : "grid-cols-2";
   return (
     <div
       className={`min-w-0 flex flex-col rounded-xl border border-gray-200 dark:border-dark-border border-t-4 ${t.faixa} bg-gray-100 dark:bg-dark-bg px-4 pt-3 pb-2.5`}
@@ -261,7 +264,7 @@ export const CardSimples: React.FC<{
                 >
                   {p.valor}
                 </div>
-                <div className="text-[11px] leading-tight truncate text-gray-500 dark:text-dark-text-secondary">
+                <div className="text-[11px] leading-tight text-gray-500 dark:text-dark-text-secondary">
                   {p.rotulo}
                 </div>
               </div>
@@ -967,9 +970,17 @@ export const CardRecebidoEmpresa: React.FC<{
   registradoCarregando?: boolean;
   /** Abre a comparacao com o mes anterior (22/12). */
   onComparar?: () => void;
+  /** Texto curto no card estreito (aba Por loja). */
+  rotuloComparar?: string;
   /** Abre a lista de clientes (22/12): quem pagou ou quem foi acionado. */
   onClientes?: (qual: "pagaram" | "acionados") => void;
-}> = ({ r, registradoCarregando = false, onComparar, onClientes }) => (
+}> = ({
+  r,
+  registradoCarregando = false,
+  onComparar,
+  rotuloComparar = "comparar com o mês anterior",
+  onClientes,
+}) => (
   <CardSimples
     icon={Banknote}
     titulo="Recebido"
@@ -988,7 +999,7 @@ export const CardRecebidoEmpresa: React.FC<{
     frase="entrou no período"
     acao={
       onComparar
-        ? { rotulo: "comparar com o mês anterior", onClick: onComparar }
+        ? { rotulo: rotuloComparar, onClick: onComparar }
         : undefined
     }
     pilulas={[
@@ -1043,8 +1054,7 @@ const BarraMeta: React.FC<{
   meta: number;
   eleMesmo: number;
   naLoja: number;
-  mes?: string;
-}> = ({ meta, eleMesmo, naLoja, mes }) => {
+}> = ({ meta, eleMesmo, naLoja }) => {
   const pctEle = Math.min(Math.max(eleMesmo, 0) / meta, 1) * 100;
   const pctLoja = Math.min(Math.max(naLoja, 0) / meta, 1) * 100;
   const larguraLoja = Math.max(Math.min(pctLoja, 100 - pctEle), 0);
@@ -1090,9 +1100,6 @@ const BarraMeta: React.FC<{
           <span className="text-xs text-gray-500 dark:text-dark-text-secondary">
             pago na loja
           </span>
-        </span>
-        <span className="ml-auto text-[11px] text-gray-500 dark:text-dark-text-secondary">
-          meta{mes ? ` ${mes}` : ""} {fmtValorCurto(meta)}
         </span>
       </div>
     </div>
@@ -1143,9 +1150,16 @@ export const CardDesempenho: React.FC<{
   const pct = meta && meta.meta > 0 ? (meta.recebido / meta.meta) * 100 : 0;
   const pilulas: Pilula[] = meta
     ? [
+        // 1a coluna (22/12): antes era um texto pequeno no canto da barra.
+        {
+          valor: fmtValorCurto(meta.meta),
+          rotulo: `meta ${doMes}`,
+          tom: "gray",
+          hint: `Meta ${doMes}: ${fmtValor(meta.meta)}`,
+        },
         {
           valor: loading ? "…" : `${pct.toFixed(0)}%`,
-          rotulo: pct >= 100 ? `meta ${doMes} batida!` : `da meta ${doMes}`,
+          rotulo: pct >= 100 ? "meta batida!" : "da meta",
           tom: loading
             ? "gray"
             : pct >= 100
@@ -1211,7 +1225,6 @@ export const CardDesempenho: React.FC<{
         meta={meta.meta}
         eleMesmo={meta.recebido - (meta.naLoja ?? 0)}
         naLoja={meta.naLoja ?? 0}
-        mes={mesMeta}
       />
     ) : origem && !loading && eleMesmo + origem.naLoja > 0 ? (
       <BarraPartes
