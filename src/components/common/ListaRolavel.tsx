@@ -49,7 +49,7 @@ export default function ListaRolavel({
         {children}
       </ul>
       {temMais && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-8 items-end justify-center bg-gradient-to-t from-white/90 to-transparent dark:from-dark-bg-secondary/90">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-8 items-end justify-center bg-gradient-to-t from-white/90 to-transparent dark:from-dark-bg-secondary">
           <button
             type="button"
             aria-label="Ver mais abaixo"

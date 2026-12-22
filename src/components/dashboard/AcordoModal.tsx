@@ -18,7 +18,6 @@ import {
   MessageCircle,
   Hourglass,
   Send,
-  CalendarDays,
   ChevronRight,
   AlertTriangle,
 } from "lucide-react";
@@ -831,7 +830,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   }, [maxPlanos, isGestor, numeroParcelas, restoPlanos, dataPrimeiraParcela, periodicidade, hoje, regraAcrescimo]);
   const planoMarcadoRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
-    if (step === 3) planoMarcadoRef.current?.scrollIntoView({ block: "nearest" });
+    // So a lista rola: o scrollIntoView rolava a tela toda no celular e
+    // escondia o total e a entrada (22/12).
+    const item = planoMarcadoRef.current;
+    const lista = item?.closest("ul");
+    if (step !== 3 || !item || !lista) return;
+    const i = item.getBoundingClientRect();
+    const l = lista.getBoundingClientRect();
+    if (i.top < l.top) lista.scrollTop -= l.top - i.top;
+    else if (i.bottom > l.bottom) lista.scrollTop += i.bottom - l.bottom;
   }, [step, numeroParcelas]);
 
   const vendasMarcadas = gruposPorVenda.filter((v) =>
@@ -1782,7 +1789,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </span>
                 </div>
                 <div
-                  className="mt-1.5 grid gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg-tertiary p-1"
+                  className="mt-1.5 grid gap-1 rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-border dark:bg-dark-bg-tertiary p-1"
                   style={{
                     gridTemplateColumns: `repeat(${opcoesDescontoAcordo.length + 1}, minmax(0, 1fr))`,
                   }}
@@ -1867,18 +1874,36 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
 
           {!pedidoEnviado && step === 3 && (
-            <div className="space-y-5 sm:space-y-0 sm:grid sm:grid-cols-2 sm:gap-5 sm:items-start">
-              {/* 2 colunas no computador (usuario, 01/12) */}
-              <div className="space-y-5">
-              {/* Entrada: campo grande em R$ (01/12, como na simulacao) */}
-              <div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <label
-                    htmlFor="acordo-entrada"
-                    className="text-sm font-semibold text-gray-800 dark:text-dark-text"
+            <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 md:space-y-0 md:items-start">
+              {/* Hierarquia (22/12, usuario): o total e o numero principal;
+                  embaixo, um bloco para cada assunto -- entrada, datas e
+                  como paga o resto --, com o mesmo titulo e o mesmo campo. */}
+              <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 md:col-span-2">
+                <div className="flex flex-wrap items-baseline gap-x-3">
+                  <div className="text-sm font-medium text-gray-500 dark:text-dark-text-secondary">Total do acordo</div>
+                  <div className="text-3xl font-extrabold tracking-tight tabular-nums text-gray-900 dark:text-dark-text">
+                    {formatCurrency(totalComAcrescimo)}
+                  </div>
+                </div>
+                {etapa3Alterada && (
+                  <button
+                    type="button"
+                    onClick={limparEtapa3}
+                    title="Volta entrada, frequência, data e parcelas ao padrão"
+                    className="pb-1 text-xs font-medium text-gray-500 hover:text-indigo-600 hover:underline dark:text-dark-text-secondary"
                   >
-                    {entradaOutroDia ? "Entrada (Pix)" : "Entrada hoje (Pix)"}
-                  </label>
+                    Limpar alterações
+                  </button>
+                )}
+              </div>
+              {/* 2 colunas no computador (usuario, 01/12) */}
+              <div className="space-y-4">
+              {/* Entrada: campo grande em R$ (01/12, como na simulacao) */}
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                    Entrada (Pix)
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -1891,13 +1916,19 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                           .replace(".", ","),
                       )
                     }
-                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
                   >
                     {parcelaFixa > 0 ? "igual à parcela" : "usar parte igual"}
                   </button>
                 </div>
-                <div className="relative mt-1.5">
-                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-lg text-gray-400">
+                {/* Valor e dia na mesma linha: a data e so da entrada. */}
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                <div className="min-w-0">
+                <label htmlFor="acordo-entrada" className="block text-xs font-medium text-gray-500 dark:text-dark-text-secondary">
+                  Valor
+                </label>
+                <div className="relative mt-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
                     R$
                   </span>
                   <input
@@ -1908,62 +1939,63 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                     placeholder="0,00"
                     value={valorEntradaInput}
                     onChange={(e) => setValorEntradaInput(e.target.value)}
-                    className="w-full pl-10 pr-3 py-3 rounded-xl border border-gray-200 bg-white text-xl font-semibold tabular-nums focus:ring-2 focus:ring-indigo-200 outline-none dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                    className="h-12 w-full pl-10 pr-3 rounded-xl border border-gray-200 bg-white text-lg font-semibold tabular-nums focus:ring-2 focus:ring-indigo-200 outline-none dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                   />
+                </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Cliente pagou em</div>
+                  <div className="mt-1 [&>button]:h-12 [&>button]:bg-white dark:[&>button]:bg-dark-bg-secondary max-sm:[&_span_span]:hidden">{campoDataEntrada}</div>
+                </div>
                 </div>
                 {totalNegociado > 0 &&
                 valorEntradaInput.trim() !== "" &&
-                !(valorEntrada > 0 && valorEntrada < totalNegociado) ? (
-                  <p className="mt-1 text-xs text-red-600">
+                !(valorEntrada > 0 && valorEntrada < totalNegociado) && (
+                  <p className="mt-2 text-xs text-red-600">
                     A entrada precisa ser maior que zero e menor que o total.
                   </p>
-                ) : (
-                  <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
-                    Sai do total antes de dividir: as parcelas já vêm reduzidas.
-                  </p>
                 )}
-                <div className="mt-3">
-                  <div className="mb-1 text-xs font-semibold text-gray-700 dark:text-dark-text">
-                    Cliente pagou em
-                  </div>
-                  {campoDataEntrada}
-                </div>
               </div>
 
               {/* Datas + parcelas (editar a mao continua possivel) */}
-              <div className="rounded-xl border border-gray-200 dark:border-dark-border">
-                <div className="flex items-center gap-3 px-3 py-2.5">
-                  <CalendarDays className="h-5 w-5 shrink-0 text-gray-400" />
-                  <div className="flex-1 text-sm">
-                    <div className="text-gray-500 dark:text-dark-text-secondary">
-                      1ª parcela
-                    </div>
-                    {nDemais > 1 && (
-                      <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                        última em{" "}
-                        <span className="font-medium text-gray-700 dark:text-dark-text">
-                          {formatDate(ultimaParcela?.data ?? null)}
-                        </span>
-                      </div>
-                    )}
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
+                    Datas das parcelas
                   </div>
-                  <SeletorData
-                    valor={dataPrimeiraParcela}
-                    min={hoje}
-                    titulo="Data da 1ª parcela"
-                    ariaLabel="Mudar a data da 1ª parcela"
-                    destaques={parcelas.slice(1).map((p) => p.data)}
-                    onChange={escolherPrimeiraData}
-                  />
+                  <button
+                    type="button"
+                    onClick={() => setEditarParcelas(true)}
+                    className="inline-flex items-center gap-0.5 text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
+                  >
+                    {nDemais > 1 ? `Ver e editar as ${nDemais}` : "Ver e editar"}
+                    <ChevronRight className="h-3.5 w-3.5" />
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditarParcelas(true)}
-                  className="flex w-full items-center justify-between border-t border-gray-100 dark:border-dark-border px-3 py-2.5 text-sm font-medium text-indigo-600"
-                >
-                  {`Ver e editar as ${nDemais} parcelas`}
-                  <ChevronRight className="h-4 w-4" />
-                </button>
+                <div className="mt-2 grid grid-cols-2 gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">1ª parcela em</div>
+                    <div className="mt-1 [&>button]:h-12 [&>button]:bg-white dark:[&>button]:bg-dark-bg-secondary max-sm:[&_span_span]:hidden">
+                      <SeletorData
+                        campo
+                        valor={dataPrimeiraParcela}
+                        min={hoje}
+                        titulo="Data da 1ª parcela"
+                        ariaLabel="Mudar a data da 1ª parcela"
+                        destaques={parcelas.slice(1).map((p) => p.data)}
+                        onChange={escolherPrimeiraData}
+                      />
+                    </div>
+                  </div>
+                  {nDemais > 1 && (
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary">Última em</div>
+                      <div className="mt-1 flex h-12 items-center text-sm tabular-nums text-gray-900 dark:text-dark-text">
+                        {formatDate(ultimaParcela?.data ?? null)}
+                      </div>
+                    </div>
+                  )}
+                </div>
               </div>
               {!totalBate && (
                 <p className="text-sm font-bold text-red-600">
@@ -1975,23 +2007,18 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               )}
               </div>
               {/* Como paga o resto: periodicidade + planos com rolagem */}
-              <div>
+              <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
                     Como paga o resto
                   </div>
-                  {etapa3Alterada && (
-                    <button
-                      type="button"
-                      onClick={limparEtapa3}
-                      title="Volta entrada, frequência, data e parcelas ao padrão"
-                      className="text-xs font-medium text-gray-500 hover:text-indigo-600 underline dark:text-dark-text-secondary"
-                    >
-                      Limpar alterações
-                    </button>
+                  {valorEntrada > 0 && valorEntrada < totalComAcrescimo && (
+                    <strong className="text-sm tabular-nums text-gray-900 dark:text-dark-text">
+                      {formatCurrency(totalComAcrescimo - valorEntrada)}
+                    </strong>
                   )}
                 </div>
-                <div className="mt-1.5 grid grid-cols-4 gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg-tertiary p-1">
+                <div className="mt-2 grid grid-cols-4 gap-1 rounded-xl border border-gray-200 bg-gray-100 dark:border-dark-border dark:bg-dark-bg-tertiary p-1">
                   {PERIODICIDADES.map((p) => (
                     <button
                       key={p.valor}
@@ -2016,15 +2043,15 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       <div className="flex min-w-0 flex-col items-start">
                         <label
                         htmlFor="acordo-parcela-fixa"
-                        className="text-xs font-semibold text-gray-700 dark:text-dark-text"
+                        className="text-xs font-medium text-gray-500 dark:text-dark-text-secondary"
                       >
-                        Valor de cada parcela (R$)
+                        Ou valor fixo por parcela
                       </label>
                         {parcelaFixaInput && (
                         <button
                           type="button"
                           onClick={() => setParcelaFixaInput("")}
-                          className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                          className="text-xs font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-300"
                         >
                           voltar aos planos
                         </button>
@@ -2042,7 +2069,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                         placeholder="opcional"
                         value={parcelaFixaInput}
                         onChange={(e) => setParcelaFixaInput(e.target.value)}
-                        className="w-full pl-10 pr-3 py-2 rounded-xl border border-gray-200 bg-white text-base font-semibold tabular-nums outline-none focus:ring-2 focus:ring-indigo-200 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
+                        className="w-full pl-10 pr-3 py-2 rounded-xl border border-gray-200 bg-white text-sm font-semibold placeholder:font-normal tabular-nums outline-none focus:ring-2 focus:ring-indigo-200 dark:bg-dark-bg-secondary dark:border-dark-border dark:text-dark-text"
                       />
                     </div>
                     </div>
@@ -2081,10 +2108,10 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </div>
                 ) : (
                 <>
-                <div className="mt-2 rounded-xl border border-gray-200 dark:border-dark-border overflow-hidden">
+                <div className="mt-2 rounded-xl border border-gray-200 bg-white dark:border-dark-border dark:bg-dark-bg-secondary overflow-hidden">
                   {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
                       divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[11.5rem]">
+                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[9.5rem]">
                     {planos.map((pl) => {
                       const on = pl.n === numeroParcelas;
                       return (
