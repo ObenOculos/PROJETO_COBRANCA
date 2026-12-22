@@ -1623,7 +1623,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-stretch sm:items-center justify-center sm:p-4 z-[100]">
-      <div className="relative bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col">
+      <div className="relative bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-[min(90vh,44rem)] flex flex-col">
         <div className="px-6 py-4 border-b border-gray-100 dark:border-dark-border flex items-center justify-between bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
           <div>
             <h3 className="flex flex-wrap items-center gap-2 font-bold text-gray-900 dark:text-dark-text">
@@ -2664,7 +2664,9 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           {/* Resumo nas etapas (01/12, como na simulacao). Na 2 nao: o total
               ja esta na caixa da conta, em destaque (03/12). */}
           {!pedidoEnviado && step !== 2 && (
-            <div className="flex items-center justify-between gap-3 text-sm text-gray-800 dark:text-dark-text">
+            // Altura minima = a dos botoes PDF/WhatsApp: sem eles (etapas 1 e
+            // 5) a linha encolhia e o rodape saia do lugar (22/12).
+            <div className="flex min-h-[1.75rem] items-center justify-between gap-3 text-sm text-gray-800 dark:text-dark-text">
               <div className="min-w-0">
                 {step === 1 ? (
                   <>

@@ -480,7 +480,7 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`relative w-full ${etapa === 1 ? "max-w-4xl" : "max-w-6xl"} h-[100dvh] sm:h-auto sm:max-h-[90vh] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`relative w-full ${etapa === 1 ? "max-w-4xl" : "max-w-6xl"} h-[100dvh] sm:h-[min(90vh,44rem)] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}

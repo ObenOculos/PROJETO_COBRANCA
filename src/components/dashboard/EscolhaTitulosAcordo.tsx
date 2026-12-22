@@ -119,7 +119,7 @@ const EscolhaTitulosAcordo: React.FC<{
         </p>
       ) : (
         <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
-          <ListaRolavel className="max-h-[38vh] md:max-h-[18rem]">
+          <ListaRolavel className="max-h-[38vh] md:max-h-[min(24rem,calc(90vh-20rem))]">
             {vendas.map((grupo) => {
               const nMarcadas = grupo.titulos.filter((t) =>
                 selecionados.has(t.collectionId),
