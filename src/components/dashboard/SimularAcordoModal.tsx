@@ -26,6 +26,7 @@ import {
 import { nomeCurtoLoja } from "../../config/lojas";
 import {
   dataDaParcela,
+  descontoMaximoDoPerfil,
   DESCONTOS_EXTERNO,
   opcoesDeDesconto,
   PERIODICIDADE_PLURAL,
@@ -178,7 +179,7 @@ const SimularAcordoModal: React.FC<{
   );
   const [liberado, setLiberado] = useState<number | null>(null);
   useEffect(() => {
-    if (isGestor || externo) return;
+    if (isGestor) return;
     let cancelado = false;
     buscarPedidoDescontoAcordo(client.document)
       .then((p) => {
@@ -188,20 +189,20 @@ const SimularAcordoModal: React.FC<{
     return () => {
       cancelado = true;
     };
-  }, [isGestor, externo, client.document]);
-  const descontoMax = isGestor
-    ? Number.POSITIVE_INFINITY
-    : externo
-      ? 50
-      : Math.max(acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0, liberado ?? 0);
+  }, [isGestor, client.document]);
+  const descontoMax = descontoMaximoDoPerfil({
+    gestor: isGestor,
+    externo,
+    configuracao: acordoConfiguracaoPadrao?.descontoMaximoPercentual ?? 0,
+    liberado,
+  });
   const desconto = percentualDoAcordo(Math.min(lerValor(descontoInput), 100));
   const descontoExcede = desconto > descontoMax + 0.001;
-  // Mesmo desenho para todos (01/12): botoes; quem nao e externo tem ainda
-  // "Outro" para digitar (acima do maximo = pedir liberacao ao gestor).
+  // Mesmo desenho para todos: botoes + "Outro" (externo desde 22/12) para digitar (acima do maximo = pedir liberacao ao gestor).
   const opcoesDesconto = externo ? DESCONTOS_EXTERNO : opcoesDeDesconto(descontoMax);
   const [outroAberto, setOutroAberto] = useState(false);
   const descontoNaLista = opcoesDesconto.some((d) => Math.abs(d - desconto) < 0.001);
-  const mostrarOutro = !externo && (outroAberto || !descontoNaLista);
+  const mostrarOutro = outroAberto || !descontoNaLista;
 
   const conta = useMemo(() => {
     let saldo = 0;
@@ -632,26 +633,24 @@ const SimularAcordoModal: React.FC<{
             )}
           </div>
 
-          {/* Desconto: botoes (externo: so eles; demais: + "Outro") */}
+          {/* Desconto: botoes + "Outro" */}
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-sm font-semibold text-gray-800 dark:text-dark-text">
                 Desconto na multa e juros
               </div>
-              {!externo && (
-                <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
-                  {isGestor
-                    ? "sem limite"
-                    : liberado != null && liberado >= descontoMax
-                      ? `até ${descontoMax}% (liberado pelo gestor)`
-                      : `até ${descontoMax}%`}
-                </span>
-              )}
+              <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                {isGestor
+                  ? "sem limite"
+                  : liberado != null && liberado >= descontoMax
+                    ? `até ${descontoMax}% (liberado pelo gestor)`
+                    : `até ${descontoMax}%`}
+              </span>
             </div>
             <div
               className="mt-1.5 grid gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg p-1"
               style={{
-                gridTemplateColumns: `repeat(${opcoesDesconto.length + (externo ? 0 : 1)}, minmax(0, 1fr))`,
+                gridTemplateColumns: `repeat(${opcoesDesconto.length + 1}, minmax(0, 1fr))`,
               }}
             >
               {opcoesDesconto.map((d) => (
@@ -671,19 +670,17 @@ const SimularAcordoModal: React.FC<{
                   {d === 0 ? "Sem" : `${String(d).replace(".", ",")}%`}
                 </button>
               ))}
-              {!externo && (
-                <button
-                  type="button"
-                  onClick={() => setOutroAberto(true)}
-                  className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
-                    mostrarOutro
-                      ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
-                      : "text-gray-600 dark:text-dark-text-secondary"
-                  }`}
-                >
-                  Outro
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => setOutroAberto(true)}
+                className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
+                  mostrarOutro
+                    ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
+                    : "text-gray-600 dark:text-dark-text-secondary"
+                }`}
+              >
+                Outro
+              </button>
             </div>
             {mostrarOutro && (
               <div className="relative mt-1.5">

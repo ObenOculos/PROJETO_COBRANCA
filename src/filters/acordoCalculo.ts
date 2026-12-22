@@ -26,8 +26,29 @@ export type DescontoBase = "total" | "encargos" | "fechado";
 /** Descontos em botao do cobrador externo (so em multa e juros). */
 export const DESCONTOS_EXTERNO = [0, 10, 20, 30, 40, 50];
 
+/** Ate aqui o externo da o desconto sozinho; acima, pede ao gestor como os
+ * demais perfis (22/12/2026). Espelho em SQL: criar_acordo e
+ * pedir_desconto_acordo (migration 20261222000001). */
+export const DESCONTO_LIVRE_EXTERNO = 50;
+
+/** Maximo de desconto (%) de quem faz o acordo: configuracao, a liberdade do
+ * externo ou o liberado pelo gestor para o cliente, o que for maior. */
+export const descontoMaximoDoPerfil = (p: {
+  gestor: boolean;
+  externo: boolean;
+  configuracao: number;
+  liberado: number | null;
+}): number =>
+  p.gestor
+    ? Number.POSITIVE_INFINITY
+    : Math.max(
+        p.externo ? DESCONTO_LIVRE_EXTERNO : 0,
+        p.configuracao,
+        p.liberado ?? 0,
+      );
+
 /** Botoes de desconto da simulacao (01/12, mesmo desenho para todos):
- * externo = DESCONTOS_EXTERNO; gestor (sem limite) = 0..50 de 10 em 10 +
+ * externo = DESCONTOS_EXTERNO + "outro"; gestor (sem limite) = 0..50 de 10 em 10 +
  * "outro"; demais = de 0 ate o maximo dele (configuracao ou liberacao do
  * gestor), no maximo 6 botoes, sempre terminando no proprio maximo. */
 export const opcoesDeDesconto = (maximo: number): number[] => {

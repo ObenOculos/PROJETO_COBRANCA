@@ -35,6 +35,7 @@ import {
 import { todayLocalStr } from "../../config/visitStatus";
 import {
   dataDaParcela,
+  descontoMaximoDoPerfil,
   DESCONTOS_EXTERNO,
   DescontoBase,
   dividirEmParcelas,
@@ -326,9 +327,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
     };
   }, [isGestor, client.document]);
   const percentualLiberado = liberacaoAcordoVigente(pedidoLiberacao);
-  const descontoMaximoPercentual = isGestor
-    ? Number.POSITIVE_INFINITY
-    : Math.max(descontoMaximoConfig, percentualLiberado ?? 0);
+  const descontoExterno = user?.type === "collector";
+  const descontoMaximoPercentual = descontoMaximoDoPerfil({
+    gestor: isGestor,
+    externo: descontoExterno,
+    configuracao: descontoMaximoConfig,
+    liberado: percentualLiberado,
+  });
   const pedidoLiberacaoEmAnalise = pedidoLiberacao?.decisao === null;
 
   // Prazo do acordo (21/12/2026): o limite do cobrador e a ultima parcela
@@ -476,23 +481,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   );
 
   const descontoDigitado = Number(descontoPercentual) || 0;
-  // Desconto em botoes (01/12, igual a simulacao): externo ate 50% nos
-  // encargos; demais ate o maximo (config/liberacao) + "Outro" digitado --
-  // acima do maximo aparece o pedido de liberacao, como sempre.
-  const descontoExterno = user?.type === "collector";
+  // Desconto em botoes (01/12, igual a simulacao) + "Outro" digitado --
+  // acima do maximo aparece o pedido de liberacao. O externo entrou na mesma
+  // regra em 22/12/2026 (ate 50% segue livre para ele).
   const opcoesDescontoAcordo = descontoExterno
     ? DESCONTOS_EXTERNO
     : opcoesDeDesconto(descontoMaximoPercentual);
   const [descontoOutroAberto, setDescontoOutroAberto] = useState(false);
   const descontoOutro =
-    !descontoExterno &&
-    (descontoOutroAberto ||
-      !opcoesDescontoAcordo.some((d) => Math.abs(d - descontoDigitado) < 0.001));
-  // Externo com desconto so nos encargos: ate 50% e liberdade dele (01/12).
-  const descontoExcede =
-    descontoExterno
-      ? descontoDigitado > 50.001
-      : descontoDigitado > descontoMaximoPercentual + 0.001;
+    descontoOutroAberto ||
+    !opcoesDescontoAcordo.some((d) => Math.abs(d - descontoDigitado) < 0.001);
+  const descontoExcede = descontoDigitado > descontoMaximoPercentual + 0.001;
   /** Saldo + multa + juros dos titulos marcados (sem o desconto). */
   const totalSemDesconto = useMemo(
     () =>
@@ -1883,15 +1882,13 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
                     {isGestor
                       ? "sem limite"
-                      : descontoExterno
-                        ? "até 50%"
-                        : `até ${descontoMaximoPercentual}%`}
+                      : `até ${descontoMaximoPercentual}%`}
                   </span>
                 </div>
                 <div
                   className="mt-1.5 grid gap-1 rounded-xl bg-gray-100 dark:bg-dark-bg-tertiary p-1"
                   style={{
-                    gridTemplateColumns: `repeat(${opcoesDescontoAcordo.length + (descontoExterno ? 0 : 1)}, minmax(0, 1fr))`,
+                    gridTemplateColumns: `repeat(${opcoesDescontoAcordo.length + 1}, minmax(0, 1fr))`,
                   }}
                 >
                   {opcoesDescontoAcordo.map((d) => (
@@ -1911,19 +1908,17 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                       {d === 0 ? "Sem" : `${String(d).replace(".", ",")}%`}
                     </button>
                   ))}
-                  {!descontoExterno && (
-                    <button
-                      type="button"
-                      onClick={() => setDescontoOutroAberto(true)}
-                      className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
-                        descontoOutro
-                          ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
-                          : "text-gray-600 dark:text-dark-text-secondary"
-                      }`}
-                    >
-                      Outro
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setDescontoOutroAberto(true)}
+                    className={`rounded-lg py-2.5 text-sm font-semibold transition-colors ${
+                      descontoOutro
+                        ? "bg-white dark:bg-dark-bg-secondary text-green-700 dark:text-green-400 shadow-sm"
+                        : "text-gray-600 dark:text-dark-text-secondary"
+                    }`}
+                  >
+                    Outro
+                  </button>
                 </div>
                 {descontoOutro && (
                   <div className="relative mt-1.5">
