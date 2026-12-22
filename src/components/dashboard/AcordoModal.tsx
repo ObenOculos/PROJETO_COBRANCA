@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ListaRolavel from "../common/ListaRolavel";
+import OpcoesParcelamento from "../common/OpcoesParcelamento";
+import { BarraEtapas, EtapaAtual } from "../common/EtapasModal";
 import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
 import ConfirmarDataPagamento from "../common/ConfirmarDataPagamento";
@@ -1623,8 +1625,8 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
 
   return (
     <div className="fixed inset-0 bg-black/50 flex items-stretch sm:items-center justify-center sm:p-4 z-[100]">
-      <div className="relative bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-[min(90vh,44rem)] flex flex-col">
-        <div className="px-6 py-4 border-b border-gray-100 dark:border-dark-border flex items-center justify-between bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
+      <div className="relative bg-white dark:bg-dark-bg sm:rounded-2xl w-full sm:max-w-4xl shadow-2xl overflow-hidden border border-gray-200 dark:border-dark-border animate-in fade-in zoom-in duration-200 h-[100dvh] sm:h-[min(96vh,46rem)] flex flex-col">
+        <div className="px-6 py-4 baixa:!py-2 flex items-center justify-between bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
           <div>
             <h3 className="flex flex-wrap items-center gap-2 font-bold text-gray-900 dark:text-dark-text">
               Novo Acordo
@@ -1649,41 +1651,23 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
               </p>
             )}
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary rounded-full transition-colors"
-          >
-            <X className="w-5 h-5 text-gray-500" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <EtapaAtual etapas={ETAPAS.map((e) => e.label)} atual={step} cor="indigo" />
+            <button
+              onClick={onClose}
+              className="p-2 hover:bg-gray-200 dark:hover:bg-dark-bg-tertiary rounded-full transition-colors"
+            >
+              <X className="w-5 h-5 text-gray-500" />
+            </button>
+          </div>
         </div>
+        <BarraEtapas etapas={ETAPAS.map((e) => e.label)} atual={step} cor="indigo" />
 
         <form
           onSubmit={handleSubmit}
           className="flex flex-col flex-1 min-h-0"
         >
-        <div className="p-6 space-y-5 overflow-y-auto minimal-scrollbar flex-1 min-h-0">
-          <div className="flex items-center gap-1.5">
-            {ETAPAS.map(({ numero, label }, idx) => (
-              <React.Fragment key={numero}>
-                {idx > 0 && (
-                  <span className="flex-1 h-px bg-gray-200 dark:bg-dark-border" />
-                )}
-                <span
-                  className={`flex items-center gap-1 text-[11px] font-bold shrink-0 ${step === numero ? "text-indigo-600" : "text-gray-400"}`}
-                >
-                  <span
-                    className={`w-5 h-5 rounded-full flex items-center justify-center text-[10px] shrink-0 ${step === numero ? "bg-indigo-600 text-white" : "bg-gray-100 dark:bg-dark-bg-tertiary text-gray-400"}`}
-                  >
-                    {numero}
-                  </span>
-                  <span className={step === numero ? "" : "hidden sm:inline"}>
-                    {label}
-                  </span>
-                </span>
-              </React.Fragment>
-            ))}
-          </div>
-
+        <div className="p-6 space-y-5 baixa:!py-3 baixa:!space-y-2.5 overflow-y-auto minimal-scrollbar flex-1 min-h-0">
           {liberacaoEnviada != null && (
             <div className="p-4 bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-900/40 rounded-xl space-y-1">
               <p className="text-sm font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
@@ -2042,7 +2026,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
 
           {!pedidoEnviado && step === 3 && (
-            <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 md:space-y-0 md:items-start">
+            <div className="space-y-4 md:grid md:grid-cols-2 md:gap-4 baixa:!gap-y-2.5 md:space-y-0 md:items-start">
               {/* Hierarquia (22/12, usuario): o total e o numero principal;
                   embaixo, um bloco para cada assunto -- entrada, datas e
                   como paga o resto --, com o mesmo titulo e o mesmo campo. */}
@@ -2276,65 +2260,36 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
                   </div>
                 ) : (
                 <>
-                <div className="mt-2 rounded-xl border border-gray-200 bg-white dark:border-dark-border dark:bg-dark-bg-secondary overflow-hidden">
-                  {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
-                      divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[9.5rem]">
-                    {planos.map((pl) => {
-                      const on = pl.n === numeroParcelas;
-                      return (
-                        <li key={pl.n}>
-                          <button
-                            ref={on ? planoMarcadoRef : undefined}
-                            type="button"
-                            onClick={() => setNumeroParcelas(pl.n)}
-                            aria-pressed={on}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 md:py-2 text-left text-sm transition-colors ${
-                              on
-                                ? "bg-indigo-50 dark:bg-indigo-900/20"
-                                : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-                            }`}
-                          >
-                            <span
-                              className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-indigo-600 bg-indigo-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
-                            />
-                            <span className="flex-1 min-w-0">
-                              <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
-                                {pl.n}× {formatCurrency(pl.valor)}
-                              </strong>
-                              {/* Acrescimo do parcelamento embaixo do valor (07/12). */}
-                              {pl.acrescimo > 0 && (
-                                <span className="block text-[11px] leading-tight text-amber-700 dark:text-amber-400">
-                                  + {formatCurrency(pl.acrescimo)} de multa e juros do parcelamento
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
-                              até {formatDate(pl.ultima)}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ListaRolavel>
-                </div>
+                <OpcoesParcelamento
+                  opcoes={planos}
+                  escolhida={numeroParcelas}
+                  onEscolher={setNumeroParcelas}
+                  periodicidade={periodicidade}
+                  marcadaRef={planoMarcadoRef}
+                  parcelas={
+                    valorEntrada > 0 && valorEntrada < totalNegociado
+                      ? parcelas.slice(1).map((p, i) => ({ valor: valoresDemais[i], data: p.data }))
+                      : []
+                  }
+                  cor="indigo"
+                  // Todos escolhem (21/12): o cobrador com a parcela minima;
+                  // passou do prazo, pede os meses ao gestor.
+                  acao={
+                    <OutraQuantidadeParcelas
+                      atual={numeroParcelas}
+                      limitePadrao={maxPlanos}
+                      onEscolher={setNumeroParcelas}
+                      gestor={isGestor}
+                      restante={restoPlanos}
+                      parcelaMinima={PARCELA_MINIMA}
+                    />
+                  }
+                />
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · prazo de até {prazoMeses} meses (última até {formatDate(dataLimite)}).
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
-                {/* Todos escolhem (21/12/2026): o cobrador com a parcela
-                    minima; passou do prazo, pede os meses ao gestor. */}
-                <div className="mt-1.5">
-                  <OutraQuantidadeParcelas
-                    atual={numeroParcelas}
-                    limitePadrao={maxPlanos}
-                    onEscolher={setNumeroParcelas}
-                    gestor={isGestor}
-                    restante={restoPlanos}
-                    parcelaMinima={PARCELA_MINIMA}
-                  />
-                </div>
                 </>
                 )}
                 {acrescimoTotal > 0 && (
@@ -2660,7 +2615,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5 relative z-10 bg-white dark:bg-dark-bg shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)]">
+        <div className="px-6 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] sm:pb-5 baixa:!pb-3 baixa:!pt-2 border-t border-gray-100 dark:border-dark-border shrink-0 space-y-2.5 relative z-10 bg-white dark:bg-dark-bg shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)]">
           {/* Resumo nas etapas (01/12, como na simulacao). Na 2 nao: o total
               ja esta na caixa da conta, em destaque (03/12). */}
           {!pedidoEnviado && step !== 2 && (

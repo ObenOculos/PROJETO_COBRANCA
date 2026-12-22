@@ -152,5 +152,10 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    // Computador com tela baixa (notebook): modal alto sem barra de rolagem.
+    // Vem antes de sm:/md: no CSS, entao use com "!" (baixa:!py-2).
+    ({ addVariant }) =>
+      addVariant("baixa", "@media (min-width: 768px) and (max-height: 820px)"),
+  ],
 };

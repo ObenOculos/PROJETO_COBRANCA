@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import ListaRolavel from "../common/ListaRolavel";
+import OpcoesParcelamento from "../common/OpcoesParcelamento";
+import { BarraEtapas, EtapaAtual } from "../common/EtapasModal";
 import OutraQuantidadeParcelas from "../common/OutraQuantidadeParcelas";
 import JanelaSobreModal from "../common/JanelaSobreModal";
 import {
@@ -89,6 +91,8 @@ import {
  * liberacao); gestor sem limite. Para todos o desconto vale so sobre
  * multa e juros (07/12).
  */
+const ETAPAS = ["Títulos", "Proposta"] as const;
+
 const PLURAL = PERIODICIDADE_PLURAL;
 const lerValor = lerValorDigitado;
 
@@ -480,11 +484,11 @@ const SimularAcordoModal: React.FC<{
       onClick={onClose}
     >
       <div
-        className={`relative w-full ${etapa === 1 ? "max-w-4xl" : "max-w-6xl"} h-[100dvh] sm:h-[min(90vh,44rem)] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
+        className={`relative w-full ${etapa === 1 ? "max-w-4xl" : "max-w-6xl"} h-[100dvh] sm:h-[min(96vh,46rem)] flex flex-col sm:rounded-2xl bg-white dark:bg-dark-bg-secondary shadow-xl`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecalho */}
-        <div className="flex items-start justify-between gap-3 border-b border-gray-200 dark:border-dark-border px-4 sm:px-6 py-3">
+        <div className="flex items-start justify-between gap-3 px-4 sm:px-6 py-3 baixa:!py-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base sm:text-lg font-semibold text-gray-900 dark:text-dark-text">
               <Calculator className="h-5 w-5 text-amber-600" />
@@ -497,34 +501,19 @@ const SimularAcordoModal: React.FC<{
               {client.client} · mostre ao cliente; se ele topar, feche o acordo
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar"
-            className="p-1.5 rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-dark-bg"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <EtapaAtual etapas={ETAPAS} atual={etapa} cor="amber" />
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Fechar"
+              className="p-1.5 rounded-full text-gray-400 hover:bg-gray-100 hover:text-gray-700 dark:hover:bg-dark-bg"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
         </div>
-
-        <div className="flex items-center gap-1.5 px-4 pt-4 md:px-6">
-          {(["Títulos", "Proposta"] as const).map((nome, i) => (
-            <React.Fragment key={nome}>
-              {i > 0 && <span className="h-px flex-1 bg-gray-200 dark:bg-dark-border" />}
-              <span
-                aria-current={etapa === i + 1 ? "step" : undefined}
-                className={`flex shrink-0 items-center gap-1 text-[11px] font-bold ${etapa === i + 1 ? "text-amber-700 dark:text-amber-300" : "text-gray-500 dark:text-dark-text-secondary"}`}
-              >
-                <span
-                  className={`flex h-5 w-5 items-center justify-center rounded-full text-[10px] ${etapa === i + 1 ? "bg-amber-600 text-white" : "bg-gray-100 dark:bg-dark-bg-tertiary"}`}
-                >
-                  {i + 1}
-                </span>
-                {nome}
-              </span>
-            </React.Fragment>
-          ))}
-        </div>
+        <BarraEtapas etapas={ETAPAS} atual={etapa} cor="amber" />
 
         {etapa === 1 && (
           <div className="flex-1 space-y-4 overflow-y-auto minimal-scrollbar px-4 py-4 md:px-6">
@@ -544,7 +533,7 @@ const SimularAcordoModal: React.FC<{
           </div>
         )}
         {etapa === 2 && (
-        <div ref={corpoRef} className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 md:grid md:grid-cols-2 md:gap-4 md:items-start space-y-4 md:space-y-0">
+        <div ref={corpoRef} className="flex-1 overflow-y-auto minimal-scrollbar px-4 md:px-6 py-4 baixa:!py-2 md:grid md:grid-cols-2 md:gap-4 baixa:!gap-y-2 md:items-start space-y-4 md:space-y-0">
           {/* Mesmo desenho da etapa Parcelas do acordo (22/12): total no topo
               e um bloco para cada assunto. */}
           <div className="md:col-span-2">
@@ -580,7 +569,7 @@ const SimularAcordoModal: React.FC<{
           </div>
 
           {/* Coluna 1 (no computador): desconto, entrada e datas */}
-          <div className="space-y-4">
+          <div className="space-y-4 baixa:!space-y-2.5">
           {/* Desconto: botoes + "Outro" */}
           <div className="rounded-2xl border border-gray-100 bg-gray-50 p-3.5 dark:border-dark-border dark:bg-dark-bg-secondary">
             <div className="flex items-baseline justify-between gap-2">
@@ -843,67 +832,35 @@ const SimularAcordoModal: React.FC<{
               <div className="mt-2">
                 {/* Todos os planos numa lista com rolagem propria (~4 a
                     vista): ver mais nao muda a altura do modal (01/12). */}
-                <div className="rounded-xl border border-gray-200 bg-white dark:border-dark-border dark:bg-dark-bg-secondary overflow-hidden">
-                  {/* Lista no padrao do Receber pagamento (03/12): linhas baixas com
-                      divisoria, altura fixa e seta de "tem mais" no lugar do aviso. */}
-                  <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[9.5rem]">
-                    {planos.map((pl) => {
-                      const on = pl.n === nParcelas;
-                      return (
-                        <li key={pl.n}>
-                          <button
-                            ref={on ? planoMarcadoRef : undefined}
-                            type="button"
-                            onClick={() => setNParcelas(pl.n)}
-                            aria-pressed={on}
-                            className={`w-full flex items-center gap-3 px-3 py-2.5 md:py-2 text-left text-sm transition-colors ${
-                              on
-                                ? "bg-amber-50 dark:bg-amber-900/20"
-                                : "hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
-                            }`}
-                          >
-                            <span
-                              className={`h-4 w-4 shrink-0 rounded-full border-2 ${on ? "border-amber-600 bg-amber-600 ring-2 ring-white ring-inset dark:ring-dark-bg" : "border-gray-300 dark:border-dark-border"}`}
-                            />
-                            <span className="flex-1 min-w-0">
-                              <strong className="block tabular-nums text-gray-900 dark:text-dark-text">
-                                {pl.n}× {formatCurrency(pl.valor)}
-                              </strong>
-                              {/* Acrescimo do parcelamento embaixo do valor (07/12). */}
-                              {pl.acrescimo > 0 && (
-                                <span className="block text-[11px] leading-tight text-amber-700 dark:text-amber-400">
-                                  + {formatCurrency(pl.acrescimo)} de multa e juros do parcelamento
-                                </span>
-                              )}
-                            </span>
-                            <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
-                              até {formatDate(pl.ultima)}
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ListaRolavel>
-                </div>
+                <OpcoesParcelamento
+                  opcoes={planos}
+                  escolhida={nParcelas}
+                  onEscolher={setNParcelas}
+                  periodicidade={periodicidade}
+                  marcadaRef={planoMarcadoRef}
+                  parcelas={demais}
+                  cor="amber"
+                  // Todos escolhem (21/12): o cobrador com a parcela minima;
+                  // passou do prazo, pede os meses ao gestor.
+                  acao={
+                    <OutraQuantidadeParcelas
+                      atual={nParcelas}
+                      limitePadrao={maxPlanos}
+                      onEscolher={(n) => {
+                        setNManual(n);
+                        setNParcelas(n);
+                      }}
+                      gestor={isGestor}
+                      restante={restoPlanos}
+                      parcelaMinima={PARCELA_MINIMA}
+                    />
+                  }
+                />
                 <p className="mt-1.5 text-[11px] text-gray-500 dark:text-dark-text-secondary">
                   Parcela mínima de {formatCurrency(PARCELA_MINIMA)} · prazo de até {prazoMeses} meses (última até {formatDate(dataLimite)}).
                   {regraAcrescimo.multaPercentual + regraAcrescimo.jurosPercentualAm > 0 &&
                     ` Plano de ${regraAcrescimo.aPartirParcela} parcelas ou mais tem multa e juros do parcelamento em todas.`}
                 </p>
-                {/* Todos escolhem (21/12/2026), igual ao Fazer acordo. */}
-                <div className="mt-1.5">
-                  <OutraQuantidadeParcelas
-                    atual={nParcelas}
-                    limitePadrao={maxPlanos}
-                    onEscolher={(n) => {
-                      setNManual(n);
-                      setNParcelas(n);
-                    }}
-                    gestor={isGestor}
-                    restante={restoPlanos}
-                    parcelaMinima={PARCELA_MINIMA}
-                  />
-                </div>
               </div>
             )}
             {/* Prazo (21/12/2026): so avisa; o Fazer acordo pede ao gestor. */}
@@ -963,7 +920,7 @@ const SimularAcordoModal: React.FC<{
         {etapa === 2 && (
         <>
             {/* Rodape fixo: o resultado junto do botao */}
-            <div className="border-t border-gray-200 dark:border-dark-border px-4 md:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:py-3 md:flex md:items-center md:justify-between md:gap-4">
+            <div className="border-t border-gray-200 dark:border-dark-border px-4 md:px-6 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:py-3 baixa:!py-2 md:flex md:items-center md:justify-between md:gap-4">
               <div className="mb-2 md:mb-0 text-sm text-gray-800 dark:text-dark-text">
                 {cronograma.length > 0 ? (
                   <>

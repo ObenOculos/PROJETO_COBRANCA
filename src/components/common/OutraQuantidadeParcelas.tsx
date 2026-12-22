@@ -54,11 +54,9 @@ const OutraQuantidadeParcelas: React.FC<Props> = ({
           setValor(String(atual));
           setAberto(true);
         }}
-        className="text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
+        className="shrink-0 text-xs font-semibold text-indigo-700 hover:underline dark:text-indigo-300"
       >
-        {gestor
-          ? "Outra quantidade de parcelas (gestor)"
-          : "Outra quantidade de parcelas"}
+        Outra quantidade
       </button>
       {aberto && (
         <JanelaSobreModal tituloId="outra-qtd-titulo">
