@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, memo } from "react";
 import ListaRolavel from "../common/ListaRolavel";
+import { BarraEtapas, EtapaAtual } from "../common/EtapasModal";
 import SeletorData from "../common/SeletorData";
 import { invalidarHistoricoCliente } from "../../utils/cacheHistoricoCliente";
 import {
@@ -111,7 +112,7 @@ const Aviso: React.FC<{
 };
 
 /** Segundos de leitura do alerta antes de liberar o boleto fora de ordem. */
-const ESPERA_FORA_DE_ORDEM = 10;
+const ESPERA_FORA_DE_ORDEM = 5;
 
 /** Cor de cada venda na lista de parcelas (cliente com mais de uma venda). */
 const CORES_VENDA = [
@@ -253,8 +254,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     // Trava de confirmacao nos casos de risco (marcar "Conferi os valores");
     // volta a desmarcada a cada troca de etapa.
     const [conferido, setConferido] = useState(false);
+    const corpoRef = useRef<HTMLDivElement>(null);
     useEffect(() => {
       setConferido(false);
+      // Altura fixa: a etapa nova comeca do topo.
+      corpoRef.current?.scrollTo(0, 0);
     }, [etapa]);
     const [erroEtapa, setErroEtapa] = useState<string | null>(null);
     // Quantas parcelas (na ordem, da mais antiga) o cliente esta pagando.
@@ -1405,6 +1409,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     const grade = duasColunas
       ? "space-y-5 md:space-y-0 md:grid md:grid-cols-2 md:gap-6 md:items-start"
       : "space-y-5";
+    // Etapa Conferir no computador: a lista encolhe para o resto caber sem
+    // rolagem. Externo com visita a marcar tem formulario na mesma coluna:
+    // ai a tela rola inteira.
+    const conferirAjusta =
+      duasColunas && !(precisaAcompanhamento && ehExterno);
     const formaRotulo = FORMA_PAGAMENTO_LABEL[paymentMethod] ?? paymentMethod;
     const dataTexto = (iso: string) => iso.split("-").reverse().join("/");
     const desconto = withDiscount
@@ -1587,71 +1596,33 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       >
         <form
           onSubmit={handleSubmit}
-          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-full sm:h-auto sm:max-h-[calc(100dvh_-_2rem)] relative flex flex-col overflow-hidden shadow-2xl`}
+          className={`bg-white dark:bg-dark-bg-secondary sm:rounded-2xl ${duasColunas ? "max-w-xl md:max-w-4xl" : "max-w-xl"} w-full h-[100dvh] sm:h-[min(96dvh,46rem)] relative flex flex-col overflow-hidden shadow-2xl`}
         >
           {/* Cabecalho */}
-          <div className="px-4 sm:px-6 pt-4 pb-3 border-b border-gray-200 dark:border-dark-border shrink-0">
-            <div className="flex items-start justify-between gap-3">
+          <div className="px-4 sm:px-6 py-3 baixa:!py-2 bg-gray-50 dark:bg-dark-bg-secondary shrink-0">
+            <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="text-base sm:text-lg font-semibold text-gray-900 dark:text-dark-text">
+                <h2 className="text-base sm:text-lg font-bold text-gray-900 dark:text-dark-text">
                   Receber pagamento
                 </h2>
                 <p className="text-sm text-gray-500 dark:text-dark-text-secondary truncate">
                   {clientGroup.client || "Cliente"}
                 </p>
               </div>
-              <button
-                type="button"
-                id="close-button"
-                onClick={onClose}
-                disabled={loading}
-                className="p-2 -mr-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary rounded-full transition-colors disabled:opacity-50"
-                aria-label="Fechar"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <EtapaAtual etapas={ETAPAS} atual={etapa} cor="indigo" />
+                <button
+                  type="button"
+                  id="close-button"
+                  onClick={onClose}
+                  disabled={loading}
+                  className="p-2 -mr-2 text-gray-500 hover:text-gray-800 hover:bg-gray-100 dark:hover:bg-dark-bg-tertiary rounded-full transition-colors disabled:opacity-50"
+                  aria-label="Fechar"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
-
-            {/* Etapas */}
-            <ol className="mt-3 flex items-center gap-2 text-xs">
-              {ETAPAS.map((rotulo, i) => {
-                const n = (i + 1) as 1 | 2 | 3;
-                const feita = n < etapa;
-                const atual = n === etapa;
-                return (
-                  <React.Fragment key={rotulo}>
-                    {i > 0 && (
-                      <span
-                        className={`h-px flex-1 ${feita || atual ? "bg-indigo-300" : "bg-gray-200"}`}
-                      />
-                    )}
-                    <li
-                      className={`flex items-center gap-1.5 ${
-                        atual
-                          ? "text-indigo-700 font-semibold"
-                          : feita
-                            ? "text-indigo-600"
-                            : "text-gray-400"
-                      }`}
-                      aria-current={atual ? "step" : undefined}
-                    >
-                      <span
-                        className={`flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-semibold ${
-                          atual
-                            ? "bg-indigo-600 text-white"
-                            : feita
-                              ? "bg-indigo-100 text-indigo-700"
-                              : "bg-gray-100 text-gray-500"
-                        }`}
-                      >
-                        {feita ? <Check className="h-3 w-3" /> : n}
-                      </span>
-                      {rotulo}
-                    </li>
-                  </React.Fragment>
-                );
-              })}
-            </ol>
 
             {!isOnline && (
               <p className="mt-2 flex items-center gap-2 text-xs text-amber-700">
@@ -1661,8 +1632,13 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             )}
           </div>
 
+          <BarraEtapas etapas={ETAPAS} atual={etapa} cor="indigo" />
+
           {/* Conteudo da etapa (unica area com rolagem) */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 space-y-5">
+          <div
+            ref={corpoRef}
+            className="flex-1 min-h-0 overflow-y-auto minimal-scrollbar px-4 sm:px-6 pt-5 pb-4 baixa:!pb-2 space-y-5 baixa:!space-y-3 md:flex md:flex-col"
+          >
             {etapa === 1 && (
               <>
                 {acordoAtivo && (
@@ -1676,9 +1652,14 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                   </div>
                 )}
 
-                <div className={grade}>
+                {/* No computador as colunas ocupam a altura que sobra no
+                    modal: a lista de parcelas cresce ou encolhe com a tela
+                    e so ela rola. */}
+                <div
+                  className={`${grade} ${modoParcelas ? "md:min-h-[24rem] md:flex-1 md:grid-rows-[minmax(0,1fr)] md:!items-stretch" : ""}`}
+                >
                   {modoParcelas && (
-                    <div>
+                    <div className="md:flex md:min-h-0 md:flex-col">
                       {seletorData && <div className="mb-3">{seletorData}</div>}
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
                         <h3 className="text-sm font-semibold text-gray-900 dark:text-dark-text">
@@ -1764,15 +1745,15 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           Não há parcela em aberto.
                         </p>
                       ) : (
-                        <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
-                        {/* Altura fixa com rolagem: com muitas parcelas a
+                        <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden md:flex md:min-h-0 md:flex-col">
+                        {/* Lista com rolagem: com muitas parcelas a
                             lista empurrava o modal para fora da tela. Nada de
                             paginar: marcar a 7a marca da 1a a 7a, e o
                             cobrador precisa ver tudo o que esta marcado.
-                            A altura desconta o resto do modal (~29rem) para o
-                            rodape da lista ("Boleto fora de ordem?") nao ficar
-                            escondido em tela baixa. */}
-                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[clamp(7.5rem,calc(100dvh_-_29rem),38vh)] md:max-h-[clamp(7.5rem,calc(100dvh_-_29rem),15.5rem)]">
+                            No computador ocupa a altura que sobra, com o
+                            rodape dela ("Boleto fora de ordem?") sempre a
+                            vista; no celular desconta o resto do modal. */}
+                        <ListaRolavel preencher className="divide-y divide-gray-100 dark:divide-dark-border max-h-[clamp(7.5rem,calc(100dvh_-_30rem),38vh)] md:max-h-none">
                           {(() => {
                             const linha = (
                               p: (typeof parcelasAbertas)[number],
@@ -2125,7 +2106,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                     </div>
                   )}
 
-                  <div className="space-y-5 min-w-0">
+                  <div
+                    className={`space-y-5 min-w-0 ${modoParcelas ? "md:min-h-0 md:overflow-y-auto minimal-scrollbar md:-mx-1 md:px-1" : ""}`}
+                  >
                     {!modoParcelas && seletorData}
                     <div>
                       <div className="flex gap-3 items-end">
@@ -2789,8 +2772,12 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                     </span>
                   </div>
                 )}
-                <div className={grade}>
-                  <div className="space-y-5">
+                <div
+                  className={`${grade} ${conferirAjusta ? "md:min-h-[16rem] md:grid-rows-[minmax(0,1fr)] md:!items-stretch" : ""}`}
+                >
+                  <div
+                    className={`space-y-5 ${conferirAjusta ? "md:min-h-0 md:overflow-y-auto minimal-scrollbar" : ""}`}
+                  >
                     {/* Resumo do que vai ser gravado */}
                     <div className="rounded-xl bg-gray-50 dark:bg-dark-bg-tertiary p-4">
                       <p className="text-2xl font-semibold text-gray-900 dark:text-dark-text tabular-nums">
@@ -2845,15 +2832,26 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       )}
                     </div>
                   </div>
-                  <div className="space-y-5 min-w-0">
-                    <div>
+                  <div
+                    className={`space-y-5 min-w-0 ${conferirAjusta ? "md:flex md:min-h-0 md:flex-col" : ""}`}
+                  >
+                    <div
+                      className={
+                        conferirAjusta ? "md:flex md:min-h-0 md:flex-col" : ""
+                      }
+                    >
                       <h3 className="text-sm font-semibold text-gray-900 dark:text-dark-text mb-2">
                         Vai abater
                       </h3>
-                      {/* Altura fixa com rolagem, como a lista da etapa 1. */}
-                      <div className="border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden">
+                      {/* Com rolagem propria, como a lista da etapa 1. */}
+                      <div
+                        className={`border border-gray-200 dark:border-dark-border rounded-xl overflow-hidden ${conferirAjusta ? "md:flex md:min-h-0 md:flex-col" : ""}`}
+                      >
                       {abatimentoPorParcela ? (
-                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                        <ListaRolavel
+                          preencher={conferirAjusta}
+                          className={`divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] ${conferirAjusta ? "md:max-h-none" : "md:max-h-[15.5rem]"}`}
+                        >
                           {abatimentoPorParcela.map((p) => (
                             <li
                               key={p.idParcela}
@@ -2903,7 +2901,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           ))}
                         </ListaRolavel>
                       ) : (
-                        <ListaRolavel className="divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] md:max-h-[15.5rem]">
+                        <ListaRolavel
+                          preencher={conferirAjusta}
+                          className={`divide-y divide-gray-100 dark:divide-dark-border max-h-[38vh] ${conferirAjusta ? "md:max-h-none" : "md:max-h-[15.5rem]"}`}
+                        >
                           {saleDistribution.map((item) => (
                             <li
                               key={item.sale.saleNumber}
@@ -3093,51 +3094,86 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             )}
           </div>
 
-          {/* Rodape fixo */}
-          <div className="px-4 sm:px-6 py-3 border-t border-gray-200 dark:border-dark-border flex gap-3 shrink-0 bg-white dark:bg-dark-bg-secondary">
-            <button
-              id="cancel-button"
-              type="button"
-              onClick={etapa === 1 ? onClose : voltar}
-              disabled={loading}
-              className="px-4 py-2.5 border border-gray-300 dark:border-dark-border text-gray-700 dark:text-dark-text-secondary rounded-xl hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary text-sm font-medium disabled:opacity-50"
-            >
-              {etapa === 1 ? "Cancelar" : "Voltar"}
-            </button>
-            <button
-              id="confirm-button"
-              type="submit"
-              disabled={
-                loading ||
-                // Sem valor digitado nao ha o que continuar (botao cinza).
-                (etapa === 1 && !(amountToDistribute > 0)) ||
-                (etapa === 3 && precisaConferir && !conferido)
-              }
-              className={`flex-1 px-4 py-2.5 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
-                etapa === 3
-                  ? "bg-emerald-600 hover:bg-emerald-700"
-                  : "bg-indigo-600 hover:bg-indigo-700"
-              }`}
-            >
-              {loading ? (
-                <>
-                  <span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />
-                  Gravando...
-                </>
-              ) : etapa === 3 ? (
-                <>
-                  <CheckCircle className="h-4 w-4" />
-                  {precisaAcompanhamento && ehExterno
-                    ? "Confirmar pagamento e visita"
-                    : `Confirmar ${formatCurrency(amountToDistribute)}`}
-                </>
+          {/* Rodape fixo, com o resumo da etapa (como no acordo) */}
+          <div className="relative z-10 shrink-0 space-y-2 border-t border-gray-100 bg-white px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.12)] dark:border-dark-border dark:bg-dark-bg-secondary dark:shadow-[0_-6px_16px_-10px_rgba(0,0,0,0.5)] sm:px-6 sm:pb-4 baixa:!pb-3 baixa:!pt-2">
+            <div className="flex min-h-[1.5rem] items-center text-sm text-gray-800 dark:text-dark-text">
+              {etapa === 1 && modoParcelas ? (
+                qtdMarcadas > 0 ? (
+                  <span>
+                    {qtdMarcadas}{" "}
+                    {qtdMarcadas === 1 ? "parcela marcada" : "parcelas marcadas"}{" "}
+                    ·{" "}
+                    <strong className="tabular-nums">
+                      {formatCurrency(alocacao.somaParcelas)}
+                    </strong>
+                  </span>
+                ) : (
+                  <span className="text-gray-500 dark:text-dark-text-secondary">
+                    Marque o que o cliente está pagando.
+                  </span>
+                )
+              ) : amountToDistribute > 0 ? (
+                <span>
+                  Recebendo{" "}
+                  <strong className="tabular-nums">
+                    {formatCurrency(amountToDistribute)}
+                  </strong>
+                  {etapa === 3
+                    ? ` · ${formaRotulo}`
+                    : modoParcelas &&
+                      ` · ${qtdMarcadas} ${qtdMarcadas === 1 ? "parcela" : "parcelas"}`}
+                </span>
               ) : (
-                <>
-                  Continuar
-                  <ChevronRight className="h-4 w-4" />
-                </>
+                <span className="text-gray-500 dark:text-dark-text-secondary">
+                  Digite o valor que o cliente pagou.
+                </span>
               )}
-            </button>
+            </div>
+            <div className="flex gap-3">
+              <button
+                id="cancel-button"
+                type="button"
+                onClick={etapa === 1 ? onClose : voltar}
+                disabled={loading}
+                className="px-4 py-2.5 border border-gray-300 dark:border-dark-border text-gray-700 dark:text-dark-text-secondary rounded-xl hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary text-sm font-medium disabled:opacity-50"
+              >
+                {etapa === 1 ? "Cancelar" : "Voltar"}
+              </button>
+              <button
+                id="confirm-button"
+                type="submit"
+                disabled={
+                  loading ||
+                  // Sem valor digitado nao ha o que continuar (botao cinza).
+                  (etapa === 1 && !(amountToDistribute > 0)) ||
+                  (etapa === 3 && precisaConferir && !conferido)
+                }
+                className={`flex-1 px-4 py-2.5 text-white rounded-xl text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed ${
+                  etapa === 3
+                    ? "bg-emerald-600 hover:bg-emerald-700"
+                    : "bg-indigo-600 hover:bg-indigo-700"
+                }`}
+              >
+                {loading ? (
+                  <>
+                    <span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full" />
+                    Gravando...
+                  </>
+                ) : etapa === 3 ? (
+                  <>
+                    <CheckCircle className="h-4 w-4" />
+                    {precisaAcompanhamento && ehExterno
+                      ? "Confirmar pagamento e visita"
+                      : `Confirmar ${formatCurrency(amountToDistribute)}`}
+                  </>
+                ) : (
+                  <>
+                    Continuar
+                    <ChevronRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </div>
           </div>
           {/* Desconto do gestor: senha da propria conta por cima do modal. */}
           {senhaAberta && (

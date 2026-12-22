@@ -9,10 +9,13 @@ import { ChevronDown } from "lucide-react";
  */
 export default function ListaRolavel({
   className = "",
+  preencher = false,
   children,
 }: {
   /** Classes do <ul> (altura maxima, divisorias...). A rolagem ja vem. */
   className?: string;
+  /** Dentro de coluna flex: encolhe para caber na altura que sobra. */
+  preencher?: boolean;
   children: React.ReactNode;
 }) {
   const ref = useRef<HTMLUListElement>(null);
@@ -40,7 +43,7 @@ export default function ListaRolavel({
   }, [medir]);
 
   return (
-    <div className="relative">
+    <div className={`relative ${preencher ? "flex min-h-0 flex-col" : ""}`}>
       <ul
         ref={ref}
         onScroll={medir}
