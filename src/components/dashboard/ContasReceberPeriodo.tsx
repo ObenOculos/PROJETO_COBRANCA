@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Banknote,
   ChevronDown,
@@ -180,6 +180,8 @@ const useContasReceber = (
  * o que venceu (título) x o dinheiro que entrou (pagamento). */
 const COLUNAS: {
   rotulo: string;
+  /** Cabecalho em duas linhas: principal e complemento (menor). */
+  linhas?: [string, string];
   grupo: "titulo" | "pagamento";
   valor: (x: Valores) => string;
   dica: string;
@@ -192,6 +194,7 @@ const COLUNAS: {
 }[] = [
   {
     rotulo: "Título do Período",
+    linhas: ["Título", "do período"],
     grupo: "titulo",
     valor: (x) => v(x.titulo),
     clientes: "titulo",
@@ -199,6 +202,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Já pago desses títulos",
+    linhas: ["Já pago", "desses títulos"],
     grupo: "titulo",
     valor: (x) => v(x.recebidoTitulo),
     clientes: "pago",
@@ -206,6 +210,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Em cheque, a compensar",
+    linhas: ["Em cheque", "a compensar"],
     grupo: "titulo",
     soComCheque: true,
     valor: (x) => v(x.emCheque),
@@ -222,6 +227,7 @@ const COLUNAS: {
   },
   {
     rotulo: "% Inad do Mês",
+    linhas: ["% Inad", "do mês"],
     destaque: true,
     grupo: "titulo",
     valor: (x) => pct(x.aReceber, x.titulo),
@@ -229,6 +235,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Total que entrou",
+    linhas: ["Total", "que entrou"],
     grupo: "pagamento",
     valor: (x) => v(x.recebido),
     clientes: "entrou",
@@ -236,6 +243,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Pago no dia",
+    linhas: ["Vlr Pago", "no dia"],
     grupo: "pagamento",
     valor: (x) => v(x.pagoNoDia),
     clientes: "no_dia",
@@ -243,6 +251,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Ant. No Mês",
+    linhas: ["Vlr Ant.", "no mês"],
     grupo: "pagamento",
     valor: (x) => v(x.antNoMes),
     clientes: "ant_mes",
@@ -250,6 +259,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Ant. Fora do Mês",
+    linhas: ["Vlr Ant.", "fora do mês"],
     grupo: "pagamento",
     valor: (x) => v(x.antFora),
     clientes: "ant_fora",
@@ -257,6 +267,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Atr. Fora do Mês",
+    linhas: ["Vlr Atr.", "fora do mês"],
     grupo: "pagamento",
     valor: (x) => v(x.atrFora),
     clientes: "atr_fora",
@@ -264,6 +275,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Atr. no Mês",
+    linhas: ["Vlr Atr.", "no mês"],
     grupo: "pagamento",
     valor: (x) => v(x.atrNoMes),
     clientes: "atr_mes",
@@ -271,6 +283,7 @@ const COLUNAS: {
   },
   {
     rotulo: "Vlr Pagos Atr. Total",
+    linhas: ["Vlr Pagos", "atr. total"],
     grupo: "pagamento",
     valor: (x) => v(x.atrFora + x.atrNoMes),
     clientes: "atrasados",
@@ -286,8 +299,9 @@ const COLUNAS: {
 ];
 
 /** Larguras fixas: titulo, linhas e total sao tres tabelas alinhadas. */
-const LARGURA_PERIODO = 128;
-const LARGURA_COLUNA = 94;
+// Minimo de 876 px: cabe sem rolagem horizontal em 1366 px com o menu aberto.
+const LARGURA_PERIODO = 96;
+const LARGURA_COLUNA = 65;
 
 const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateFrom,
@@ -391,21 +405,36 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
 
   // So as linhas rolam na vertical (23/12); na horizontal as tres andam juntas.
   const partesTabela = useRef<(HTMLDivElement | null)[]>([]);
+  const [corpo, setCorpo] = useState<HTMLDivElement | null>(null);
+  const [larguraBarra, setLarguraBarra] = useState(0);
+  const refCorpo = useCallback((el: HTMLDivElement | null) => {
+    partesTabela.current[1] = el;
+    setCorpo(el);
+  }, []);
+  // Largura da barra vertical (0 quando as linhas cabem sem rolar).
+  useEffect(() => {
+    if (!corpo) return;
+    const medir = () => setLarguraBarra(corpo.offsetWidth - corpo.clientWidth);
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(corpo);
+    if (corpo.firstElementChild) observador.observe(corpo.firstElementChild);
+    return () => observador.disconnect();
+  }, [corpo]);
   const acompanharRolagem = (e: React.UIEvent<HTMLDivElement>) => {
     const { scrollLeft } = e.currentTarget;
     partesTabela.current.forEach((p) => {
       if (p && p.scrollLeft !== scrollLeft) p.scrollLeft = scrollLeft;
     });
   };
-  const larguraTabela = {
-    minWidth: LARGURA_PERIODO + colunas.length * LARGURA_COLUNA,
-  };
-  const larguras = (
+  const larguraMinima = LARGURA_PERIODO + colunas.length * LARGURA_COLUNA;
+  const larguras = (comBarra: boolean) => (
     <colgroup>
       <col style={{ width: LARGURA_PERIODO }} />
       {colunas.map((c) => (
         <col key={c.rotulo} />
       ))}
+      {comBarra && larguraBarra > 0 && <col style={{ width: larguraBarra }} />}
     </colgroup>
   );
 
@@ -621,62 +650,73 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           // mês em faixa cinza x dias em branco/zebra, linha mais grossa
           // separando "títulos" de "dinheiro que entrou", colunas-chave em
           // negrito. Cabeçalho escuro (contraste AA com texto branco).
-          // As tres partes reservam o espaco da barra (scrollbar-gutter), senao
-          // as colunas desalinham.
+          // Titulo e total tem uma coluna a mais, da largura da barra das linhas:
+          // as colunas alinham e a cor vai ate a borda.
           <div className="isolate overflow-hidden rounded-xl border border-gray-300 dark:border-dark-border">
             <div
               ref={(el) => {
                 partesTabela.current[0] = el;
               }}
               onScroll={acompanharRolagem}
-              className="overflow-hidden bg-teal-800 [scrollbar-gutter:stable]"
+              className="overflow-hidden bg-teal-800"
             >
-            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
-              {larguras}
+            <table style={{ minWidth: larguraMinima + larguraBarra }} className="w-full table-fixed border-separate border-spacing-0 text-xs [@media(min-width:1800px)]:text-[13px] tabular-nums">
+              {larguras(true)}
               <thead>
-                <tr className="text-xs text-white">
-                  <th className="sticky left-0 z-30 bg-slate-800 px-3 py-1.5" />
+                <tr className="text-[11px] text-white [@media(min-width:1800px)]:text-xs">
+                  <th className="sticky left-0 z-30 bg-slate-800 px-1 [@media(min-width:1800px)]:px-3 py-1.5" />
                   <th
                     colSpan={inicioPagamento}
-                    className="bg-slate-800 px-3 py-1.5 text-center font-semibold tracking-wide"
+                    className="bg-slate-800 px-1 [@media(min-width:1800px)]:px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
                     TÍTULOS QUE VENCEM NO PERÍODO
                   </th>
                   <th
-                    colSpan={colunas.length - inicioPagamento}
-                    className="border-l-2 border-white/60 bg-teal-800 px-3 py-1.5 text-center font-semibold tracking-wide"
+                    colSpan={
+                      colunas.length - inicioPagamento + (larguraBarra > 0 ? 1 : 0)
+                    }
+                    className="border-l-2 border-white/60 bg-teal-800 px-1 [@media(min-width:1800px)]:px-3 py-1.5 text-center font-semibold tracking-wide"
                   >
                     DINHEIRO QUE ENTROU (pela data do pagamento)
                   </th>
                 </tr>
-                <tr className="text-xs text-white">
-                  <th className="sticky left-0 z-30 border-t border-white/20 bg-slate-700 px-3 py-2 text-left font-semibold">
+                <tr className="text-[11px] text-white [@media(min-width:1800px)]:text-xs">
+                  <th className="sticky left-0 z-30 border-t border-white/20 bg-slate-700 px-1 [@media(min-width:1800px)]:px-3 py-2 text-center font-semibold">
                     Período
                   </th>
                   {colunas.map((c, i) => (
                     <th
                       key={c.rotulo}
                       title={c.dica}
-                      className={`cursor-help border-t border-white/20 px-3 py-2 text-right align-bottom font-semibold leading-tight ${
+                      className={`cursor-help border-t border-white/20 px-1 [@media(min-width:1800px)]:px-3 py-2 text-center align-middle font-semibold leading-tight ${
                         c.grupo === "titulo" ? "bg-slate-700" : "bg-teal-700"
-                      } ${i === inicioPagamento ? "border-l-2 border-l-white/60" : ""}`}
+                      } ${i === inicioPagamento ? "border-l-2 border-l-white/60" : "border-l border-l-white/20"}`}
                     >
-                      {c.rotulo}
+                      {c.linhas ? c.linhas[0] : c.rotulo}
+                      {c.linhas && (
+                        <span className="block text-[10px] font-normal text-white/85 [@media(min-width:1800px)]:text-[11px]">
+                          {c.linhas[1]}
+                        </span>
+                      )}
                     </th>
                   ))}
+                  {larguraBarra > 0 && (
+                    <th
+                      aria-hidden="true"
+                      className="border-t border-white/20 bg-teal-700 p-0"
+                    />
+                  )}
                 </tr>
               </thead>
             </table>
             </div>
             <div
-              ref={(el) => {
-                partesTabela.current[1] = el;
-              }}
+              ref={refCorpo}
               onScroll={acompanharRolagem}
-              className="max-h-[calc(70vh-7rem)] overflow-auto [scrollbar-gutter:stable]"
+              className="max-h-[calc(70vh-7rem)] overflow-auto"
             >
-            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
-              {larguras}
+            <table style={{ minWidth: larguraMinima }} className="w-full table-fixed border-separate border-spacing-0 text-xs [@media(min-width:1800px)]:text-[13px] tabular-nums">
+              {larguras(false)}
               <tbody>
                 {meses.map(([ym, mes]) => {
                   const aberto = abertosEfetivos.has(ym);
@@ -686,7 +726,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                         className="group cursor-pointer font-semibold text-gray-900 dark:text-dark-text"
                         onClick={() => alternar(ym)}
                       >
-                        <td className="sticky left-0 z-10 whitespace-nowrap border-b border-gray-300 bg-slate-100 px-3 py-2 group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70">
+                        <td className="sticky left-0 z-10 whitespace-nowrap border-b border-gray-300 bg-slate-100 px-1 text-center [@media(min-width:1800px)]:px-3 py-2 group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70">
                           <span className="inline-flex items-center gap-1">
                             {aberto ? (
                               <ChevronDown className="h-4 w-4 text-gray-500" />
@@ -699,10 +739,10 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                         {colunas.map((c, i) => (
                           <td
                             key={c.rotulo}
-                            className={`whitespace-nowrap border-b border-gray-300 bg-slate-100 px-3 py-2 text-right group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70 ${
+                            className={`whitespace-nowrap border-b border-gray-300 bg-slate-100 px-1 [@media(min-width:1800px)]:px-3 py-2 text-center group-hover:bg-slate-200 dark:border-dark-border dark:bg-dark-bg dark:group-hover:bg-dark-bg/70 ${
                               i === inicioPagamento
                                 ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
-                                : ""
+                                : "border-l border-l-gray-300 dark:border-l-dark-border"
                             }`}
                           >
                             {celula(
@@ -730,21 +770,21 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                               className="group text-gray-700 dark:text-dark-text-secondary"
                             >
                               <td
-                                className={`sticky left-0 z-10 whitespace-nowrap border-b border-gray-100 py-1.5 pl-9 pr-3 group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo}`}
+                                className={`sticky left-0 z-10 whitespace-nowrap border-b border-gray-100 px-1 py-1.5 text-center group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo}`}
                               >
                                 {rotuloDia(dia)}
                               </td>
                               {colunas.map((c, i) => (
                                 <td
                                   key={c.rotulo}
-                                  className={`whitespace-nowrap border-b border-gray-100 px-3 py-1.5 text-right group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo} ${
+                                  className={`whitespace-nowrap border-b border-gray-100 px-1 [@media(min-width:1800px)]:px-3 py-1.5 text-center group-hover:bg-blue-50 dark:border-dark-border dark:group-hover:bg-blue-900/20 ${fundo} ${
                                     c.destaque
                                       ? "font-semibold text-gray-900 dark:text-dark-text"
                                       : ""
                                   } ${
                                     i === inicioPagamento
                                       ? "border-l-2 border-l-gray-300 dark:border-l-dark-border"
-                                      : ""
+                                      : "border-l border-l-gray-200 dark:border-l-dark-border"
                                   }`}
                                 >
                                   {celula(c, x, dia, dia, rotuloDia(dia))}
@@ -764,27 +804,30 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                 partesTabela.current[2] = el;
               }}
               onScroll={acompanharRolagem}
-              className="overflow-hidden bg-slate-800 [scrollbar-gutter:stable]"
+              className="overflow-hidden bg-slate-800"
             >
-            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
-              {larguras}
+            <table style={{ minWidth: larguraMinima + larguraBarra }} className="w-full table-fixed border-separate border-spacing-0 text-xs [@media(min-width:1800px)]:text-[13px] tabular-nums">
+              {larguras(true)}
               <tfoot>
                 <tr className="font-bold text-white">
-                  <td className="sticky left-0 z-30 bg-slate-800 px-3 py-2">
+                  <td className="sticky left-0 z-30 bg-slate-800 px-1 [@media(min-width:1800px)]:px-3 py-2 text-center">
                     Total
                   </td>
                   {colunas.map((c, i) => (
                     <td
                       key={c.rotulo}
-                      className={`whitespace-nowrap bg-slate-800 px-3 py-2 text-right ${
+                      className={`whitespace-nowrap bg-slate-800 px-1 [@media(min-width:1800px)]:px-3 py-2 text-center ${
                         i === inicioPagamento
                           ? "border-l-2 border-l-white/60"
-                          : ""
+                          : "border-l border-l-white/20"
                       }`}
                     >
                       {celula(c, totalTabela, dateFrom, dateTo, periodoTotal)}
                     </td>
                   ))}
+                  {larguraBarra > 0 && (
+                    <td aria-hidden="true" className="bg-slate-800 p-0" />
+                  )}
                 </tr>
               </tfoot>
             </table>

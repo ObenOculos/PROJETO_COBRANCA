@@ -53,6 +53,7 @@ import {
   rotuloFoto,
   rotuloPeriodo,
 } from "../../filters/inadimplenciaHistorico";
+import { TONS_FAIXA } from "../../config/faixasAtraso";
 
 // Aba "Inadimplencia" do Resumo Geral (item 93, 25/11): a cobranca esta
 // fazendo bom trabalho? Pedido do gestor, que via isso no Power BI.
@@ -249,15 +250,6 @@ const GraficoLinha: React.FC<{
 // Faixas de atraso mes a mes: barras empilhadas, um tom so (laranja), do
 // claro (atraso novo) ao escuro (mais de 1 ano).
 // ---------------------------------------------------------------------------
-
-const TONS_FAIXA = [
-  { fill: "fill-orange-200", bg: "bg-orange-200" },
-  { fill: "fill-orange-300", bg: "bg-orange-300" },
-  { fill: "fill-orange-400", bg: "bg-orange-400" },
-  { fill: "fill-orange-500", bg: "bg-orange-500" },
-  { fill: "fill-orange-700", bg: "bg-orange-700" },
-  { fill: "fill-orange-900", bg: "bg-orange-900" },
-];
 
 const GraficoFaixas: React.FC<{
   serie: PontoInadimplencia[];

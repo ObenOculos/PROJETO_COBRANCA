@@ -5,6 +5,7 @@ import {
   formatValorCurto as fmtValorCurto,
 } from "../../utils/formatters";
 import { useConsultaCache } from "../../hooks/useInadimplenciaHistorico";
+import { COR_EM_DIA, TONS_FAIXA } from "../../config/faixasAtraso";
 import { InfoDica } from "./ResumoEmpresa";
 
 // Contas a receber por faixa de atraso (08/12, anotacoes: "incluir rec por
@@ -119,10 +120,10 @@ const ContasReceberFaixas: React.FC<{
   }
 
   return (
-    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)] gap-4">
+    <div className="grid grid-cols-1 xl:grid-cols-[14rem_minmax(0,1fr)] 2xl:grid-cols-[22rem_minmax(0,1fr)] gap-4">
       {/* Foto de hoje: saldo em aberto por faixa de atraso */}
       <section className="space-y-2">
-        <h3 className="flex items-center gap-1.5 text-base font-bold text-gray-900 dark:text-dark-text">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-dark-text">
           Atraso de hoje por faixa
           <InfoDica>
             Saldo em aberto hoje (a carteira toda nos filtros de loja e
@@ -175,7 +176,7 @@ const ContasReceberFaixas: React.FC<{
 
       {/* Recebido no periodo, por mes e faixa de atraso no pagamento */}
       <section className="space-y-2 min-w-0">
-        <h3 className="flex items-center gap-1.5 text-base font-bold text-gray-900 dark:text-dark-text">
+        <h3 className="flex items-center gap-1.5 text-sm font-semibold text-gray-900 dark:text-dark-text">
           Recebido por faixa de atraso
           <InfoDica>
             Dinheiro que entrou no período, pela idade do atraso no dia do
@@ -190,17 +191,23 @@ const ContasReceberFaixas: React.FC<{
             Nenhum recebimento no período.
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-gray-300 dark:border-dark-border">
-            <table className="w-full min-w-[720px] text-[13px] tabular-nums">
+          // 23/12: discreta de proposito (o destaque e a tabela de cima). O % fica
+          // ao lado do valor e so desce se faltar largura, sem rolagem lateral.
+          <div className="overflow-x-auto rounded-xl border border-gray-200 dark:border-dark-border">
+            <table className="w-full min-w-[480px] border-separate border-spacing-0 text-center text-xs tabular-nums 2xl:text-[13px]">
               <thead>
-                <tr className="bg-teal-700 text-xs text-white">
-                  <th className="px-3 py-2 text-left font-semibold">Mês do pagamento</th>
-                  {FAIXAS.map((f) => (
-                    <th key={f.id} title={f.rotulo} className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                <tr className="bg-gray-100 text-xs text-gray-700 dark:bg-dark-bg dark:text-dark-text-secondary">
+                  <th title="Mês do pagamento" className="px-1 py-1.5 font-semibold leading-tight">Mês</th>
+                  {FAIXAS.map((f, i) => (
+                    <th key={f.id} title={f.rotulo} className="px-1 py-1.5 font-semibold whitespace-nowrap">
+                      <span
+                        aria-hidden="true"
+                        className={`mr-1 inline-block h-2 w-2 rounded-full ${i === 0 ? COR_EM_DIA : TONS_FAIXA[i - 1].bg}`}
+                      />
                       {f.curto}
                     </th>
                   ))}
-                  <th className="px-3 py-2 text-right font-semibold">Total</th>
+                  <th className="px-1 py-1.5 font-semibold">Total</th>
                 </tr>
               </thead>
               <tbody className="text-gray-800 dark:text-dark-text">
@@ -211,44 +218,46 @@ const ContasReceberFaixas: React.FC<{
                       key={ym}
                       className={n % 2 ? "bg-gray-50 dark:bg-dark-bg/40" : "bg-white dark:bg-dark-bg-secondary"}
                     >
-                      <td className="px-3 py-1.5 font-semibold whitespace-nowrap">{rotuloMes(ym)}</td>
+                      <td className="border-b border-gray-200 px-1 py-1 font-semibold whitespace-nowrap dark:border-dark-border">{rotuloMes(ym)}</td>
                       {FAIXAS.map((f) => {
                         const val = m.get(f.id) ?? 0;
                         return (
                           <td
                             key={f.id}
-                            className="px-3 py-1.5 text-right whitespace-nowrap"
+                            className="border-b border-gray-200 px-0.5 py-1 leading-tight dark:border-dark-border"
                             title={val > 0.5 ? `${formatCurrency(val, false)} (${pct(val, tot)} do mês)` : undefined}
                           >
                             {v(val)}
                             {val > 0.5 && (
-                              <span className="ml-1 text-[10px] text-gray-400">{pct(val, tot)}</span>
+                              <span className="ml-1 inline-block text-[11px] text-gray-600 dark:text-dark-text-secondary">
+                                {pct(val, tot)}
+                              </span>
                             )}
                           </td>
                         );
                       })}
-                      <td className="px-3 py-1.5 text-right font-semibold whitespace-nowrap">{v(tot)}</td>
+                      <td className="border-b border-gray-200 px-1 py-1 font-semibold whitespace-nowrap dark:border-dark-border">{v(tot)}</td>
                     </tr>
                   );
                 })}
               </tbody>
               <tfoot>
-                <tr className="bg-slate-800 font-bold text-white">
-                  <td className="px-3 py-2">Total</td>
+                <tr className="bg-gray-100 font-semibold text-gray-900 dark:bg-dark-bg dark:text-dark-text">
+                  <td className="px-1 py-1.5">Total</td>
                   {FAIXAS.map((f) => {
                     const val = totalPorFaixa.get(f.id) ?? 0;
                     return (
-                      <td key={f.id} className="px-3 py-2 text-right whitespace-nowrap">
+                      <td key={f.id} className="px-0.5 py-1.5 leading-tight">
                         {v(val)}
                         {val > 0.5 && (
-                          <span className="ml-1 text-[10px] font-normal text-white/70">
+                          <span className="ml-1 inline-block text-[11px] font-normal text-gray-600 dark:text-dark-text-secondary">
                             {pct(val, totalGeral)}
                           </span>
                         )}
                       </td>
                     );
                   })}
-                  <td className="px-3 py-2 text-right whitespace-nowrap">{v(totalGeral)}</td>
+                  <td className="px-1 py-1.5 whitespace-nowrap">{v(totalGeral)}</td>
                 </tr>
               </tfoot>
             </table>
