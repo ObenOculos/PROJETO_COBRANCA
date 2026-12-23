@@ -6,6 +6,11 @@ import {
 } from "../../utils/formatters";
 import { useConsultaCache } from "../../hooks/useInadimplenciaHistorico";
 import { COR_EM_DIA, TONS_FAIXA } from "../../config/faixasAtraso";
+import { fimDoMes, inicioDoMes } from "../../filters/periodo";
+import type {
+  ColunaClientes,
+  SelecaoClientes,
+} from "./ContasReceberClientesModal";
 import { InfoDica } from "./ResumoEmpresa";
 
 // Contas a receber por faixa de atraso (08/12, anotacoes: "incluir rec por
@@ -57,7 +62,9 @@ const ContasReceberFaixas: React.FC<{
   dateTo: string;
   lojas: string[] | null;
   cobradores: string[] | null;
-}> = ({ dateFrom, dateTo, lojas, cobradores }) => {
+  /** Clicar num valor recebido: abre os clientes (item 167). */
+  onClientes: (s: SelecaoClientes) => void;
+}> = ({ dateFrom, dateTo, lojas, cobradores, onClientes }) => {
   const consulta = useConsultaCache<LinhaRpc[]>(
     `contasReceberFaixas|${dateFrom}|${dateTo}|${chaveLista(lojas)}|${chaveLista(cobradores)}`,
     async () => {
@@ -104,6 +111,33 @@ const ContasReceberFaixas: React.FC<{
         totalGeral: [...tf.values()].reduce((s, x) => s + x, 0),
       };
     }, [consulta.dados]);
+
+  /** Valor clicavel; ym = null: linha Total (o periodo todo). */
+  const valorClicavel = (
+    val: number,
+    coluna: ColunaClientes,
+    nome: string,
+    ym: string | null,
+  ) => {
+    const texto = v(val);
+    if (!texto) return null;
+    // O mes cortado pelo periodo do filtro.
+    const de = ym && inicioDoMes(ym) > dateFrom ? inicioDoMes(ym) : dateFrom;
+    const ate = ym && fimDoMes(ym) < dateTo ? fimDoMes(ym) : dateTo;
+    const periodo = ym
+      ? rotuloMes(ym)
+      : `${de.split("-").reverse().join("/")} a ${ate.split("-").reverse().join("/")}`;
+    return (
+      <button
+        type="button"
+        title={`Ver os clientes: ${nome}, ${periodo}`}
+        onClick={() => onClientes({ coluna, nome, de, ate, periodo })}
+        className="tabular-nums underline decoration-dotted decoration-gray-300 underline-offset-4 hover:text-blue-600 hover:decoration-solid dark:decoration-gray-600 dark:hover:text-blue-400"
+      >
+        {texto}
+      </button>
+    );
+  };
 
   const maxAtraso = Math.max(
     1,
@@ -227,7 +261,12 @@ const ContasReceberFaixas: React.FC<{
                             className="border-b border-gray-200 px-0.5 py-1 leading-tight dark:border-dark-border"
                             title={val > 0.5 ? `${formatCurrency(val, false)} (${pct(val, tot)} do mês)` : undefined}
                           >
-                            {v(val)}
+                            {valorClicavel(
+                              val,
+                              `faixa_${f.id}`,
+                              `Recebido · ${f.rotulo}`,
+                              ym,
+                            )}
                             {val > 0.5 && (
                               <span className="ml-1 inline-block text-[11px] text-gray-600 dark:text-dark-text-secondary">
                                 {pct(val, tot)}
@@ -236,7 +275,7 @@ const ContasReceberFaixas: React.FC<{
                           </td>
                         );
                       })}
-                      <td className="border-b border-gray-200 px-1 py-1 font-semibold whitespace-nowrap dark:border-dark-border">{v(tot)}</td>
+                      <td className="border-b border-gray-200 px-1 py-1 font-semibold whitespace-nowrap dark:border-dark-border">{valorClicavel(tot, "entrou", "Total que entrou", ym)}</td>
                     </tr>
                   );
                 })}
@@ -248,7 +287,12 @@ const ContasReceberFaixas: React.FC<{
                     const val = totalPorFaixa.get(f.id) ?? 0;
                     return (
                       <td key={f.id} className="px-0.5 py-1.5 leading-tight">
-                        {v(val)}
+                        {valorClicavel(
+                          val,
+                          `faixa_${f.id}`,
+                          `Recebido · ${f.rotulo}`,
+                          null,
+                        )}
                         {val > 0.5 && (
                           <span className="ml-1 inline-block text-[11px] font-normal text-gray-600 dark:text-dark-text-secondary">
                             {pct(val, totalGeral)}
@@ -257,7 +301,7 @@ const ContasReceberFaixas: React.FC<{
                       </td>
                     );
                   })}
-                  <td className="px-1 py-1.5 whitespace-nowrap">{v(totalGeral)}</td>
+                  <td className="px-1 py-1.5 whitespace-nowrap">{valorClicavel(totalGeral, "entrou", "Total que entrou", null)}</td>
                 </tr>
               </tfoot>
             </table>

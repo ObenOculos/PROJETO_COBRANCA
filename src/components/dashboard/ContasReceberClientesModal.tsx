@@ -25,7 +25,9 @@ export type ColunaClientes =
   | "ant_fora"
   | "atr_mes"
   | "atr_fora"
-  | "atrasados";
+  | "atrasados"
+  /** Recebido por faixa de atraso (0 = em dia; senao, 1o dia da faixa). */
+  | `faixa_${number}`;
 
 export interface SelecaoClientes {
   coluna: ColunaClientes;

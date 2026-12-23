@@ -846,6 +846,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
         dateTo={dateTo}
         lojas={lojasFiltro}
         cobradores={cobFiltro}
+        onClientes={setSelecao}
       />
     </div>
     {selecao && (
