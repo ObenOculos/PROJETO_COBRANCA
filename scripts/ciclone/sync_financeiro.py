@@ -231,6 +231,24 @@ FORMA_DESCONTO = 14
 # 20261130000005): perda -> desconto; renegociado -> como a forma 100.
 # Baixa nao classificada segue como recebido.
 CONTA_CAIXA_GERAL = "110101000001"
+# Decisao do gestor (2026-12-23, item 168 do PROGRESSO): por enquanto NADA do
+# CAIXA GERAL conta como recebido, nem a baixa classificada como "dinheiro".
+# Vale como perda (saldo zera, sem dinheiro); renegociado segue renegociado.
+# False = volta a regra por baixa descrita acima (a tabela nao foi alterada).
+IGNORAR_CAIXA_GERAL = True
+QUERY_BAIXAS_CAIXA_GERAL = """
+SELECT DISTINCT b.pgemp_codigo, b.fncrb_numerobaixa
+FROM fn_crbaixa b
+JOIN fn_crbaixaformapagamento bfp
+  ON bfp.pgemp_codigo = b.pgemp_codigo
+ AND bfp.pgfll_codigo = b.pgfll_codigo
+ AND bfp.fncrb_numerobaixa = b.fncrb_numerobaixa
+WHERE b.fncrb_situacao = 'B'
+  AND b.pgemp_codigo = ANY(%(empresas)s)
+  AND bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+  -- Renegociacao, desconto e PERCAS ja nao sao dinheiro pela propria forma.
+  AND bfp.fnfpt_codigo <> ALL(%(formas_sem_dinheiro)s)
+"""
 # Forma PERCAS / PREJUIZO (2026-12-18, item 63 / pergunta 7 ao financeiro):
 # baixa de divida que a empresa deu como perdida (contas "PROVISAO PARA
 # PERDAS" 330103000014 e "( - ) PERDIDAS" 110205000001; observacoes do tipo
@@ -783,6 +801,29 @@ def adicionar_renegociados_outra_empresa(conn, baixas_classificadas: dict) -> No
         "Acordos refeitos na outra empresa: %d achados, %d novos (os demais ja classificados)",
         len(achados), novos,
     )
+
+
+def ignorar_caixa_geral(conn, baixas_classificadas: dict) -> None:
+    """IGNORAR_CAIXA_GERAL: toda baixa da conta que ainda contaria como
+    recebido (sem classificacao ou "dinheiro") passa a valer como perda. Rodar
+    DEPOIS de adicionar_renegociados_outra_empresa. Erro aqui INTERROMPE a
+    rodada: seguir sem a lista voltaria a gravar tudo como recebido e a rodada
+    seguinte desfaria (historico falso)."""
+    if not IGNORAR_CAIXA_GERAL:
+        return
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_BAIXAS_CAIXA_GERAL, {
+            "empresas": list(EMPRESAS),
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "formas_sem_dinheiro": [FORMA_RENEGOCIACAO, FORMA_DESCONTO, FORMA_PERDA],
+        })
+        todas = {f'{r["pgemp_codigo"]}-{int(r["fncrb_numerobaixa"])}' for r in cur.fetchall()}
+    novas = todas - set(baixas_classificadas["perda"]) - set(baixas_classificadas["renegociado"])
+    baixas_classificadas["perda"].extend(sorted(novas))
+    baixas_classificadas["dinheiro"] = [
+        b for b in baixas_classificadas["dinheiro"] if b not in novas
+    ]
+    logger.info("Caixa Geral ignorado: %d baixas deixam de contar como recebido", len(novas))
 
 
 def casar_entradas_outra_empresa(linhas: list[dict], baixas_classificadas: dict) -> dict:
@@ -1732,6 +1773,7 @@ def main() -> None:
     conn_erp = conectar_ciclone()
     try:
         adicionar_renegociados_outra_empresa(conn_erp, baixas_classificadas)
+        ignorar_caixa_geral(conn_erp, baixas_classificadas)
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
         linhas_erp = extrair_titulos(
             conn_erp, baixas_classificadas, hoje if separa_cheque else date.max, limit=args.limit
