@@ -548,12 +548,13 @@ export const ListaClientesRecebido: React.FC<{
             {lista.length === 1 ? "cliente" : "clientes"}
           </span>
           <span className="text-right tabular-nums">
-            {formatCurrency(total)}
             {comJuros && (
-              <span className={`ml-2 font-normal ${SUAVE}`}>
-                + {formatCurrency(totalJuros)} de juros
+              <span className={`mr-2 font-normal ${SUAVE}`}>
+                {formatCurrency(total)} + {formatCurrency(totalJuros)} de juros =
               </span>
             )}
+            {comJuros && "Total "}
+            {formatCurrency(comJuros ? total + totalJuros : total)}
           </span>
         </div>
       </div>

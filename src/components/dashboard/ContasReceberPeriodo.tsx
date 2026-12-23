@@ -21,7 +21,6 @@ import {
 } from "../../hooks/useInadimplenciaHistorico";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { CardSimples, InfoDica } from "./ResumoEmpresa";
-import ContasReceberCheques from "./ContasReceberCheques";
 import ContasReceberFaixas from "./ContasReceberFaixas";
 import ContasReceberClientesModal, {
   ColunaClientes,
@@ -878,13 +877,12 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           Clique no mês para ver os dias e num valor para ver os clientes. Passe o mouse no nome da coluna para
           ver o que ela soma.
         </p>
+        {cheques.erro && (
+          <p className="text-[11px] text-red-700 dark:text-red-300">
+            Não foi possível carregar os cheques: a coluna "Em cheque" ficou de fora.
+          </p>
+        )}
       </section>
-
-      <ContasReceberCheques
-        lojas={lojasFiltro}
-        cobradores={cobFiltro}
-        onClientes={setSelecao}
-      />
 
       {/* Por faixa de atraso (08/12): atraso de hoje + recebido por faixa. */}
       <ContasReceberFaixas

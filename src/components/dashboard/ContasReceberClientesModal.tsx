@@ -153,7 +153,11 @@ const ContasReceberClientesModal: React.FC<{
     );
     return soJuros ? clientes.filter((c) => (c.juros ?? 0) > 0.005) : clientes;
   }, [dados, juros.dados, temJuros, soJuros]);
-  const titulo = `${nome} · ${periodo}`;
+  // Um dia so: a data completa vem na frente ("23/12/2026 · ...").
+  const titulo =
+    de === ate
+      ? `${de.split("-").reverse().join("/")} · ${nome}`
+      : `${nome} · ${periodo}`;
   const rotuloValor = ROTULO_VALOR[coluna];
 
   if (!dados || carregandoJuros) {

@@ -231,6 +231,14 @@ FORMA_DESCONTO = 14
 # 20261130000005): perda -> desconto; renegociado -> como a forma 100.
 # Baixa nao classificada segue como recebido.
 CONTA_CAIXA_GERAL = "110101000001"
+# Codigos de cliente abaixo de 100000 sao contas internas (ver QUERY_TITULOS) e
+# ficam fora da carga. Excecoes liberadas pelo gestor (2026-12-23, item 173 do
+# PROGRESSO): {codigo: tipos de titulo que entram}. 1 = CONTAS A RECEBER. O 44
+# leva tambem 16/121: o PIX dele entrou na outra empresa e a parcela original
+# foi baixada no CAIXA GERAL (ver TIPOS_ENTRADA_AVULSA). Nao tirar um codigo
+# daqui so porque quitou: o recebido dele sumiria do app.
+CODIGOS_LIBERADOS = {7: (1,), 44: (1, 16, 121), 66: (1,), 73: (1,)}
+LIBERADOS = [f"{cod}-{tipo}" for cod, tipos in CODIGOS_LIBERADOS.items() for tipo in tipos]
 # Decisao do gestor (2026-12-23, item 168 do PROGRESSO): por enquanto NADA do
 # CAIXA GERAL conta como recebido, nem a baixa classificada como "dinheiro".
 # Vale como perda (saldo zera, sem dinheiro); renegociado segue renegociado.
@@ -365,7 +373,7 @@ WITH avulsos AS (
     FROM fn_crtitulo
     WHERE fntti_codigo = ANY(%(tipos)s)
       AND pgemp_codigo = ANY(%(empresas)s)
-      AND pgcln_codigo >= 100000
+      AND (pgcln_codigo >= 100000 OR pgcln_codigo || '-' || fntti_codigo = ANY(%(liberados)s))
       AND fncrt_situacao <> 'C'
 ),
 formas AS (
@@ -425,7 +433,7 @@ JOIN fn_crbaixaformapagamento bfp
 WHERE b.fncrb_situacao = 'B'
   AND bfp.fnfpt_codigo = %(forma_cheque)s
   AND tb.pgemp_codigo = ANY(%(empresas)s)
-  AND tb.pgcln_codigo >= 100000
+  AND (tb.pgcln_codigo >= 100000 OR tb.pgcln_codigo = ANY(%(codigos_liberados)s))
 GROUP BY tb.pgcln_codigo
 """
 
@@ -477,7 +485,7 @@ WITH f AS (
      AND t.pgcln_codigo = tb.pgcln_codigo
      AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
     WHERE t.pgemp_codigo = ANY(%(empresas)s)
-      AND t.pgcln_codigo >= 100000
+      AND (t.pgcln_codigo >= 100000 OR t.pgcln_codigo || '-' || t.fntti_codigo = ANY(%(liberados)s))
     GROUP BY 1, 2, 3, 4, 5
     HAVING SUM(tb.fntbd_valorbaixa * f.dinheiro / NULLIF(f.total, 0)) > 0.005
 )
@@ -509,7 +517,7 @@ JOIN fn_crtitulo t
  AND t.pgcln_codigo = tb.pgcln_codigo
  AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
 WHERE t.pgemp_codigo = ANY(%(empresas)s)
-  AND t.pgcln_codigo >= 100000
+  AND (t.pgcln_codigo >= 100000 OR t.pgcln_codigo || '-' || t.fntti_codigo = ANY(%(liberados)s))
   AND COALESCE(tb.fntbd_valorjuro, 0) + COALESCE(tb.fntbd_valormulta, 0) > 0
 GROUP BY 1, 2, 3, 4
 """
@@ -643,8 +651,9 @@ WHERE t.pgemp_codigo = ANY(%(empresas)s)
   -- confirmadas (a propria FOCCO BRASIL, um socio, ~27 pessoas fisicas com
   -- lancamentos minusculos tipo adiantamento/reembolso, e processadoras de
   -- pagamento como BLU/CIELO/MERCADO PAGO). Todo cliente revendedor real
-  -- (as oticas que compram da FOCCO a prazo) comeca em 100000+.
-  AND t.pgcln_codigo >= 100000
+  -- (as oticas que compram da FOCCO a prazo) comeca em 100000+,
+  -- fora os CODIGOS_LIBERADOS.
+  AND (t.pgcln_codigo >= 100000 OR t.pgcln_codigo || '-' || t.fntti_codigo = ANY(%(liberados)s))
 ORDER BY t.pgemp_codigo, t.pgcln_codigo, t.fncrt_sequenciatitulo
 """
 
@@ -740,10 +749,30 @@ def extrair_renegociacoes(conn) -> list[dict]:
     return list(cabecalhos.values())
 
 
+def avisar_codigos_internos_devendo(conn) -> None:
+    """Codigo interno fora de CODIGOS_LIBERADOS com conta a receber (tipo 1) em
+    aberto: pode ser cliente de verdade. So avisa no log; quem libera e o gestor."""
+    with conn.cursor() as cur:
+        cur.execute("""
+            SELECT pgcln_codigo, COUNT(*), SUM(fncrt_saldo)
+            FROM fn_crtitulo
+            WHERE pgemp_codigo = ANY(%s) AND pgcln_codigo < 100000
+              AND pgcln_codigo <> ALL(%s) AND fntti_codigo = 1
+              AND fncrt_situacao NOT IN ('C', 'F') AND fncrt_saldo > 0
+            GROUP BY 1 ORDER BY 1
+        """, (list(EMPRESAS), list(CODIGOS_LIBERADOS)))
+        for codigo, titulos, saldo in cur.fetchall():
+            logger.warning(
+                "Codigo interno %s fora da carga com %d titulo(s) a receber, saldo %.2f -- "
+                "se for cliente, incluir em CODIGOS_LIBERADOS.", codigo, titulos, saldo,
+            )
+
+
 def extrair_ultima_baixa_cheque(conn) -> dict:
     """{pgcln_codigo (str): date} da ultima baixa paga em cheque."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(QUERY_ULTIMA_BAIXA_CHEQUE, {
+            "codigos_liberados": list(CODIGOS_LIBERADOS),
             "empresas": list(EMPRESAS),
             "forma_cheque": FORMA_CHEQUE,
         })
@@ -897,6 +926,7 @@ def marcar_entradas_outra_empresa(conn, linhas_erp: list[dict], baixas_classific
     rodada seguinte desfaria (historico falso, como em 07/12/2026)."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(QUERY_ENTRADAS_OUTRA_EMPRESA, {
+            "liberados": LIBERADOS,
             "empresas": list(EMPRESAS),
             "tipos": list(TIPOS_ENTRADA_AVULSA),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
@@ -926,6 +956,7 @@ def extrair_titulos(conn, baixas_classificadas: dict, cheque_corte: date, limit:
         sql += f"\nLIMIT {int(limit)}"
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(sql, {
+            "liberados": LIBERADOS,
             "empresas": list(EMPRESAS),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
@@ -966,6 +997,7 @@ def anexar_partes(conn, linhas_erp: list[dict], baixas_classificadas: dict, devo
     """row["partes"] = entradas do titulo (QUERY_PARTES), por data."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(QUERY_PARTES, {
+            "liberados": LIBERADOS,
             "empresas": list(EMPRESAS),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
@@ -995,6 +1027,7 @@ def extrair_juros(conn, baixas_classificadas: dict, devolvidos: set, hoje: date)
     """[{"uuid", "d", "v"}] dos juros e multa que ja entraram (item 171)."""
     with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
         cur.execute(QUERY_JUROS, {
+            "liberados": LIBERADOS,
             "empresas": list(EMPRESAS),
             "forma_renegociacao": FORMA_RENEGOCIACAO,
             "forma_desconto": FORMA_DESCONTO,
@@ -1923,6 +1956,7 @@ def main() -> None:
         renegociacoes = extrair_renegociacoes(conn_erp)
         logger.info("Extraindo ultima baixa em cheque por cliente...")
         ultima_cheque = extrair_ultima_baixa_cheque(conn_erp)
+        avisar_codigos_internos_devendo(conn_erp)
     finally:
         conn_erp.close()
     logger.info("%d titulos extraidos do Ciclone", len(linhas_erp))
