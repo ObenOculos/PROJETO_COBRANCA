@@ -21,11 +21,14 @@ import {
 } from "../../hooks/useInadimplenciaHistorico";
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { CardSimples, InfoDica } from "./ResumoEmpresa";
+import ContasReceberCheques from "./ContasReceberCheques";
 import ContasReceberFaixas from "./ContasReceberFaixas";
 import ContasReceberClientesModal, {
   ColunaClientes,
   SelecaoClientes,
 } from "./ContasReceberClientesModal";
+import { useChequesACair } from "../../hooks/useChequesACair";
+import { useJurosPagos } from "../../hooks/useJurosPagos";
 import { fimDoMes, inicioDoMes } from "../../filters/periodo";
 
 // Contas a receber por período (30/11, item 100): a tabela do Power BI da
@@ -67,6 +70,8 @@ interface Valores {
   atrNoMes: number;
   atrFora: number;
   emCheque: number;
+  /** Juros e multa pagos: informativo, fora de `recebido` (item 171). */
+  juros: number;
 }
 
 const num = (v: number | string | null | undefined): number =>
@@ -83,6 +88,7 @@ const ZERO: Valores = {
   atrNoMes: 0,
   atrFora: 0,
   emCheque: 0,
+  juros: 0,
 };
 
 const daRpc = (l: LinhaRpc): Valores => ({
@@ -96,6 +102,7 @@ const daRpc = (l: LinhaRpc): Valores => ({
   atrNoMes: num(l.atr_no_mes),
   atrFora: num(l.atr_fora),
   emCheque: num(l.em_cheque),
+  juros: 0, // vem de contas_receber_juros
 });
 
 const somar = (a: Valores, b: Valores): Valores => ({
@@ -109,6 +116,7 @@ const somar = (a: Valores, b: Valores): Valores => ({
   atrNoMes: a.atrNoMes + b.atrNoMes,
   atrFora: a.atrFora + b.atrFora,
   emCheque: a.emCheque + b.emCheque,
+  juros: a.juros + b.juros,
 });
 
 const pct = (parte: number, total: number): string =>
@@ -209,13 +217,13 @@ const COLUNAS: {
     dica: "Dessas parcelas, quanto já foi pago",
   },
   {
-    rotulo: "Em cheque, a compensar",
-    linhas: ["Em cheque", "a compensar"],
+    rotulo: "Em cheque, no dia em que cai",
+    linhas: ["Em cheque", "no dia que cai"],
     grupo: "titulo",
     soComCheque: true,
     valor: (x) => v(x.emCheque),
-    clientes: "cheque",
-    dica: "Dessas parcelas, o que foi pago em cheque pré-datado que ainda não compensou. Vira pago na data do cheque",
+    clientes: "cheque_mes",
+    dica: "Cheques pré-datados que ainda não compensaram, cada um no dia em que cai (não no vencimento da parcela). Por isso não fecha com o Título da mesma linha",
   },
   {
     rotulo: "A Receber",
@@ -239,7 +247,15 @@ const COLUNAS: {
     grupo: "pagamento",
     valor: (x) => v(x.recebido),
     clientes: "entrou",
-    dica: "Todo dinheiro que entrou, de qualquer parcela (pela data do pagamento)",
+    dica: "Todo dinheiro que entrou, de qualquer parcela (pela data do pagamento). Sem os juros",
+  },
+  {
+    rotulo: "Juros",
+    linhas: ["Juros", "fora do total"],
+    grupo: "pagamento",
+    valor: (x) => v(x.juros),
+    clientes: "juros",
+    dica: "Juros e multa que o cliente pagou além da parcela. Só para informar: não soma no Total que entrou nem no Comport%",
   },
   {
     rotulo: "Vlr Pago no dia",
@@ -299,9 +315,9 @@ const COLUNAS: {
 ];
 
 /** Larguras fixas: titulo, linhas e total sao tres tabelas alinhadas. */
-// Minimo de 876 px: cabe sem rolagem horizontal em 1366 px com o menu aberto.
-const LARGURA_PERIODO = 96;
-const LARGURA_COLUNA = 65;
+// Minimo de 877 px: cabe sem rolagem horizontal em 1366 px com o menu aberto.
+const LARGURA_PERIODO = 84;
+const LARGURA_COLUNA = 61;
 
 const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateFrom,
@@ -356,26 +372,50 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
     "total",
   );
 
+  const juros = useJurosPagos(
+    "entrou",
+    dateFrom,
+    dateTo,
+    lojasFiltro,
+    cobFiltro,
+  );
+
+  // Cheque a compensar no dia em que cai (item 172), nao no vencimento da
+  // parcela como a RPC devolve: uma parcela pode ter 10 cheques.
+  const cheques = useChequesACair(lojasFiltro, cobFiltro);
+
   // Mês -> dias (a RPC devolve por dia; o mês soma aqui).
   const meses = useMemo(() => {
     const m = new Map<
       string,
       { valores: Valores; dias: [string, Valores][] }
     >();
-    (dias.dados ?? [])
-      .filter((l) => l.chave)
-      .sort((a, b) => (a.chave as string).localeCompare(b.chave as string))
-      .forEach((l) => {
-        const dia = l.chave as string;
+    if (!dias.dados) return [];
+    const porDia = new Map(
+      dias.dados
+        .filter((l) => l.chave)
+        .map((l) => [l.chave as string, { ...daRpc(l), emCheque: 0 }]),
+    );
+    (cheques.dados ?? []).forEach((c) => {
+      if (c.dia < dateFrom || c.dia > dateTo) return;
+      const x = porDia.get(c.dia) ?? ZERO;
+      porDia.set(c.dia, { ...x, emCheque: x.emCheque + num(c.valor) });
+    });
+    (juros.dados ?? []).forEach((j) => {
+      const x = porDia.get(j.dia) ?? ZERO;
+      porDia.set(j.dia, { ...x, juros: x.juros + num(j.juros) });
+    });
+    [...porDia]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .forEach(([dia, val]) => {
         const ym = dia.slice(0, 7);
-        const val = daRpc(l);
         const atual = m.get(ym) ?? { valores: ZERO, dias: [] };
         atual.valores = somar(atual.valores, val);
         atual.dias.push([dia, val]);
         m.set(ym, atual);
       });
     return [...m.entries()];
-  }, [dias.dados]);
+  }, [dias.dados, juros.dados, cheques.dados, dateFrom, dateTo]);
   const totalTabela = useMemo(
     () => meses.reduce((s, [, x]) => somar(s, x.valores), ZERO),
     [meses],
@@ -839,6 +879,12 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           ver o que ela soma.
         </p>
       </section>
+
+      <ContasReceberCheques
+        lojas={lojasFiltro}
+        cobradores={cobFiltro}
+        onClientes={setSelecao}
+      />
 
       {/* Por faixa de atraso (08/12): atraso de hoje + recebido por faixa. */}
       <ContasReceberFaixas

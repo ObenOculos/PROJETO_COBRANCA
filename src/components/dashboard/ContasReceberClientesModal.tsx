@@ -5,6 +5,8 @@ import {
   LancamentoCobrador,
 } from "../../filters/resumoEmpresa";
 import { useConsultaCache } from "../../hooks/useInadimplenciaHistorico";
+import { useChequesACair } from "../../hooks/useChequesACair";
+import { useJurosPagos } from "../../hooks/useJurosPagos";
 import { Modal } from "../Modal";
 import { ListaClientesRecebido } from "./ClientesRecebidoModal";
 
@@ -26,6 +28,10 @@ export type ColunaClientes =
   | "atr_mes"
   | "atr_fora"
   | "atrasados"
+  /** O mesmo que "entrou", so com quem pagou juros (item 171). */
+  | "juros"
+  /** Cheques a cair, pela data do cheque (item 172). */
+  | "cheque_mes"
   /** Recebido por faixa de atraso (0 = em dia; senao, 1o dia da faixa). */
   | `faixa_${number}`;
 
@@ -39,7 +45,7 @@ export interface SelecaoClientes {
   periodo: string;
 }
 
-interface LinhaRpc {
+export interface LinhaClientes {
   documento: string;
   cliente: string | null;
   loja: string;
@@ -59,6 +65,7 @@ const ROTULO_VALOR: Partial<Record<ColunaClientes, string>> = {
   titulo: "Título",
   pago: "Já pago",
   cheque: "Em cheque",
+  cheque_mes: "Cheque",
   a_receber: "A receber",
 };
 
@@ -72,8 +79,12 @@ const ContasReceberClientesModal: React.FC<{
   nomeCobrador: Map<string, string>;
   onClose: () => void;
 }> = ({ selecao, lojas, cobradores, nomeCobrador, onClose }) => {
-  const { coluna, nome, de, ate, periodo } = selecao;
-  const { dados, erro } = useConsultaCache<LinhaRpc[]>(
+  const { nome, de, ate, periodo } = selecao;
+  const soJuros = selecao.coluna === "juros";
+  const coluna = soJuros ? "entrou" : selecao.coluna;
+  const porCheque = coluna === "cheque_mes";
+  const cheques = useChequesACair(lojas, cobradores, porCheque);
+  const consulta = useConsultaCache<LinhaClientes[]>(
     `contasReceberClientes|${coluna}|${de}|${ate}|${chaveLista(lojas)}|${chaveLista(cobradores)}`,
     async () => {
       const { data, error } = await supabase.rpc("contas_receber_clientes", {
@@ -84,15 +95,27 @@ const ContasReceberClientesModal: React.FC<{
         ...(cobradores ? { p_cobradores: cobradores } : {}),
       });
       if (error) throw error;
-      return (data ?? []) as unknown as LinhaRpc[];
+      return (data ?? []) as unknown as LinhaClientes[];
     },
-    true,
+    !porCheque,
     "Erro ao buscar os clientes do contas a receber:",
   );
-  const linhas = useMemo(
+  const erro = porCheque ? cheques.erro : consulta.erro;
+  const dados = useMemo(
     () =>
-      clientesDosLancamentos(
-        (dados ?? []).map(
+      porCheque
+        ? cheques.dados?.filter((l) => l.dia >= de && l.dia <= ate)
+        : consulta.dados,
+    [porCheque, cheques.dados, consulta.dados, de, ate],
+  );
+  // As colunas de titulo sao pelo vencimento: juros so nas de pagamento.
+  const temJuros = !ROTULO_VALOR[coluna];
+  const juros = useJurosPagos(coluna, de, ate, lojas, cobradores, temJuros);
+  const carregandoJuros = temJuros && !juros.dados && !juros.erro;
+  const linhas = useMemo(() => {
+    const clientes = clientesDosLancamentos(
+      [
+        ...(dados ?? []).map(
           (l): LancamentoCobrador => ({
             documento: l.documento,
             nome: l.cliente ?? undefined,
@@ -112,14 +135,28 @@ const ContasReceberClientesModal: React.FC<{
                   : "a vencer",
           }),
         ),
-        SEM_NOMES,
-      ),
-    [dados],
-  );
+        ...(temJuros ? (juros.dados ?? []) : []).map(
+          (l): LancamentoCobrador => ({
+            documento: l.documento,
+            nome: l.cliente ?? undefined,
+            razaoSocial: l.razao_social ?? undefined,
+            codigo: l.codigo ?? undefined,
+            loja: l.empresa ? `${l.loja} · Loja ${l.empresa}` : l.loja,
+            collectorId: l.cobrador,
+            dia: l.dia,
+            valor: 0,
+            juros: Number(l.juros) || 0,
+          }),
+        ),
+      ],
+      SEM_NOMES,
+    );
+    return soJuros ? clientes.filter((c) => (c.juros ?? 0) > 0.005) : clientes;
+  }, [dados, juros.dados, temJuros, soJuros]);
   const titulo = `${nome} · ${periodo}`;
   const rotuloValor = ROTULO_VALOR[coluna];
 
-  if (!dados) {
+  if (!dados || carregandoJuros) {
     return (
       <Modal isOpen onClose={onClose} title={titulo} size="5xl" tallHeight>
         <div
@@ -141,7 +178,9 @@ const ContasReceberClientesModal: React.FC<{
       titulo={titulo}
       linhas={linhas}
       nomeCobrador={nomeCobrador}
-      rotuloDia={rotuloValor ? "Vence em" : undefined}
+      rotuloDia={
+        porCheque ? "Cai em" : rotuloValor ? "Vence em" : undefined
+      }
       rotuloValor={rotuloValor}
       onClose={onClose}
     />

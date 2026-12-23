@@ -492,6 +492,28 @@ WHERE fncrt_uuid IN (
 )
 """
 
+# Item 171: juros e multa pagos em cada baixa, na mesma proporcao em dinheiro
+# do principal (Caixa Geral, renegociacao, desconto e perda ficam fora).
+QUERY_JUROS = QUERY_PARTES.split("), p AS (")[0] + """)
+SELECT t.fncrt_uuid::text AS uuid, f.baixa, f.dia, f.cheque > 0 AS cheque,
+       SUM((COALESCE(tb.fntbd_valorjuro, 0) + COALESCE(tb.fntbd_valormulta, 0))
+           * f.dinheiro / NULLIF(f.total, 0)) AS juros
+FROM fn_crtitulobaixado tb
+JOIN f
+  ON f.pgemp_codigo = tb.pgemp_codigo
+ AND f.pgfll_codigo = tb.pgfll_codigo
+ AND f.fncrb_numerobaixa = tb.fncrb_numerobaixa
+JOIN fn_crtitulo t
+  ON t.pgemp_codigo = tb.pgemp_codigo
+ AND t.pgfll_codigo = tb.pgfll_codigo
+ AND t.pgcln_codigo = tb.pgcln_codigo
+ AND t.fncrt_sequenciatitulo = tb.fncrt_sequenciatitulo
+WHERE t.pgemp_codigo = ANY(%(empresas)s)
+  AND t.pgcln_codigo >= 100000
+  AND COALESCE(tb.fntbd_valorjuro, 0) + COALESCE(tb.fntbd_valormulta, 0) > 0
+GROUP BY 1, 2, 3, 4
+"""
+
 
 QUERY_TITULOS = """
 WITH formas_por_baixa AS (
@@ -967,6 +989,66 @@ def anexar_partes(conn, linhas_erp: list[dict], baixas_classificadas: dict, devo
         "Entradas por data: %d titulos; cheques devolvidos marcados no app: %d",
         len(partes), len(devolvidos),
     )
+
+
+def extrair_juros(conn, baixas_classificadas: dict, devolvidos: set, hoje: date) -> list[dict]:
+    """[{"uuid", "d", "v"}] dos juros e multa que ja entraram (item 171)."""
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_JUROS, {
+            "empresas": list(EMPRESAS),
+            "forma_renegociacao": FORMA_RENEGOCIACAO,
+            "forma_desconto": FORMA_DESCONTO,
+            "forma_cheque": FORMA_CHEQUE,
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "sem_dinheiro": baixas_classificadas["perda"] + baixas_classificadas["renegociado"],
+            "forma_perda": FORMA_PERDA,
+            "baixas_dinheiro": baixas_classificadas["dinheiro"],
+        })
+        return [
+            {"uuid": r["uuid"], "d": r["dia"].isoformat(), "v": round(float(r["juros"]), 2)}
+            for r in cur.fetchall()
+            if r["juros"] and r["juros"] >= Decimal("0.005")
+            and not (r["cheque"] and (r["dia"] > hoje or r["baixa"] in devolvidos))
+        ]
+
+
+def gravar_juros(sb: "SupabaseRestClient", juros: list[dict], mapa_ids: dict) -> None:
+    """juros_pagos: so informacao de tela. Falha avisa e segue -- nunca derruba
+    a rodada. Lista vazia nao grava: seria erro de leitura, nao juro zero."""
+    if not juros:
+        logger.warning("Nenhum juro lido do Ciclone; juros_pagos fica como esta.")
+        return
+    por_id: dict = {}
+    for j in juros:
+        if j["uuid"] in mapa_ids:
+            por_id.setdefault(mapa_ids[j["uuid"]], []).append(j)
+    # Todos os titulos, para apagar o juro de baixa cancelada.
+    ids, mudou = sorted(set(mapa_ids.values())), 0
+    try:
+        for i in range(0, len(ids), 5000):
+            lote = ids[i : i + 5000]
+            mudou += sb.rpc("gravar_juros_pagos", {
+                "p_origem": "ciclone", "p_ids": lote,
+                "p_itens": [{"id": n, "d": j["d"], "v": j["v"]} for n in lote for j in por_id.get(n, [])],
+            }) or 0
+        logger.info("Juros pagos: %d titulos, %d linha(s) novas ou mudadas", len(por_id), mudou)
+    except RuntimeError as exc:
+        logger.warning("Juros nao gravados (migration 20261223000005 aplicada?): %s", exc)
+
+
+def so_juros() -> None:
+    """--so-juros: preenche os juros pagos sem rodar a carga."""
+    sb = conectar_cobranca()
+    baixas = carregar_baixas_classificadas(sb)
+    devolvidos = carregar_cheques_devolvidos(sb)
+    conn = conectar_ciclone()
+    try:
+        adicionar_renegociados_outra_empresa(conn, baixas)
+        ignorar_caixa_geral(conn, baixas)
+        juros = extrair_juros(conn, baixas, devolvidos, date.today())
+    finally:
+        conn.close()
+    gravar_juros(sb, juros, resolver_ids_parcela(sb, []))
 
 
 def montar_recebido_partes(partes: list[dict], hoje: date, valor_recebido: Decimal, aberto: bool):
@@ -1787,11 +1869,16 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None, help="limita a N titulos (teste)")
     parser.add_argument("--so-empresas", action="store_true",
                         help="so preenche a empresa (Loja 1/2) dos titulos, sem rodar a carga")
+    parser.add_argument("--so-juros", action="store_true",
+                        help="so preenche os juros pagos (coluna Juros), sem rodar a carga")
     args = parser.parse_args()
 
     configurar_log()
     if args.so_empresas:
         so_empresas()
+        return
+    if args.so_juros:
+        so_juros()
         return
     hoje = date.today()
 
@@ -1831,6 +1918,7 @@ def main() -> None:
         marcar_entradas_outra_empresa(conn_erp, linhas_erp, baixas_classificadas)
         if tem_partes:
             anexar_partes(conn_erp, linhas_erp, baixas_classificadas, cheques_devolvidos)
+        juros = extrair_juros(conn_erp, baixas_classificadas, cheques_devolvidos, hoje)
         logger.info("Extraindo renegociacoes...")
         renegociacoes = extrair_renegociacoes(conn_erp)
         logger.info("Extraindo ultima baixa em cheque por cliente...")
@@ -1931,6 +2019,7 @@ def main() -> None:
     logger.info("Resolvendo id_parcela para %d titulos...", len(uuids))
     mapa_ids = resolver_ids_parcela(sb, uuids)
     gravar_empresas(sb, {str(r["fncrt_uuid"]): r["pgemp_codigo"] for r in linhas_erp})
+    gravar_juros(sb, juros, mapa_ids)
 
     clientes_por_documento = {}
     codigos_por_documento: dict = {}

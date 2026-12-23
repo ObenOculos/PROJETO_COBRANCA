@@ -478,6 +478,8 @@ export interface ClienteRecebido {
   cobradores: string[];
   /** Entrou no periodo (mesma conta do numero do card). */
   recebido: number;
+  /** Juros e multa pagos, fora do `recebido` (so no Contas a receber). */
+  juros?: number;
   /** Dias (YYYY-MM-DD) em que entrou algo no periodo, em ordem. */
   dias: string[];
   pagou: boolean;
@@ -503,6 +505,7 @@ export type OrigemLancamento =
 export interface ParteRecebida {
   dia: string;
   valor: number;
+  juros?: number;
   loja: string;
   /** So na lista do cobrador. */
   origem?: OrigemLancamento;
@@ -548,12 +551,14 @@ export const filtrarClientesRecebido = (
     );
     if (partes.length === c.partes.length) return [c];
     const recebido = partes.reduce((t, p) => t + p.valor, 0);
-    if (Math.abs(recebido) <= 0.005) return [];
+    const juros = partes.reduce((t, p) => t + (p.juros ?? 0), 0);
+    if (Math.abs(recebido) <= 0.005 && juros <= 0.005) return [];
     return [
       {
         ...c,
         partes,
         recebido,
+        juros: c.juros === undefined ? undefined : juros,
         dias: unicos(partes.map((p) => p.dia)).sort(),
         lojas: unicos(partes.map((p) => p.loja)).filter((l) => !!l),
         cobradores: porParte
@@ -573,6 +578,8 @@ export interface LancamentoCobrador {
   collectorId: string;
   dia: string;
   valor: number;
+  /** Juros e multa, fora do `valor` (item 171). */
+  juros?: number;
   loja: string;
   /** Vazio = lista sem a coluna de origem (Contas a receber). */
   origem?: OrigemLancamento;
@@ -606,21 +613,25 @@ export const clientesDosLancamentos = (
       lojas: unicos(ls.map((l) => l.loja)),
       cobradores: unicos(ls.map((l) => l.collectorId)),
       recebido: ls.reduce((s, l) => s + l.valor, 0),
+      juros: ls.some((l) => l.juros !== undefined)
+        ? ls.reduce((s, l) => s + (l.juros ?? 0), 0)
+        : undefined,
       dias: unicos(ls.map((l) => l.dia)).sort(),
       pagou: true,
       acionado: false,
       origens: ls.some((l) => l.origem)
         ? unicos(ls.flatMap((l) => l.origem ?? []))
         : undefined,
-      partes: ls.map(({ dia, valor, loja, origem, collectorId }) => ({
+      partes: ls.map(({ dia, valor, juros, loja, origem, collectorId }) => ({
         dia,
         valor,
+        juros,
         loja,
         origem,
         collectorId,
       })),
     }))
-    .filter((c) => Math.abs(c.recebido) > 0.005)
+    .filter((c) => Math.abs(c.recebido) > 0.005 || (c.juros ?? 0) > 0.005)
     .sort(
       (a, b) =>
         b.recebido - a.recebido || a.cliente.localeCompare(b.cliente, "pt-BR"),

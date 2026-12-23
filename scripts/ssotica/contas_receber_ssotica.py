@@ -411,6 +411,40 @@ def _taxas_encargo(reg: dict) -> tuple:
     return pm, pj
 
 
+def juros_pagos(df: pd.DataFrame) -> tuple[list[int], list[dict]]:
+    """(parcelas da loja, juros que entraram) para a coluna Juros do app (item
+    171). Juro pago = o que passou do valor da parcela: quando a loja perdoa,
+    a SSÓtica preenche "Juros Pago" e põe o mesmo valor no Desconto."""
+    ids, itens = [], []
+    for reg in df.to_dict("records"):
+        n = _inteiro(reg.get("ID Parcela"))
+        if n is None:
+            continue
+        ids.append(n)
+        dia = _data(reg.get("Data de Recebimento"))
+        encargo = (_valor(reg.get("Multa Paga")) or 0) + (_valor(reg.get("Juros Pago")) or 0)
+        pago = round(min((_valor(reg.get("Valor Recebido")) or 0) - (_valor(reg.get("Valor Original")) or 0), encargo), 2)
+        if dia and pago > 0:
+            itens.append({"id": n, "d": dia, "v": pago})
+    return ids, itens
+
+
+def gravar_juros(df: pd.DataFrame, url: str, chave: str) -> None:
+    """Só informação de tela: falha avisa e segue, não derruba a rodada."""
+    ids, itens = juros_pagos(df)
+    h = {"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": "application/json"}
+    try:
+        for i in range(0, len(ids), 5000):
+            lote = set(ids[i:i + 5000])
+            r = requests.post(f"{url}/rest/v1/rpc/gravar_juros_pagos", headers=h, timeout=120, data=json.dumps({
+                "p_origem": "ssotica", "p_ids": sorted(lote), "p_itens": [x for x in itens if x["id"] in lote]}))
+            if r.status_code >= 400:
+                raise RuntimeError(f"{r.status_code}: {r.text[:300]}")
+        log.info("   juros pagos: %d parcela(s)", len(itens))
+    except (RuntimeError, requests.RequestException) as e:
+        log.warning("   juros não gravados (migration 20261223000005 aplicada?): %s", e)
+
+
 def aplicar_no_app(linhas: list[dict], url: str, chave: str) -> dict:
     """Envia em lotes para importar_parcelas_ssotica; soma os resultados."""
     h = {"apikey": chave, "Authorization": f"Bearer {chave}", "Content-Type": "application/json"}
@@ -537,6 +571,7 @@ def main() -> None:
                 if l["nome_da_loja"]:
                     no_relatorio.setdefault(l["nome_da_loja"], set()).add(l["id_parcela"])
             res = aplicar_no_app(linhas, *supa)
+            gravar_juros(df, *supa)
             ign = res.pop("ignoradas")
             por_motivo: dict[str, int] = {}
             for x in ign:

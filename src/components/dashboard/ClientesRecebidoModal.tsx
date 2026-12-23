@@ -26,7 +26,7 @@ import { Modal } from "../Modal";
 // (filtros, busca, paginas e rodape fixo). Clicar no cliente abre a Ficha.
 
 type Qual = "pagaram" | "acionados";
-type Coluna = "cliente" | "loja" | "cobrador" | "origem" | "dia" | "recebido";
+type Coluna = "cliente" | "loja" | "cobrador" | "origem" | "dia" | "recebido" | "juros";
 const ORIGENS: [OrigemLancamento, string][] = [
   ["ele mesmo", "Pelo cobrador"],
   ["pago na loja", "Pago na loja"],
@@ -107,6 +107,7 @@ export const ListaClientesRecebido: React.FC<{
   };
 
   const comOrigem = linhas.some((c) => c.origens);
+  const comJuros = linhas.some((c) => (c.juros ?? 0) > 0.005);
   const comRegistro = linhas.some((c) => c.registrado !== undefined);
   const comSituacao = linhas.some((c) =>
     c.origens?.some((o) => o === "vencido" || o === "a vencer"),
@@ -227,6 +228,8 @@ export const ListaClientesRecebido: React.FC<{
         return c.dias[c.dias.length - 1] ?? "";
       case "recebido":
         return c.recebido;
+      case "juros":
+        return c.juros || "";
     }
   };
   const ordenada = lista
@@ -248,7 +251,7 @@ export const ListaClientesRecebido: React.FC<{
     else {
       setColuna(k);
       // Valor e data: maior/mais recente primeiro; texto: de A a Z.
-      setDir(k === "recebido" || k === "dia" ? "desc" : "asc");
+      setDir(k === "recebido" || k === "juros" || k === "dia" ? "desc" : "asc");
     }
     setPagina(1);
   };
@@ -263,6 +266,7 @@ export const ListaClientesRecebido: React.FC<{
     </SortTh>
   );
   const total = lista.reduce((s, c) => s + c.recebido, 0);
+  const totalJuros = lista.reduce((s, c) => s + (c.juros ?? 0), 0);
   const paginaAtual = Math.min(
     pagina,
     Math.max(1, Math.ceil(lista.length / POR_PAGINA)),
@@ -270,7 +274,7 @@ export const ListaClientesRecebido: React.FC<{
   useEffect(() => {
     listaRef.current?.scrollTo({ top: 0 });
   }, [paginaAtual, qual, coluna, dir, quem, lojasFora, cobradoresFora]);
-  const colunas = 4 + (nomeCobrador ? 1 : 0) + (comOrigem ? 1 : 0);
+  const colunas = 4 + (nomeCobrador ? 1 : 0) + (comOrigem ? 1 : 0) + (comJuros ? 1 : 0);
 
   // Um modal por vez: a Ficha entra no lugar da lista e a lista volta depois.
   if (ficha) return ficha;
@@ -395,6 +399,7 @@ export const ListaClientesRecebido: React.FC<{
                   )}
                 {cabecalho("dia", rotuloDia)}
                 {cabecalho("recebido", rotuloValor, "!text-right")}
+                {comJuros && cabecalho("juros", "Juros", "!text-right")}
               </tr>
             </thead>
             <tbody>
@@ -492,15 +497,26 @@ export const ListaClientesRecebido: React.FC<{
                         <span
                           className={`font-normal ${SUAVE}`}
                           title={
-                            c.pagou
+                            c.juros
+                              ? "Só juros neste período"
+                              : c.pagou
                               ? "Registrado pelo cobrador no app; ainda sem baixa no sistema da loja neste período"
                               : "Não pagou no período"
                           }
                         >
-                          {c.pagou ? "sem baixa" : "–"}
+                          {c.pagou && !c.juros ? "sem baixa" : "–"}
                         </span>
                       )}
                     </td>
+                    {comJuros && (
+                      <td
+                        className={`${TD} whitespace-nowrap text-right tabular-nums ${SUAVE}`}
+                      >
+                        {(c.juros ?? 0) > 0.005
+                          ? formatCurrency(c.juros ?? 0)
+                          : "–"}
+                      </td>
+                    )}
                   </tr>
                 ))}
               {lista.length === 0 && (
@@ -531,7 +547,14 @@ export const ListaClientesRecebido: React.FC<{
             {lista.length.toLocaleString("pt-BR")}{" "}
             {lista.length === 1 ? "cliente" : "clientes"}
           </span>
-          <span className="tabular-nums">{formatCurrency(total)}</span>
+          <span className="text-right tabular-nums">
+            {formatCurrency(total)}
+            {comJuros && (
+              <span className={`ml-2 font-normal ${SUAVE}`}>
+                + {formatCurrency(totalJuros)} de juros
+              </span>
+            )}
+          </span>
         </div>
       </div>
     </Modal>
