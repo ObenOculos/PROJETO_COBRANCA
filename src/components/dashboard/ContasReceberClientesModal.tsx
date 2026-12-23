@@ -43,6 +43,10 @@ interface LinhaRpc {
   documento: string;
   cliente: string | null;
   loja: string;
+  /** Empresa no Ciclone (1 ou 2); null fora da Focco. */
+  empresa?: number | null;
+  razao_social?: string | null;
+  codigo?: string | null;
   cobrador: string;
   dia: string;
   /** So em a_receber: ja venceu. */
@@ -92,7 +96,11 @@ const ContasReceberClientesModal: React.FC<{
           (l): LancamentoCobrador => ({
             documento: l.documento,
             nome: l.cliente ?? undefined,
-            loja: l.loja,
+            razaoSocial: l.razao_social ?? undefined,
+            codigo: l.codigo ?? undefined,
+            // Focco: Loja 1 e Loja 2 viram lojas distintas na coluna, no
+            // filtro e na busca (item 169).
+            loja: l.empresa ? `${l.loja} · Loja ${l.empresa}` : l.loja,
             collectorId: l.cobrador,
             dia: l.dia,
             valor: Number(l.valor) || 0,

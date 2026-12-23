@@ -158,7 +158,11 @@ const matchesAmount = (
   return true;
 };
 
-const matchesSearch = (client: FilterableClient, search?: string): boolean => {
+/** Busca de cliente: nome, documento, apelido, razao social e codigo. */
+export const matchesSearch = (
+  client: Omit<FilterableClient, "collections">,
+  search?: string,
+): boolean => {
   const term = (search ?? "").toLowerCase();
   if (!term) return true;
   return Boolean(

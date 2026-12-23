@@ -546,6 +546,7 @@ WITH formas_por_baixa AS (
 )
 SELECT
     t.fncrt_uuid,
+    t.pgemp_codigo,
     t.pgcln_codigo,
     t.fncrt_numerotitulo,
     t.fncrt_parcela,
@@ -1278,6 +1279,47 @@ def resolver_ids_parcela(sb: SupabaseRestClient, uuids: list[str]) -> dict:
     return mapa
 
 
+def gravar_empresas(sb: SupabaseRestClient, empresa_por_uuid: dict) -> None:
+    """ciclone_titulo_map.empresa (1 = Loja 1, 2 = Loja 2, item 169): so grava
+    o que falta ou mudou, e so titulo ja mapeado. E informacao de tela: sem a
+    coluna ou com falha de rede, avisa e segue -- nunca derruba a rodada."""
+    try:
+        mudar, ultimo = [], 0
+        while True:
+            pagina = sb.request("GET", "ciclone_titulo_map", params={
+                "select": "fncrt_uuid,id_parcela,empresa",
+                "id_parcela": f"gt.{ultimo}",
+                "order": "id_parcela",
+                "limit": "1000",
+            })
+            for linha in pagina:
+                empresa = empresa_por_uuid.get(linha["fncrt_uuid"])
+                if empresa is not None and empresa != linha["empresa"]:
+                    mudar.append({**linha, "empresa": empresa})
+            if len(pagina) < 1000:
+                break
+            ultimo = pagina[-1]["id_parcela"]
+        for i in range(0, len(mudar), LOTE):
+            sb.request("POST", "ciclone_titulo_map", params={"on_conflict": "fncrt_uuid"},
+                       body=mudar[i : i + LOTE], upsert=True)
+        logger.info("ciclone_titulo_map: empresa gravada em %d titulos", len(mudar))
+    except RuntimeError as exc:
+        logger.warning("Empresa dos titulos nao gravada (migration 20261223000003 aplicada?): %s", exc)
+
+
+def so_empresas() -> None:
+    """--so-empresas: preenche a empresa dos titulos sem rodar a carga."""
+    conn = conectar_ciclone()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT fncrt_uuid::text, pgemp_codigo FROM fn_crtitulo WHERE pgemp_codigo = ANY(%s)",
+                        (list(EMPRESAS),))
+            empresas = dict(cur.fetchall())
+    finally:
+        conn.close()
+    gravar_empresas(conectar_cobranca(), empresas)
+
+
 # ---------------------------------------------------------------------------
 # Upsert em clientes. Duas regras, por dono do dado:
 #   CAMPOS_EDITAVEIS: so preenche o que estiver vazio -- nunca sobrescreve
@@ -1494,6 +1536,9 @@ COLUNAS_PROTEGIDAS = (
     # Fazem par com valor_recebido/desconto (item 139).
     "valor_em_cheque",
     "cheque_proximo_em",
+    # Datas de cada entrada: a lista do app ja soma o pagamento lancado nele
+    # (item 170); a do Ciclone nao fecharia com o valor protegido.
+    "recebido_partes",
 )
 
 
@@ -1740,9 +1785,14 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="so mostra o resumo, nao grava nada")
     parser.add_argument("--limit", type=int, default=None, help="limita a N titulos (teste)")
+    parser.add_argument("--so-empresas", action="store_true",
+                        help="so preenche a empresa (Loja 1/2) dos titulos, sem rodar a carga")
     args = parser.parse_args()
 
     configurar_log()
+    if args.so_empresas:
+        so_empresas()
+        return
     hoje = date.today()
 
     # Antes do Ciclone: a classificacao das baixas do CAIXA GERAL entra na
@@ -1880,6 +1930,7 @@ def main() -> None:
     uuids =[t.banco_dados["codigo_externo"] for t in transformadas]
     logger.info("Resolvendo id_parcela para %d titulos...", len(uuids))
     mapa_ids = resolver_ids_parcela(sb, uuids)
+    gravar_empresas(sb, {str(r["fncrt_uuid"]): r["pgemp_codigo"] for r in linhas_erp})
 
     clientes_por_documento = {}
     codigos_por_documento: dict = {}

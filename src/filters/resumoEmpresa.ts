@@ -470,6 +470,9 @@ export const origemVazia = (): RecebidoOrigem => ({
 export interface ClienteRecebido {
   documento: string;
   cliente: string;
+  /** Busca da lista; vazios quando a origem nao traz (usa o cadastro). */
+  razaoSocial?: string;
+  codigo?: string;
   lojas: string[];
   /** user_id das parcelas do cliente (carteira de hoje). */
   cobradores: string[];
@@ -574,6 +577,8 @@ export interface LancamentoCobrador {
   /** Vazio = lista sem a coluna de origem (Contas a receber). */
   origem?: OrigemLancamento;
   nome?: string;
+  razaoSocial?: string;
+  codigo?: string;
 }
 
 /** Clientes do recebido de cobrador(es): agrupa os MESMOS lancamentos que
@@ -596,6 +601,8 @@ export const clientesDosLancamentos = (
         nomePorDocumento.get(documento) ??
         ls.find((l) => l.nome)?.nome ??
         (documento || "Cliente não identificado"),
+      razaoSocial: ls.find((l) => l.razaoSocial)?.razaoSocial,
+      codigo: ls.find((l) => l.codigo)?.codigo,
       lojas: unicos(ls.map((l) => l.loja)),
       cobradores: unicos(ls.map((l) => l.collectorId)),
       recebido: ls.reduce((s, l) => s + l.valor, 0),

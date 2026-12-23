@@ -7,9 +7,11 @@ import {
   filtrarClientesRecebido,
   OrigemLancamento,
 } from "../../filters/resumoEmpresa";
-import { documentoCombina } from "../../filters/documento";
+import { matchesSearch } from "../../filters/predicates";
 import { rotuloDia as diaMes } from "../../filters/inadimplenciaHistorico";
 import { nomeCurtoLoja } from "../../config/lojas";
+import { useCollection } from "../../contexts/CollectionContext";
+import { razaoSocialDistinta } from "../../utils/clienteNome";
 import { formatCpfCnpj, formatCurrency } from "../../utils/formatters";
 import { pilulaFiltro, POR_PAGINA_CORRECOES } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -44,6 +46,13 @@ const TH =
   "px-3 py-2 text-xs font-semibold whitespace-nowrap bg-gray-50 text-gray-600 border-b border-gray-200 dark:bg-dark-bg dark:text-dark-text-secondary dark:border-dark-border";
 const TD = "px-3 py-2.5 border-b border-gray-100 dark:border-dark-border";
 const SUAVE = "text-gray-500 dark:text-dark-text-secondary";
+
+/** "ótica" acha "OTICA" e vice-versa. */
+const semAcento = (s?: string | null) =>
+  (s ?? "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase();
 
 /** A janela: recebe a lista pronta. */
 export const ListaClientesRecebido: React.FC<{
@@ -85,6 +94,18 @@ export const ListaClientesRecebido: React.FC<{
     return () => document.removeEventListener("keydown", esc);
   }, [onClose, ficha]);
 
+  // Razao social e codigo: da propria lista (Contas a receber) ou do cadastro.
+  const { clientesRegistry } = useCollection();
+  const cadastroDe = (c: ClienteRecebido) => {
+    const cad = clientesRegistry.get(c.documento);
+    return {
+      apelido: cad?.apelido,
+      razao: c.razaoSocial ?? cad?.razao_social,
+      codigo: (c.codigo ?? cad?.codigo_cliente_erp)?.trim() || undefined,
+      id: cad?.id,
+    };
+  };
+
   const comOrigem = linhas.some((c) => c.origens);
   const comRegistro = linhas.some((c) => c.registrado !== undefined);
   const comSituacao = linhas.some((c) =>
@@ -121,14 +142,25 @@ export const ListaClientesRecebido: React.FC<{
   );
 
   // Busca e filtros valem para a lista inteira; a pagina e cortada so no fim.
-  const termo = busca.trim().toLowerCase();
+  const termo = semAcento(busca.trim());
   const buscadas = termo
-    ? linhas.filter(
-        (c) =>
-          c.cliente.toLowerCase().includes(termo) ||
-          c.lojas.some((l) => l.toLowerCase().includes(termo)) ||
-          documentoCombina(c.documento, busca),
-      )
+    ? linhas.filter((c) => {
+        const cad = cadastroDe(c);
+        return (
+          c.lojas.some((l) => semAcento(l).includes(termo)) ||
+          matchesSearch(
+            {
+              documento: c.documento,
+              cliente: semAcento(c.cliente),
+              apelido: semAcento(cad.apelido),
+              razao_social: semAcento(cad.razao),
+              codigo_cliente_erp: cad.codigo,
+              codigo_cliente: cad.id,
+            },
+            termo,
+          )
+        );
+      })
     : linhas;
   const filtrar = (q: Quem) =>
     filtrarClientesRecebido(buscadas, {
@@ -273,7 +305,7 @@ export const ListaClientesRecebido: React.FC<{
             setBusca(v);
             setPagina(1);
           }}
-          placeholder="Buscar por nome, CPF ou loja"
+          placeholder="Buscar por nome, razão social, CPF/CNPJ, código ou loja"
         />
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 px-4 pt-2 sm:px-6">
@@ -368,7 +400,8 @@ export const ListaClientesRecebido: React.FC<{
             <tbody>
               {ordenada
                 .slice((paginaAtual - 1) * POR_PAGINA, paginaAtual * POR_PAGINA)
-                .map((c) => (
+                .map((c) => ({ c, cad: cadastroDe(c) }))
+                .map(({ c, cad }) => (
                   <tr
                     key={c.documento}
                     className="text-gray-800 hover:bg-gray-50 dark:text-dark-text dark:hover:bg-dark-bg-tertiary"
@@ -386,13 +419,23 @@ export const ListaClientesRecebido: React.FC<{
                           <Loader2 className="ml-1.5 inline h-3.5 w-3.5 animate-spin" />
                         )}
                       </button>
+                      {razaoSocialDistinta(cad.razao, c.cliente) && (
+                        <div className={`text-xs ${SUAVE}`}>
+                          {razaoSocialDistinta(cad.razao, c.cliente)}
+                        </div>
+                      )}
                       <div className={`text-xs ${SUAVE}`}>
                         {falhou === c.documento ? (
                           <span className="text-red-600 dark:text-red-400">
                             Não foi possível abrir a ficha.
                           </span>
                         ) : (
-                          formatCpfCnpj(c.documento)
+                          [
+                            formatCpfCnpj(c.documento),
+                            cad.codigo && `Cód. ${cad.codigo}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ")
                         )}
                       </div>
                       <div className={`text-xs sm:hidden ${SUAVE}`}>
