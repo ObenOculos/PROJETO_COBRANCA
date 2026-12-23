@@ -33,6 +33,16 @@ decidiu e quem entregou, com foto.
 CPF/CNPJ), banco, agência, conta, número, valor, vencimento, remetente (quem entregou) e
 observação. O emissor vem preenchido com o cliente e pode ser trocado.
 
+### Onde fica no app (23/12/2026)
+
+- Item **Financeiro** no menu. O rastreio de cheques é a primeira aba; contas a pagar, caixa e as
+  demais entram ali depois.
+- Gestor vê tudo, como hoje. Perfil novo **Financeiro** (`financeiro`) vê só este módulo.
+  Cobrador não vê o item.
+- A Marcia usa o perfil Financeiro e, ao entrar, cai direto no módulo.
+- Abrir o Financeiro não pode carregar a carteira de cobrança.
+- Correções › Cheques continua onde está: trata do cliente que pagou em cheque, não do papel.
+
 ### Regra dos 60 dias
 
 - Vale só para cheque **entregue ou depositado**. Sem destino confirmado, o cheque vencido não
@@ -59,15 +69,15 @@ Regras:
 1. A situação vem do último movimento. Nada é apagado; engano vira "cancelado", com motivo.
 2. Toda escrita passa por função do banco, que confere o perfil e a ordem dos passos.
 3. Mesmo banco, agência, conta e número não entra duas vezes.
-4. Leitura só para gestor e Marcia. A foto mostra CPF e conta bancária.
+4. Leitura só para os perfis gestor e financeiro. A foto mostra CPF e conta bancária.
 
 ## 5. Perfil da Marcia
 
 Ela não tem usuário no app hoje.
 
-- Criar um perfil novo só para cheques. Gestor daria acesso a tudo; cobrador entraria nas
+- Criar o perfil `financeiro`, que vê só o módulo Financeiro. Gestor daria acesso a tudo; cobrador entraria nas
   listas de carteira, metas e distribuição.
-- A tela dela abre direto em Cheques, sem carregar a carteira.
+- A tela dela abre direto em Financeiro › Cheques, sem carregar a carteira.
 - `clientes` só é lida por gestor ou pelo cobrador do cliente. A busca de cliente precisa de uma
   função própria que devolva só nome, código e documento.
 - **Antes de criar o login:** revisar o que um perfil novo consegue ler no banco.
