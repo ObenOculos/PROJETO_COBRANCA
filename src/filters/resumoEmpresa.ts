@@ -489,7 +489,13 @@ export interface ClienteRecebido {
   registrado?: boolean;
 }
 
-export type OrigemLancamento = "ele mesmo" | "acordo" | "pago na loja";
+export type OrigemLancamento =
+  | "ele mesmo"
+  | "acordo"
+  | "pago na loja"
+  // Contas a receber, coluna "A Receber" (item 167).
+  | "vencido"
+  | "a vencer";
 
 export interface ParteRecebida {
   dia: string;
@@ -565,7 +571,8 @@ export interface LancamentoCobrador {
   dia: string;
   valor: number;
   loja: string;
-  origem: OrigemLancamento;
+  /** Vazio = lista sem a coluna de origem (Contas a receber). */
+  origem?: OrigemLancamento;
   nome?: string;
 }
 
@@ -595,7 +602,9 @@ export const clientesDosLancamentos = (
       dias: unicos(ls.map((l) => l.dia)).sort(),
       pagou: true,
       acionado: false,
-      origens: unicos(ls.map((l) => l.origem)),
+      origens: ls.some((l) => l.origem)
+        ? unicos(ls.flatMap((l) => l.origem ?? []))
+        : undefined,
       partes: ls.map(({ dia, valor, loja, origem, collectorId }) => ({
         dia,
         valor,

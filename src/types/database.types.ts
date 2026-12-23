@@ -3088,6 +3088,16 @@ export type Database = {
           parcelas: number;
         }[];
       };
+      contas_receber_clientes: {
+        Args: {
+          p_ate: string;
+          p_cobradores?: string[];
+          p_coluna: string;
+          p_de: string;
+          p_lojas?: string[];
+        };
+        Returns: Json;
+      };
       contas_receber_periodo: {
         Args: {
           p_agrupar?: string;

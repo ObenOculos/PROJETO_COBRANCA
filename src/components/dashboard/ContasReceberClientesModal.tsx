@@ -1,0 +1,141 @@
+import React, { useMemo } from "react";
+import { supabase } from "../../lib/supabase";
+import {
+  clientesDosLancamentos,
+  LancamentoCobrador,
+} from "../../filters/resumoEmpresa";
+import { useConsultaCache } from "../../hooks/useInadimplenciaHistorico";
+import { Modal } from "../Modal";
+import { ListaClientesRecebido } from "./ClientesRecebidoModal";
+
+// Clicar num valor do Contas a receber abre os clientes que somam aquele
+// valor (item 167, 23/12), na mesma lista do Recebido. A aba nao carrega a
+// base, entao vem da RPC contas_receber_clientes (migration 20261223000001),
+// com as mesmas regras de contas_receber_periodo.
+
+/** Colunas com valor em dinheiro (as de % nao tem lista). */
+export type ColunaClientes =
+  | "titulo"
+  | "pago"
+  | "cheque"
+  | "a_receber"
+  | "entrou"
+  | "no_dia"
+  | "ant_mes"
+  | "ant_fora"
+  | "atr_mes"
+  | "atr_fora"
+  | "atrasados";
+
+export interface SelecaoClientes {
+  coluna: ColunaClientes;
+  /** Nome da coluna, como na tabela. */
+  nome: string;
+  de: string;
+  ate: string;
+  /** "dez/26", "21/12 seg"... */
+  periodo: string;
+}
+
+interface LinhaRpc {
+  documento: string;
+  cliente: string | null;
+  loja: string;
+  cobrador: string;
+  dia: string;
+  /** So em a_receber: ja venceu. */
+  vencida: boolean | null;
+  valor: number;
+}
+
+/** Colunas de titulo: a data e a do vencimento, nao a do pagamento. */
+const ROTULO_VALOR: Partial<Record<ColunaClientes, string>> = {
+  titulo: "Título",
+  pago: "Já pago",
+  cheque: "Em cheque",
+  a_receber: "A receber",
+};
+
+const SEM_NOMES = new Map<string, string>();
+const chaveLista = (l: string[] | null) => (l ? [...l].sort().join(",") : "*");
+
+const ContasReceberClientesModal: React.FC<{
+  selecao: SelecaoClientes;
+  lojas: string[] | null;
+  cobradores: string[] | null;
+  nomeCobrador: Map<string, string>;
+  onClose: () => void;
+}> = ({ selecao, lojas, cobradores, nomeCobrador, onClose }) => {
+  const { coluna, nome, de, ate, periodo } = selecao;
+  const { dados, erro } = useConsultaCache<LinhaRpc[]>(
+    `contasReceberClientes|${coluna}|${de}|${ate}|${chaveLista(lojas)}|${chaveLista(cobradores)}`,
+    async () => {
+      const { data, error } = await supabase.rpc("contas_receber_clientes", {
+        p_coluna: coluna,
+        p_de: de,
+        p_ate: ate,
+        ...(lojas ? { p_lojas: lojas } : {}),
+        ...(cobradores ? { p_cobradores: cobradores } : {}),
+      });
+      if (error) throw error;
+      return (data ?? []) as unknown as LinhaRpc[];
+    },
+    true,
+    "Erro ao buscar os clientes do contas a receber:",
+  );
+  const linhas = useMemo(
+    () =>
+      clientesDosLancamentos(
+        (dados ?? []).map(
+          (l): LancamentoCobrador => ({
+            documento: l.documento,
+            nome: l.cliente ?? undefined,
+            loja: l.loja,
+            collectorId: l.cobrador,
+            dia: l.dia,
+            valor: Number(l.valor) || 0,
+            origem:
+              l.vencida === null
+                ? undefined
+                : l.vencida
+                  ? "vencido"
+                  : "a vencer",
+          }),
+        ),
+        SEM_NOMES,
+      ),
+    [dados],
+  );
+  const titulo = `${nome} · ${periodo}`;
+  const rotuloValor = ROTULO_VALOR[coluna];
+
+  if (!dados) {
+    return (
+      <Modal isOpen onClose={onClose} title={titulo} size="5xl" tallHeight>
+        <div
+          className={`px-6 py-12 text-center text-sm ${
+            erro
+              ? "text-red-700 dark:text-red-300"
+              : "text-gray-500 dark:text-dark-text-secondary"
+          }`}
+        >
+          {erro
+            ? "Não foi possível carregar os clientes. Feche e tente de novo."
+            : "Carregando…"}
+        </div>
+      </Modal>
+    );
+  }
+  return (
+    <ListaClientesRecebido
+      titulo={titulo}
+      linhas={linhas}
+      nomeCobrador={nomeCobrador}
+      rotuloDia={rotuloValor ? "Vence em" : undefined}
+      rotuloValor={rotuloValor}
+      onClose={onClose}
+    />
+  );
+};
+
+export default ContasReceberClientesModal;

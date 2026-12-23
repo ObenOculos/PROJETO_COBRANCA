@@ -22,6 +22,11 @@ import {
 import FiltroMultiplo from "../common/FiltroMultiplo";
 import { CardSimples, InfoDica } from "./ResumoEmpresa";
 import ContasReceberFaixas from "./ContasReceberFaixas";
+import ContasReceberClientesModal, {
+  ColunaClientes,
+  SelecaoClientes,
+} from "./ContasReceberClientesModal";
+import { fimDoMes, inicioDoMes } from "../../filters/periodo";
 
 // Contas a receber por período (30/11, item 100): a tabela do Power BI da
 // Focco ("Acompanhamento Contas a Receber por Período") dentro do app, no
@@ -182,17 +187,21 @@ const COLUNAS: {
   destaque?: boolean;
   /** Só aparece quando há cheque a compensar no período. */
   soComCheque?: boolean;
+  /** Clicar no valor abre os clientes que somam ele (item 167). */
+  clientes?: ColunaClientes;
 }[] = [
   {
     rotulo: "Título do Período",
     grupo: "titulo",
     valor: (x) => v(x.titulo),
+    clientes: "titulo",
     dica: "Valor das parcelas que vencem (sábado e domingo contam na segunda)",
   },
   {
     rotulo: "Já pago desses títulos",
     grupo: "titulo",
     valor: (x) => v(x.recebidoTitulo),
+    clientes: "pago",
     dica: "Dessas parcelas, quanto já foi pago",
   },
   {
@@ -200,6 +209,7 @@ const COLUNAS: {
     grupo: "titulo",
     soComCheque: true,
     valor: (x) => v(x.emCheque),
+    clientes: "cheque",
     dica: "Dessas parcelas, o que foi pago em cheque pré-datado que ainda não compensou. Vira pago na data do cheque",
   },
   {
@@ -207,6 +217,7 @@ const COLUNAS: {
     destaque: true,
     grupo: "titulo",
     valor: (x) => v(x.aReceber),
+    clientes: "a_receber",
     dica: "Dessas parcelas, quanto falta pagar (desconto concedido não conta)",
   },
   {
@@ -220,42 +231,49 @@ const COLUNAS: {
     rotulo: "Total que entrou",
     grupo: "pagamento",
     valor: (x) => v(x.recebido),
+    clientes: "entrou",
     dica: "Todo dinheiro que entrou, de qualquer parcela (pela data do pagamento)",
   },
   {
     rotulo: "Vlr Pago no dia",
     grupo: "pagamento",
     valor: (x) => v(x.pagoNoDia),
+    clientes: "no_dia",
     dica: "Pago no próprio dia do vencimento",
   },
   {
     rotulo: "Vlr Ant. No Mês",
     grupo: "pagamento",
     valor: (x) => v(x.antNoMes),
+    clientes: "ant_mes",
     dica: "Pago antes do vencimento, parcela do mesmo mês",
   },
   {
     rotulo: "Vlr Ant. Fora do Mês",
     grupo: "pagamento",
     valor: (x) => v(x.antFora),
+    clientes: "ant_fora",
     dica: "Pago antes do vencimento, parcela de mês seguinte",
   },
   {
     rotulo: "Vlr Atr. Fora do Mês",
     grupo: "pagamento",
     valor: (x) => v(x.atrFora),
+    clientes: "atr_fora",
     dica: "Pago atrasado, parcela de mês anterior",
   },
   {
     rotulo: "Vlr Atr. no Mês",
     grupo: "pagamento",
     valor: (x) => v(x.atrNoMes),
+    clientes: "atr_mes",
     dica: "Pago atrasado, parcela do mesmo mês",
   },
   {
     rotulo: "Vlr Pagos Atr. Total",
     grupo: "pagamento",
     valor: (x) => v(x.atrFora + x.atrNoMes),
+    clientes: "atrasados",
     dica: "Atrasado fora do mês + atrasado no mês",
   },
   {
@@ -367,7 +385,49 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
 
   const erro = dias.erro || total.erro;
 
+  const nomeCobrador = useMemo(
+    () => new Map(users.map((u) => [u.id, u.name])),
+    [users],
+  );
+  const [selecao, setSelecao] = useState<SelecaoClientes | null>(null);
+  const periodoTotal = `${dateFrom.split("-").reverse().join("/")} a ${dateTo.split("-").reverse().join("/")}`;
+  const abrirTotal = (coluna: ColunaClientes, nome: string) => () =>
+    setSelecao({
+      coluna,
+      nome,
+      de: dateFrom,
+      ate: dateTo,
+      periodo: periodoTotal,
+    });
+  /** Valor da tabela; nas colunas de dinheiro, clicar abre os clientes. */
+  const celula = (
+    c: (typeof COLUNAS)[number],
+    x: Valores,
+    de: string,
+    ate: string,
+    periodo: string,
+  ) => {
+    const texto = c.valor(x);
+    const coluna = c.clientes;
+    if (!coluna || !texto) return texto;
+    return (
+      <button
+        type="button"
+        title={`Ver os clientes: ${c.rotulo}, ${periodo}`}
+        onClick={(e) => {
+          // A linha do mes abre/fecha os dias.
+          e.stopPropagation();
+          setSelecao({ coluna, nome: c.rotulo, de, ate, periodo });
+        }}
+        className="tabular-nums underline decoration-dotted decoration-gray-400 underline-offset-4 hover:text-blue-600 hover:decoration-solid dark:hover:text-blue-400"
+      >
+        {texto}
+      </button>
+    );
+  };
+
   return (
+    <>
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
       {/* Filtros numa linha (o período vem do cabeçalho) */}
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-700 dark:text-dark-text-secondary">
@@ -430,6 +490,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           numero={tv ? fmtValorCurto(tv.recebidoTitulo) : "…"}
           numeroHint={tv ? formatCurrency(tv.recebidoTitulo, false) : undefined}
           numeroLoading={carregando}
+          onNumero={abrirTotal("pago", "Já pago desses títulos")}
           frase="pago dos títulos do período"
           pilulas={
             tv && tv.emCheque > 0.01
@@ -451,6 +512,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           numero={tv ? fmtValorCurto(tv.aReceber) : "…"}
           numeroHint={tv ? formatCurrency(tv.aReceber, false) : undefined}
           numeroLoading={carregando}
+          onNumero={abrirTotal("a_receber", "A Receber")}
           frase="falta pagar"
           pilulas={
             t
@@ -497,6 +559,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           tema="indigo"
           numero={t ? t.clientes.toLocaleString("pt-BR") : "…"}
           numeroLoading={carregando}
+          onNumero={abrirTotal("a_receber", "A Receber")}
           frase="clientes com valor a receber"
         />
         <CardSimples
@@ -597,7 +660,16 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                                 : ""
                             }`}
                           >
-                            {c.valor(mes.valores)}
+                            {celula(
+                              c,
+                              mes.valores,
+                              // O mes cortado pelo periodo do filtro.
+                              inicioDoMes(ym) > dateFrom
+                                ? inicioDoMes(ym)
+                                : dateFrom,
+                              fimDoMes(ym) < dateTo ? fimDoMes(ym) : dateTo,
+                              rotuloMes(ym),
+                            )}
                           </td>
                         ))}
                       </tr>
@@ -630,7 +702,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                                       : ""
                                   }`}
                                 >
-                                  {c.valor(x)}
+                                  {celula(c, x, dia, dia, rotuloDia(dia))}
                                 </td>
                               ))}
                             </tr>
@@ -654,7 +726,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                           : ""
                       }`}
                     >
-                      {c.valor(totalTabela)}
+                      {celula(c, totalTabela, dateFrom, dateTo, periodoTotal)}
                     </td>
                   ))}
                 </tr>
@@ -663,7 +735,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
           </div>
         )}
         <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
-          Clique no mês para ver os dias. Passe o mouse no nome da coluna para
+          Clique no mês para ver os dias e num valor para ver os clientes. Passe o mouse no nome da coluna para
           ver o que ela soma.
         </p>
       </section>
@@ -676,6 +748,16 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
         cobradores={cobFiltro}
       />
     </div>
+    {selecao && (
+      <ContasReceberClientesModal
+        selecao={selecao}
+        lojas={lojasFiltro}
+        cobradores={cobFiltro}
+        nomeCobrador={nomeCobrador}
+        onClose={() => setSelecao(null)}
+      />
+    )}
+    </>
   );
 };
 

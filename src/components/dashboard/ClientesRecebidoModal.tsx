@@ -8,7 +8,7 @@ import {
   OrigemLancamento,
 } from "../../filters/resumoEmpresa";
 import { documentoCombina } from "../../filters/documento";
-import { rotuloDia } from "../../filters/inadimplenciaHistorico";
+import { rotuloDia as diaMes } from "../../filters/inadimplenciaHistorico";
 import { nomeCurtoLoja } from "../../config/lojas";
 import { formatCpfCnpj, formatCurrency } from "../../utils/formatters";
 import { pilulaFiltro, POR_PAGINA_CORRECOES } from "../../utils/listaGestor";
@@ -29,6 +29,8 @@ const ORIGENS: [OrigemLancamento, string][] = [
   ["ele mesmo", "Pelo cobrador"],
   ["pago na loja", "Pago na loja"],
   ["acordo", "Acordo"],
+  ["vencido", "Vencido"],
+  ["a vencer", "A vencer"],
 ];
 const nomeOrigem = (o: OrigemLancamento) =>
   ORIGENS.find(([id]) => id === o)?.[1] ?? o;
@@ -50,8 +52,19 @@ export const ListaClientesRecebido: React.FC<{
   inicial?: Qual;
   /** Mostra a coluna Cobrador (some na lista de um cobrador so). */
   nomeCobrador?: Map<string, string>;
+  /** Titulos das colunas de data e valor (Contas a receber: "Vence em"). */
+  rotuloDia?: string;
+  rotuloValor?: string;
   onClose: () => void;
-}> = ({ titulo, linhas, inicial = "pagaram", nomeCobrador, onClose }) => {
+}> = ({
+  titulo,
+  linhas,
+  inicial = "pagaram",
+  nomeCobrador,
+  rotuloDia = "Pagou em",
+  rotuloValor = "Recebido",
+  onClose,
+}) => {
   const [qual, setQual] = useState<Qual>(inicial);
   const [busca, setBusca] = useState("");
   const [pagina, setPagina] = useState(1);
@@ -73,6 +86,10 @@ export const ListaClientesRecebido: React.FC<{
   }, [onClose, ficha]);
 
   const comOrigem = linhas.some((c) => c.origens);
+  const comRegistro = linhas.some((c) => c.registrado !== undefined);
+  const comSituacao = linhas.some((c) =>
+    c.origens?.some((o) => o === "vencido" || o === "a vencer"),
+  );
   const opcoesLoja = useMemo<OpcaoFiltro[]>(
     () =>
       [
@@ -131,10 +148,12 @@ export const ListaClientesRecebido: React.FC<{
       ? []
       : comOrigem
         ? ORIGENS.filter(([o]) => linhas.some((c) => c.origens?.includes(o)))
-        : ([
-            ["registrado", "Cobrador registrou"],
-            ["nao-registrado", "Só na loja"],
-          ] as [Quem, string][])
+        : comRegistro
+          ? ([
+              ["registrado", "Cobrador registrou"],
+              ["nao-registrado", "Só na loja"],
+            ] as [Quem, string][])
+          : []
   ).map(([id, nome]) => ({
     id: id as Quem,
     nome,
@@ -166,7 +185,10 @@ export const ListaClientesRecebido: React.FC<{
       case "loja":
         return c.lojas.map(nomeCurtoLoja).join(", ");
       case "cobrador":
-        return c.cobradores.map((id) => nomeCobrador?.get(id) ?? "").join(", ");
+        return c.cobradores
+          .map((id) => nomeCobrador?.get(id) ?? "")
+          .filter(Boolean)
+          .join(", ");
       case "origem":
         return nomesOrigens(c.origens);
       case "dia":
@@ -334,9 +356,13 @@ export const ListaClientesRecebido: React.FC<{
                 {nomeCobrador &&
                   cabecalho("cobrador", "Cobrador", "hidden sm:table-cell")}
                 {comOrigem &&
-                  cabecalho("origem", "Origem", "hidden sm:table-cell")}
-                {cabecalho("dia", "Pagou em")}
-                {cabecalho("recebido", "Recebido", "!text-right")}
+                  cabecalho(
+                    "origem",
+                    comSituacao ? "Situação" : "Origem",
+                    "hidden sm:table-cell",
+                  )}
+                {cabecalho("dia", rotuloDia)}
+                {cabecalho("recebido", rotuloValor, "!text-right")}
               </tr>
             </thead>
             <tbody>
@@ -375,6 +401,7 @@ export const ListaClientesRecebido: React.FC<{
                           nomesOrigens(c.origens),
                           nomeCobrador &&
                             c.cobradores
+                              .filter(Boolean)
                               .map((id) => nomeCobrador.get(id) ?? "—")
                               .join(", "),
                         ]
@@ -388,6 +415,7 @@ export const ListaClientesRecebido: React.FC<{
                     {nomeCobrador && (
                       <td className={`${TD} hidden sm:table-cell`}>
                         {c.cobradores
+                          .filter(Boolean)
                           .map((id) => nomeCobrador.get(id) ?? "—")
                           .join(", ") || (
                           <span className={SUAVE}>sem cobrador</span>
@@ -401,10 +429,10 @@ export const ListaClientesRecebido: React.FC<{
                     )}
                     <td
                       className={`${TD} whitespace-nowrap tabular-nums`}
-                      title={c.dias.map(rotuloDia).join(", ")}
+                      title={c.dias.map(diaMes).join(", ")}
                     >
                       {c.dias.length > 0 &&
-                        rotuloDia(c.dias[c.dias.length - 1])}
+                        diaMes(c.dias[c.dias.length - 1])}
                       {c.dias.length > 1 && (
                         <span className={`text-xs ${SUAVE}`}>
                           {" "}
