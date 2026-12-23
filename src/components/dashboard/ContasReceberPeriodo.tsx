@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useMemo, useRef, useState } from "react";
 import {
   Banknote,
   ChevronDown,
@@ -285,6 +285,10 @@ const COLUNAS: {
   },
 ];
 
+/** Larguras fixas: titulo, linhas e total sao tres tabelas alinhadas. */
+const LARGURA_PERIODO = 128;
+const LARGURA_COLUNA = 94;
+
 const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
   dateFrom,
   dateTo,
@@ -384,6 +388,26 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
     });
 
   const erro = dias.erro || total.erro;
+
+  // So as linhas rolam na vertical (23/12); na horizontal as tres andam juntas.
+  const partesTabela = useRef<(HTMLDivElement | null)[]>([]);
+  const acompanharRolagem = (e: React.UIEvent<HTMLDivElement>) => {
+    const { scrollLeft } = e.currentTarget;
+    partesTabela.current.forEach((p) => {
+      if (p && p.scrollLeft !== scrollLeft) p.scrollLeft = scrollLeft;
+    });
+  };
+  const larguraTabela = {
+    minWidth: LARGURA_PERIODO + colunas.length * LARGURA_COLUNA,
+  };
+  const larguras = (
+    <colgroup>
+      <col style={{ width: LARGURA_PERIODO }} />
+      {colunas.map((c) => (
+        <col key={c.rotulo} />
+      ))}
+    </colgroup>
+  );
 
   const nomeCobrador = useMemo(
     () => new Map(users.map((u) => [u.id, u.name])),
@@ -593,13 +617,23 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
             Nenhum título no período.
           </div>
         ) : (
-          // Leitura (30/11): cabeçalho e total fixos ao rolar, fonte maior,
+          // Leitura (30/11): cabeçalho e total parados ao rolar, fonte maior,
           // mês em faixa cinza x dias em branco/zebra, linha mais grossa
           // separando "títulos" de "dinheiro que entrou", colunas-chave em
           // negrito. Cabeçalho escuro (contraste AA com texto branco).
-          <div className="isolate max-h-[70vh] overflow-auto rounded-xl border border-gray-300 dark:border-dark-border">
-            <table className="w-full min-w-[1150px] border-separate border-spacing-0 text-[13px] tabular-nums">
-              <thead className="sticky top-0 z-20">
+          // As tres partes reservam o espaco da barra (scrollbar-gutter), senao
+          // as colunas desalinham.
+          <div className="isolate overflow-hidden rounded-xl border border-gray-300 dark:border-dark-border">
+            <div
+              ref={(el) => {
+                partesTabela.current[0] = el;
+              }}
+              onScroll={acompanharRolagem}
+              className="overflow-hidden bg-teal-800 [scrollbar-gutter:stable]"
+            >
+            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
+              {larguras}
+              <thead>
                 <tr className="text-xs text-white">
                   <th className="sticky left-0 z-30 bg-slate-800 px-3 py-1.5" />
                   <th
@@ -632,6 +666,17 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                   ))}
                 </tr>
               </thead>
+            </table>
+            </div>
+            <div
+              ref={(el) => {
+                partesTabela.current[1] = el;
+              }}
+              onScroll={acompanharRolagem}
+              className="max-h-[calc(70vh-7rem)] overflow-auto [scrollbar-gutter:stable]"
+            >
+            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
+              {larguras}
               <tbody>
                 {meses.map(([ym, mes]) => {
                   const aberto = abertosEfetivos.has(ym);
@@ -712,7 +757,18 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                   );
                 })}
               </tbody>
-              <tfoot className="sticky bottom-0 z-20">
+            </table>
+            </div>
+            <div
+              ref={(el) => {
+                partesTabela.current[2] = el;
+              }}
+              onScroll={acompanharRolagem}
+              className="overflow-hidden bg-slate-800 [scrollbar-gutter:stable]"
+            >
+            <table style={larguraTabela} className="w-full table-fixed border-separate border-spacing-0 text-[13px] tabular-nums">
+              {larguras}
+              <tfoot>
                 <tr className="font-bold text-white">
                   <td className="sticky left-0 z-30 bg-slate-800 px-3 py-2">
                     Total
@@ -732,6 +788,7 @@ const ContasReceberPeriodo: React.FC<{ dateFrom: string; dateTo: string }> = ({
                 </tr>
               </tfoot>
             </table>
+            </div>
           </div>
         )}
         <p className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
