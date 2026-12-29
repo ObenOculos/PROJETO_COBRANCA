@@ -179,7 +179,13 @@ class SSOtica:
             data={"_token": _token(r.text), "email": self.email, "password": self.senha},
         )
         if urlsplit(r.url).path.rstrip("/") == "/login" or 'id="senha"' in r.text:
-            raise RuntimeError("Login na SSÓtica recusado (confira SSO_EMAIL/SSO_PASSWORD).")
+            # Motivo escrito pela própria tela de login (ex.: senha trocada no site).
+            motivo = _texto(BeautifulSoup(r.text, "lxml").select_one(".errors"))
+            raise RuntimeError(
+                "Login na SSÓtica recusado. "
+                + (f"O site respondeu: {motivo} " if motivo else "")
+                + "Se a senha mudou no site, atualize SSO_PASSWORD no .env."
+            )
         log.info("Login na SSÓtica ok")
 
     def canceladas(self, loja: str) -> tuple[list[dict], int | None]:
