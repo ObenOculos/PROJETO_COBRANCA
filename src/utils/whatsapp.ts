@@ -63,7 +63,20 @@ const urlWhatsApp = (telefone: string, mensagem?: string): string => {
 export const abrirWhatsApp = (telefone: string, mensagem?: string): void => {
   const url = urlWhatsApp(telefone, mensagem);
   if (!url) return;
-  const aba = window.open(url, ehCelular() ? "_blank" : WHATSAPP_TAB);
+  const destino = ehCelular() ? "_blank" : WHATSAPP_TAB;
+  // Extensao de navegador (bloqueador de pop-up) pode trocar window.open por
+  // algo que nao e funcao, e o clique morria com erro (29/12). O link abre
+  // igual, na mesma aba fixa. Sem noopener: ver acima.
+  if (typeof window.open !== "function") {
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = destino;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    return;
+  }
+  const aba = window.open(url, destino);
   if (aba) {
     try {
       aba.opener = null;
