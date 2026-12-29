@@ -564,12 +564,14 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [pagamentoSemContato, setPagamentoSemContato] = useState(false);
   const abrirRegistroDePagamento = () => {
     // Acordo cobrindo tudo: o pagamento e do acordo. Com venda fora dele
-    // (17/12), segue para o Receber pagamento, que lista so as de fora.
+    // (17/12), segue para o Receber pagamento (so as de fora), com o aviso
+    // de acordo ativo antes.
     if (acordoAtivo && !temVendaForaDoAcordo) {
       setAcordoDetalheId(acordoAtivo.id);
     } else {
       setPagamentoSemContato(true);
-      setIsGeneralPaymentModalOpen(true);
+      if (acordoAtivo) setShowAcordoAtivoConfirm(true);
+      else setIsGeneralPaymentModalOpen(true);
     }
   };
   useEffect(() => {
@@ -839,9 +841,8 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const mostrarReceber =
     (isCollectorType(userType) || souGestor) && hasRealPendingValue;
   const abrirReceber = () => {
-    // Com parcela fora do acordo (29/12), o Receber abre direto: a tela ja
-    // avisa do acordo e lista so as de fora.
-    if (acordoAtivo && !temVendaForaDoAcordo) {
+    // O aviso de acordo ativo aparece SEMPRE antes (usuario, 29/12).
+    if (acordoAtivo) {
       setShowAcordoAtivoConfirm(true);
     } else {
       setIsGeneralPaymentModalOpen(true);
@@ -2524,10 +2525,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
                 </h3>
               </div>
               <p className="text-sm text-gray-600">
-                Títulos vinculados ao acordo não podem ser pagos por aqui — o
-                sistema vai recusar e manter o valor neles. Só títulos fora do
-                acordo (se houver) serão aplicados. Para pagar o acordo, use a
-                tela dele.
+                {temVendaForaDoAcordo
+                  ? "Aqui você recebe só as parcelas que estão fora do acordo. Para receber uma parcela do acordo, use a tela dele."
+                  : "Títulos vinculados ao acordo não podem ser pagos por aqui — o sistema vai recusar e manter o valor neles. Para pagar o acordo, use a tela dele."}
               </p>
             </div>
             <div className="px-6 py-4 border-t border-gray-200 flex flex-col sm:flex-row gap-3 sm:justify-end">
