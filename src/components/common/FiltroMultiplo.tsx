@@ -8,6 +8,8 @@ export interface OpcaoFiltro {
   nome: string;
   /** Cobrador: perfil dele. Com ele a lista sai separada por categoria. */
   tipo?: UserType | null;
+  /** Quantos itens da lista (aparece a direita). */
+  qtd?: number;
 }
 
 const Marca: React.FC<{ marcado: boolean; parcial?: boolean }> = ({
@@ -117,7 +119,10 @@ const FiltroMultiplo: React.FC<{
           checked={marcado}
           onChange={() => alternar(o.id)}
         />
-        {o.nome}
+        <span className="flex-1">{o.nome}</span>
+        {o.qtd !== undefined && (
+          <span className="text-gray-500 dark:text-dark-text-secondary">{o.qtd}</span>
+        )}
       </label>
     );
   };

@@ -9,11 +9,14 @@ import {
   ListChecks,
   Loader2,
   Send,
+  Tag,
   Undo2,
+  Users,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
-import { CampoBusca, FiltroCobradores } from "../common/KitListaGestor";
+import { CampoBusca } from "../common/KitListaGestor";
+import FiltroMultiplo from "../common/FiltroMultiplo";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { abrirWhatsApp } from "../../utils/whatsapp";
@@ -131,10 +134,13 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [secao, setSecao] = useState<"pendentes" | "resolvidos">("pendentes");
-  const [tipo, setTipo] = useState<Tipo | "">(tipoInicial ?? "");
-  const [situacao, setSituacao] = useState<SituacaoAcordo | "">("");
+  // Filtros de marcar varios: guardam o que foi DESMARCADO (vazio = todos).
+  const [semTipos, setSemTipos] = useState<Set<string>>(
+    () => new Set(tipoInicial ? TIPOS.map((t) => t.key).filter((k) => k !== tipoInicial) : []),
+  );
+  const [semSituacoes, setSemSituacoes] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState("");
-  const [quem, setQuem] = useState("");
+  const [semPessoas, setSemPessoas] = useState<Set<string>>(new Set());
   const [pagina, setPagina] = useState(1);
   const [reabrindo, setReabrindo] = useState<number | null>(null);
   const [motivo, setMotivo] = useState("");
@@ -256,40 +262,56 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     [busca, identificar],
   );
   const listaSecao = secao === "pendentes" ? pendentes : resolvidos;
-  const porTipo = useMemo(() => {
-    const m = new Map<Tipo, number>();
-    listaSecao
-      .filter((i) => casaBusca(i) && (!quem || i.quem === quem))
-      .forEach((i) => m.set(i.tipo, (m.get(i.tipo) ?? 0) + 1));
-    return m;
-  }, [listaSecao, casaBusca, quem]);
-  const porQuem = useMemo(
-    () =>
+  // A quantidade de cada opcao segue a busca e o outro filtro.
+  const opcoesTipo = useMemo(() => {
+    const base = listaSecao.filter((i) => casaBusca(i) && !semPessoas.has(i.quem));
+    return TIPOS.map((t) => ({
+      id: t.key,
+      nome: t.label,
+      qtd: base.filter((i) => i.tipo === t.key).length,
+    }));
+  }, [listaSecao, casaBusca, semPessoas]);
+  // Todas as pessoas das duas secoes: a lista nao muda ao trocar de secao.
+  const opcoesPessoa = useMemo(() => {
+    const qtd = new Map(
       contarPorCobrador(
-        listaSecao.filter((i) => casaBusca(i) && (!tipo || i.tipo === tipo)),
+        listaSecao.filter((i) => casaBusca(i) && !semTipos.has(i.tipo)),
         (i) => i.quem,
       ),
-    [listaSecao, casaBusca, tipo],
-  );
-  // O filtro por pessoa usa o nome como chave.
-  const nomes = useMemo(() => new Map(porQuem.map(([n]) => [n, n])), [porQuem]);
+    );
+    return Array.from(new Set(itens.map((i) => i.quem)))
+      .map((n) => ({ id: n, nome: n === "—" ? "Sem nome registrado" : n, qtd: qtd.get(n) ?? 0 }))
+      .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [itens, listaSecao, casaBusca, semTipos]);
   const semSituacao = useMemo(
     () =>
       listaSecao.filter(
-        (i) => casaBusca(i) && (!tipo || i.tipo === tipo) && (!quem || i.quem === quem),
+        (i) => casaBusca(i) && !semTipos.has(i.tipo) && !semPessoas.has(i.quem),
       ),
-    [listaSecao, casaBusca, tipo, quem],
+    [listaSecao, casaBusca, semTipos, semPessoas],
   );
-  // Situacao do acordo: so com o tipo Acordo escolhido, nos pendentes.
-  const filtraSituacao = tipo === "acordo" && secao === "pendentes";
+  // Situacao do acordo: so com o tipo Acordo sozinho, nos pendentes.
+  const filtraSituacao =
+    secao === "pendentes" && TIPOS.every((t) => semTipos.has(t.key) === (t.key !== "acordo"));
   const filtrados = useMemo(
     () =>
-      filtraSituacao && situacao
-        ? semSituacao.filter((i) => i.acordo?.situacao === situacao)
+      filtraSituacao
+        ? semSituacao.filter((i) => !i.acordo || !semSituacoes.has(i.acordo.situacao))
         : semSituacao,
-    [semSituacao, filtraSituacao, situacao],
+    [semSituacao, filtraSituacao, semSituacoes],
   );
-  useEffect(() => setPagina(1), [busca, quem, tipo, secao, situacao]);
+  const temFiltro =
+    !!busca.trim() ||
+    semTipos.size > 0 ||
+    semPessoas.size > 0 ||
+    (filtraSituacao && semSituacoes.size > 0);
+  const limparFiltros = () => {
+    setBusca("");
+    setSemTipos(new Set());
+    setSemPessoas(new Set());
+    setSemSituacoes(new Set());
+  };
+  useEffect(() => setPagina(1), [busca, semPessoas, semTipos, secao, semSituacoes]);
   const paginaItens = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   const confirmarReabertura = async (l: LinhaDivergenciaCancelamento) => {
@@ -632,45 +654,56 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           <div className="space-y-2">
             <CampoBusca valor={busca} onChange={setBusca} placeholder="Buscar por nome, CPF/CNPJ ou código" />
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className={pilulaFiltro(!tipo)} onClick={() => setTipo("")}>
-                Todos os tipos
-              </button>
-              {TIPOS.map((t) => {
-                const Icone = t.icon;
-                return (
-                  <button
-                    key={t.key}
-                    className={pilulaFiltro(tipo === t.key)}
-                    onClick={() => setTipo(tipo === t.key ? "" : t.key)}
-                  >
-                    <Icone className="h-3 w-3" />
-                    {t.label}
-                    <span className="opacity-70">{porTipo.get(t.key) ?? 0}</span>
-                  </button>
-                );
-              })}
-              <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
-              <FiltroCobradores contagem={porQuem} selecionado={quem} onChange={setQuem} nomePorId={nomes} />
-            </div>
-            {filtraSituacao && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button className={pilulaFiltro(!situacao)} onClick={() => setSituacao("")}>
-                  Todas as situações
+              <FiltroMultiplo
+                opcoes={opcoesTipo}
+                excluidos={semTipos}
+                onChange={setSemTipos}
+                textos={{ todos: "Todos os tipos", nenhum: "Nenhum tipo", plural: "tipos" }}
+                pilula={{
+                  icone: <Tag className="h-3 w-3" />,
+                  classe: pilulaFiltro(semTipos.size > 0),
+                }}
+              />
+              {filtraSituacao && (
+                <FiltroMultiplo
+                  opcoes={SITUACOES_PENDENTES.map((s) => ({
+                    id: s.key,
+                    nome: s.label,
+                    qtd: semSituacao.filter((i) => i.acordo?.situacao === s.key).length,
+                  }))}
+                  excluidos={semSituacoes}
+                  onChange={setSemSituacoes}
+                  textos={{
+                    todos: "Todas as situações",
+                    nenhum: "Nenhuma situação",
+                    plural: "situações",
+                  }}
+                  pilula={{
+                    icone: <Hourglass className="h-3 w-3" />,
+                    classe: pilulaFiltro(semSituacoes.size > 0),
+                  }}
+                />
+              )}
+              <FiltroMultiplo
+                opcoes={opcoesPessoa}
+                excluidos={semPessoas}
+                onChange={setSemPessoas}
+                textos={{ todos: "Todas as pessoas", nenhum: "Nenhuma pessoa", plural: "pessoas" }}
+                pilula={{
+                  icone: <Users className="h-3 w-3" />,
+                  classe: pilulaFiltro(semPessoas.size > 0),
+                }}
+              />
+              {temFiltro && (
+                <button
+                  type="button"
+                  onClick={limparFiltros}
+                  className="px-1.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                >
+                  Limpar filtros
                 </button>
-                {SITUACOES_PENDENTES.map((s) => (
-                  <button
-                    key={s.key}
-                    className={pilulaFiltro(situacao === s.key)}
-                    onClick={() => setSituacao(situacao === s.key ? "" : s.key)}
-                  >
-                    {s.label}
-                    <span className="opacity-70">
-                      {semSituacao.filter((i) => i.acordo?.situacao === s.key).length}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
+              )}
+            </div>
           </div>
           {ficha.falhou && (
             <div className="text-xs text-amber-700 dark:text-amber-400">
