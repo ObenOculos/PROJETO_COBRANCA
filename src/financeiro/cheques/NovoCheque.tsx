@@ -50,7 +50,6 @@ const Foto: React.FC<{
       <input
         type="file"
         accept="image/*"
-        capture="environment"
         aria-label={rotulo}
         className="absolute inset-0 cursor-pointer opacity-0"
         onChange={(e) => {
