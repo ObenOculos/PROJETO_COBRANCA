@@ -7,7 +7,10 @@ Atualização diária SSÓtica -> Power BI + Sistema de Cobrança, num passo só
   1. contas_receber_ssotica.py --power-bi --app
      baixa o contas a receber de todas as lojas, grava as planilhas no
      \\\\ciclone (Power BI) e aplica no app (parcelas novas, pagamentos,
-     vencimentos);
+     vencimentos). De segunda a sábado vai com --leve (em aberto + pagas nos
+     últimos 6 meses); no domingo, completa. Se a completa de domingo não
+     rodou (PC desligado, falha), ela é feita no próximo dia. Para forçar:
+     atualizar_ssotica.py --leve | --completa;
   2. cancelados_ssotica.py --gravar
      vendas canceladas na SSÓtica -> parcelas Cancelado no app;
   3. sumidas_ssotica.py --gravar
@@ -23,6 +26,7 @@ saida/sumidas_ssotica.log.
 """
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
 
 PASTA = Path(__file__).resolve().parent
@@ -36,7 +40,25 @@ ETAPAS = [
 DEPENDE_DE = {"sumidas_ssotica.py": "contas_receber_ssotica.py"}
 
 
+DOMINGO = 6
+
+
+def carga_leve(hoje: date) -> bool:
+    if "--completa" in sys.argv:
+        return False
+    if "--leve" in sys.argv:
+        return True
+    try:
+        ultima = date.fromisoformat(
+            (PASTA / "saida" / "contas_receber_ultima_completa.txt").read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return False
+    return hoje.weekday() != DOMINGO and (hoje - ultima).days < 7
+
+
 def main() -> int:
+    if carga_leve(date.today()):
+        ETAPAS[0].append("--leve")
     falhas = []
     for etapa in ETAPAS:
         if DEPENDE_DE.get(etapa[0]) in falhas:

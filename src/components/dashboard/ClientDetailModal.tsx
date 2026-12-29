@@ -564,13 +564,12 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const [pagamentoSemContato, setPagamentoSemContato] = useState(false);
   const abrirRegistroDePagamento = () => {
     // Acordo cobrindo tudo: o pagamento e do acordo. Com venda fora dele
-    // (17/12), segue para o Receber pagamento com o aviso de acordo ativo.
+    // (17/12), segue para o Receber pagamento, que lista so as de fora.
     if (acordoAtivo && !temVendaForaDoAcordo) {
       setAcordoDetalheId(acordoAtivo.id);
     } else {
       setPagamentoSemContato(true);
-      if (acordoAtivo) setShowAcordoAtivoConfirm(true);
-      else setIsGeneralPaymentModalOpen(true);
+      setIsGeneralPaymentModalOpen(true);
     }
   };
   useEffect(() => {
@@ -840,7 +839,9 @@ const ClientDetailModal: React.FC<ClientDetailModalProps> = ({
   const mostrarReceber =
     (isCollectorType(userType) || souGestor) && hasRealPendingValue;
   const abrirReceber = () => {
-    if (getAcordoAtivoDoCliente(clientGroup.document)) {
+    // Com parcela fora do acordo (29/12), o Receber abre direto: a tela ja
+    // avisa do acordo e lista so as de fora.
+    if (acordoAtivo && !temVendaForaDoAcordo) {
       setShowAcordoAtivoConfirm(true);
     } else {
       setIsGeneralPaymentModalOpen(true);

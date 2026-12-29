@@ -37,6 +37,7 @@ import {
   clientBalanceSplit,
   hasInstallmentBalance,
   round2,
+  tituloForaDeAcordo,
 } from "../../filters/clientStatus";
 import { encargoParcela, isTituloCiclone } from "../../filters/encargos";
 import {
@@ -167,7 +168,13 @@ interface SaleDistributionItem {
 }
 
 const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
-  ({ clientGroup, clientSales, onClose, onSuccess, contatoJaRegistrado }) => {
+  ({
+    clientGroup,
+    clientSales: vendasDoCliente,
+    onClose,
+    onSuccess,
+    contatoJaRegistrado,
+  }) => {
     const {
       scheduleVisit,
       processSalePayment,
@@ -180,6 +187,41 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     const acordoAtivo = clientGroup.document
       ? getAcordoAtivoDoCliente(clientGroup.document)
       : undefined;
+    // Acordo por venda (29/12): com acordo ativo, a tela trabalha so com as
+    // parcelas de FORA dele, na lista normal (escolher parcela, multa/juros,
+    // fora de ordem, desconto). null = sem acordo, ou nada em aberto fora
+    // dele / lista de titulos do acordo nao carregou -- ai, com acordo, segue
+    // o modo antigo so por valor (`soPorValor`).
+    const vendasForaDoAcordo = useMemo(() => {
+      if (!acordoAtivo || !acordoAtivoOverdueMap.titulosEmAcordo) return null;
+      const vendas = (vendasDoCliente || [])
+        .map((sale) => {
+          const installments = (sale.installments ?? []).filter(
+            (i) =>
+              tituloForaDeAcordo(acordoAtivoOverdueMap, i) &&
+              !isForaDaCobranca(i.status) &&
+              hasInstallmentBalance(i),
+          );
+          return {
+            ...sale,
+            installments,
+            pendingValue: round2(
+              installments.reduce(
+                (s, i) =>
+                  s +
+                  (i.valor_original || 0) -
+                  (i.valor_recebido || 0) -
+                  (i.desconto || 0),
+                0,
+              ),
+            ),
+          };
+        })
+        .filter((sale) => sale.installments.length > 0);
+      return vendas.length > 0 ? vendas : null;
+    }, [acordoAtivo, acordoAtivoOverdueMap, vendasDoCliente]);
+    const clientSales = vendasForaDoAcordo ?? vendasDoCliente;
+    const soPorValor = !!acordoAtivo && !vendasForaDoAcordo;
     const { user } = useAuth();
     const { isOnline } = useOffline();
 
@@ -333,10 +375,8 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
 
     // Parcelas em aberto na MESMA ordem em que o process_payment aplica
     // (vencimento mais antigo primeiro): o vencido e pago antes do a vencer,
-    // mesmo quando esta em vendas diferentes. Com acordo ativo, os titulos
-    // do acordo nao sao pagaveis aqui e nao temos a lista deles nesta tela --
-    // ai a distribuicao segue a regra antiga (por venda) e o excedente nao e
-    // tratado como juros.
+    // mesmo quando esta em vendas diferentes. Com acordo ativo, so as de fora
+    // dele (ver vendasForaDoAcordo).
     const parcelasAbertas = useMemo(() => {
       const lista: {
         sale: SaleGroup;
@@ -419,12 +459,12 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       return vendasDaLista.filter((v) => {
         if (vistas.has(v.saleNumber)) return false;
         vistas.add(v.saleNumber);
-        const sale = (clientSales || []).find(
+        const sale = (vendasDoCliente || []).find(
           (s) => s.saleNumber === v.saleNumber,
         );
         return sale?.installments.some((i) => isRenegociado(i.status)) ?? false;
       });
-    }, [vendasDaLista, clientSales]);
+    }, [vendasDaLista, vendasDoCliente]);
     const corDaVenda = (saleNumber: number) =>
       CORES_VENDA[
         Math.max(
@@ -436,14 +476,14 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     // titulo + parcela), "Venda N" na SSOtica; "Parcela X de N".
     const infoVenda = useMemo(() => {
       const mapa = new Map<number, { ciclone: boolean; total: number }>();
-      (clientSales || []).forEach((sale) =>
+      (vendasDoCliente || []).forEach((sale) =>
         mapa.set(sale.saleNumber, {
           ciclone: sale.installments.some((i) => isTituloCiclone(i)),
           total: Math.max(0, ...sale.installments.map((i) => i.parcela ?? 0)),
         }),
       );
       return mapa;
-    }, [clientSales]);
+    }, [vendasDoCliente]);
     const nomeVenda = (saleNumber: number) => {
       const ciclone = infoVenda.get(saleNumber)?.ciclone;
       if (saleNumber === 0) return ciclone ? "Outro título" : "Renegociada";
@@ -671,9 +711,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     ]);
 
     // Modo "parcelas": o cobrador marca o que o cliente esta pagando e o
-    // valor digitado confere. Com desconto (quitacao) ou acordo ativo segue
+    // valor digitado confere. Com desconto (quitacao) ou `soPorValor` segue
     // o modo antigo, so por valor (ver parcelasAbertas).
-    const modoParcelas = !withDiscount && !acordoAtivo;
+    const modoParcelas = !withDiscount && !soPorValor;
 
     // Juros/multa informados pelo cobrador (0 se nao informou).
     const jurosInformado =
@@ -799,8 +839,21 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
 
     // Vencido que sobra depois deste pagamento: decide se pede reagendamento.
     const vencidoRestante = useMemo(() => {
-      if (withDiscount) return 0; // quitacao total
-      if (acordoAtivo) return vencidoTotal; // pagamento aqui nao abate o acordo
+      if (soPorValor) return vencidoTotal; // pagamento aqui nao abate o acordo
+      // Vencido das parcelas do proprio acordo: continua, mesmo quitando o
+      // que esta fora dele.
+      const vencidoDoAcordo = acordoAtivo
+        ? Math.max(
+            0,
+            round2(
+              vencidoTotal -
+                parcelasAbertas
+                  .filter((p) => p.vencida)
+                  .reduce((s, p) => s + p.saldo, 0),
+            ),
+          )
+        : 0;
+      if (withDiscount) return vencidoDoAcordo; // quitacao total
       const aplicadoPor = new Map(
         itensPagamento.map((p) => [p.idParcela, p.aplicado + p.desconto]),
       );
@@ -809,10 +862,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
           .filter((p) => p.vencida)
           .reduce(
             (s, p) => s + p.saldo - (aplicadoPor.get(p.idParcela) ?? 0),
-            0,
+            vencidoDoAcordo,
           ),
       );
-    }, [withDiscount, acordoAtivo, vencidoTotal, itensPagamento, parcelasAbertas]);
+    }, [withDiscount, soPorValor, acordoAtivo, vencidoTotal, itensPagamento, parcelasAbertas]);
     const precisaAcompanhamento = vencidoRestante > 0.01;
 
     // Conferencia (etapa 3): o que cada parcela recebe. So no modo parcelas
@@ -998,7 +1051,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
         return "Na quitação com desconto o valor pago não pode passar do saldo devedor.";
       }
       if (saleDistribution.length === 0) {
-        return acordoAtivo
+        return soPorValor
           ? "Não há títulos fora do acordo para abater. Registre o pagamento na tela do acordo."
           : "Não há parcela em aberto para abater.";
       }
@@ -1221,7 +1274,20 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           (p) => p.sale.saleNumber === item.sale.saleNumber,
                         )
                         .map((p) => p.idParcela)
-                    : undefined,
+                    : vendasForaDoAcordo
+                      ? // Com acordo: diz ao banco exatamente quais, para
+                        // nada cair numa parcela que a tela nao mostrou.
+                        (modoParcelas
+                          ? itensPagamento.filter(
+                              (p) => p.aplicado > 0 || p.desconto > 0,
+                            )
+                          : parcelasAbertas
+                        )
+                          .filter(
+                            (p) => p.sale.saleNumber === item.sale.saleNumber,
+                          )
+                          .map((p) => p.idParcela)
+                      : undefined,
                   jurosAmount: jurosPendente,
                   paymentDate: podeEscolherData ? dataPagamento : undefined,
                 },
@@ -1319,7 +1385,12 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
             clientAddress: clientGroup.address,
             clientNeighborhood: clientGroup.neighborhood,
             clientCity: clientGroup.city,
-            totalPendingValue: round2(totalPending - principal),
+            totalPendingValue: round2(
+              (vendasDoCliente || []).reduce(
+                (s, v) => s + (v.pendingValue || 0),
+                0,
+              ) - principal,
+            ),
             overdueCount: 0, // This might need adjustment based on real data
             channel: "presencial",
           };
@@ -1424,9 +1495,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
     /** "O que fazer com a diferenca?" -- as 3 saidas de um valor menor que o
      * devido, lado a lado e com o desconto em R$ e %: fica devendo (padrao),
      * desconto so nas marcadas, ou quitar a divida inteira. null = nao ha o
-     * que perguntar (valor cheio, juros informado, acordo ativo). */
+     * que perguntar (valor cheio, juros informado, so por valor). */
     const escolhaDiferenca = (() => {
-      if (acordoAtivo || amountToDistribute <= 0) return null;
+      if (soPorValor || amountToDistribute <= 0) return null;
       if (!withDiscount && amountToDistribute >= totalPending - 0.01) return null;
       if (modoParcelas && jurosInformado > 0) return null;
       const parcial = alocacao.situacao === "parcial";
@@ -1507,7 +1578,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       }
       opcoes.push({
         chave: "tudo",
-        titulo: `Quitar a dívida inteira — desconto de ${formatCurrency(descontoTudo)} (${pct(descontoTudo, totalPending)})`,
+        titulo: `Quitar ${acordoAtivo ? "tudo que está fora do acordo" : "a dívida inteira"} — desconto de ${formatCurrency(descontoTudo)} (${pct(descontoTudo, totalPending)})`,
         detalhe: `Quita ${nAbertas === 1 ? "a parcela" : `as ${nAbertas} parcelas`} do cliente${
           nAVencer > 0
             ? `, inclusive ${nAVencer} que ainda não ${nAVencer === 1 ? "venceu" : "venceram"}`
@@ -1577,7 +1648,13 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       ...(encargoNaoCobrado > 0.009
         ? [`${formatCurrency(encargoNaoCobrado)} de multa e juros não cobrados`]
         : []),
-      ...(quitaTudo || withDiscount ? ["quita toda a dívida do cliente"] : []),
+      ...(quitaTudo || withDiscount
+        ? [
+            acordoAtivo
+              ? "quita tudo que está fora do acordo"
+              : "quita toda a dívida do cliente",
+          ]
+        : []),
       ...(amountToDistribute >= VALOR_ALTO_CONFERENCIA
         ? [`valor acima de ${formatCurrency(VALOR_ALTO_CONFERENCIA)}`]
         : []),
@@ -2237,10 +2314,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           )}
                         </div>
                       )}
-                      {/* Com acordo ativo (modo so por valor) segue o atalho do
+                      {/* No modo so por valor segue o atalho do
                       saldo; no modo parcelas o atalho e "Recebi exatamente
                       este valor", limitado ao que foi marcado. */}
-                      {acordoAtivo && !withDiscount && (
+                      {soPorValor && !withDiscount && (
                         <div className="mt-2 flex flex-wrap gap-2">
                           <button
                             id="total-balance-button"
@@ -2472,7 +2549,11 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                     {modoParcelas && quitaTudo && !acimaSemJuros && (
                       <Aviso
                         tom="atencao"
-                        titulo="Quita toda a dívida do cliente"
+                        titulo={
+                          acordoAtivo
+                            ? "Quita tudo que está fora do acordo"
+                            : "Quita toda a dívida do cliente"
+                        }
                       >
                         {qtdAVencerPagas > 0
                           ? `Inclusive ${qtdAVencerPagas} ${qtdAVencerPagas === 1 ? "parcela que ainda não venceu" : "parcelas que ainda não venceram"}.`
@@ -2628,10 +2709,10 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                       </fieldset>
                     )}
 
-                    {/* Com acordo ativo (sem parcelas marcadas): bloco antigo.
+                    {/* So por valor (sem parcelas marcadas): bloco antigo.
                         Item 69: sem desconto para interno/terceirizado/
                         juridico -- diz a quem pedir. */}
-                    {acordoAtivo &&
+                    {soPorValor &&
                       !podeDarDescontoNaQuitacao(user?.type) &&
                       amountToDistribute > 0 &&
                       amountToDistribute < totalPending - 0.01 && (
@@ -2641,7 +2722,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                           ficha, em seu nome.
                         </p>
                       )}
-                    {acordoAtivo &&
+                    {soPorValor &&
                       podeDarDescontoNaQuitacao(user?.type) &&
                       (withDiscount ||
                       amountToDistribute < totalPending - 0.01) && (
@@ -2807,7 +2888,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                             </>
                           )}
                           <dt className="text-gray-600 dark:text-dark-text-secondary pt-1 border-t border-gray-200 dark:border-dark-border">
-                            Dívida do cliente
+                            {acordoAtivo
+                              ? "Dívida fora do acordo"
+                              : "Dívida do cliente"}
                           </dt>
                           <dd className="text-right tabular-nums pt-1 border-t border-gray-200 dark:border-dark-border dark:text-dark-text">
                             {formatCurrency(totalPending)} →{" "}
@@ -2961,7 +3044,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                         </p>
                         {quitaTudo && (
                           <p className="text-xs text-amber-800 dark:text-amber-300">
-                            Quita toda a dívida
+                            {acordoAtivo
+                              ? "Quita tudo fora do acordo"
+                              : "Quita toda a dívida"}
                             {qtdAVencerPagas > 0 &&
                               ` · inclusive ${qtdAVencerPagas} ${qtdAVencerPagas === 1 ? "parcela a vencer" : "parcelas a vencer"}`}
                           </p>

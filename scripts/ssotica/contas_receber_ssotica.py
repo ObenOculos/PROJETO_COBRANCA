@@ -24,6 +24,7 @@ disso por tamanho).
 Uso:
     python scripts/ssotica/contas_receber_ssotica.py                    # todas as lojas -> saida/contas_receber/
     python scripts/ssotica/contas_receber_ssotica.py --loja LQobRo      # uma loja
+    python scripts/ssotica/contas_receber_ssotica.py --leve             # só o que pode ter mudado (ver "Carga leve")
     python scripts/ssotica/contas_receber_ssotica.py --destino "\\\\ciclone\\Power BI - FoccoBrasil\\Oticas Luana\\Contas a Receber"
 """
 import argparse
@@ -31,10 +32,11 @@ import io
 import json
 import re
 import logging
+import shutil
 import sys
 import time
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import openpyxl
@@ -133,7 +135,8 @@ SEM_REGISTROS = ("nenhum registro", "nenhum resultado", "nenhuma conta", "não h
 
 
 def exportar(ss: SSOtica, cod: str, ini: date, fim: date,
-             situacoes: tuple[str, ...] = ("AP", "PG")) -> bytes | None:
+             situacoes: tuple[str, ...] = ("AP", "PG"), tipo_periodo: str = "L") -> bytes | None:
+    """tipo_periodo: L = Lançamento, P = Pagamento, R = Renegociação (V e C também existem)."""
     base = f"{BASE_URL}/relatorios/{cod}/financeiro/contas-a-receber"
     pagina = ss._req("GET", base)
     form = BeautifulSoup(pagina.text, "lxml").find("form", id="formFilter")
@@ -147,7 +150,7 @@ def exportar(ss: SSOtica, cod: str, ini: date, fim: date,
         ("filterForm[empresa]", cod),
         # AP = Em aberto, PG = Pago (as outras opções do filtro: RE, MjlVAL)
         *[("filterForm[situacao][]", sit) for sit in situacoes],
-        ("filterForm[tipoPeriodo]", "L"),        # Lançamento
+        ("filterForm[tipoPeriodo]", tipo_periodo),
         ("filterForm[groupBy]", "vendedor"),     # Vendedor >> Formas de Pagamento
         ("filterForm[inicioPeriodo]", ini.strftime("%d/%m/%Y")),
         ("filterForm[fimPeriodo]", fim.strftime("%d/%m/%Y")),
@@ -302,6 +305,13 @@ def salvar(df: pd.DataFrame, caminho: Path) -> None:
     with pd.ExcelWriter(tmp, engine="openpyxl") as w:
         df.to_excel(w, sheet_name="BD", index=False)
     tmp.replace(caminho)
+
+
+def copiar(origem: Path, destino: Path) -> None:
+    """Gerar a planilha é o que demora; o 2º destino recebe uma cópia."""
+    tmp = destino.with_name(f"~tmp_{destino.name}")
+    shutil.copyfile(origem, tmp)
+    tmp.replace(destino)
 
 
 # ---------------------------------------------------------------------------
@@ -467,6 +477,102 @@ def aplicar_no_app(linhas: list[dict], url: str, chave: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Carga leve (29/12/2026)
+#
+# A completa baixa o histórico inteiro (~129 mil parcelas, 76% já pagas). A
+# leve baixa só o que pode ter mudado: TODAS as parcelas em aberto, as pagas
+# e as renegociadas nos últimos DIAS_LEVE dias. O corte é pela data do
+# PAGAMENTO, não do lançamento: venda antiga paga ontem tem de entrar. O resto
+# (pagas antigas) vem da base guardada pela última carga, para as planilhas do
+# Power BI e o arquivo de IDs do sumidas_ssotica.py continuarem inteiros.
+# Correção em parcela paga há mais tempo só aparece na próxima completa.
+# ---------------------------------------------------------------------------
+
+DIAS_LEVE = 183
+PASTA_BASE = SAIDA / "contas_receber_base"
+ARQUIVO_COMPLETA = "contas_receber_ultima_completa.txt"   # lido pelo atualizar_ssotica.py
+ABERTAS = ("Em atraso", "A vencer")
+
+
+def ler_base(loja: Loja) -> pd.DataFrame | None:
+    """Última carga da loja, já tratada; sem ela, as planilhas locais."""
+    arq = PASTA_BASE / f"{loja.arquivo}.pkl"
+    if arq.exists():
+        return pd.read_pickle(arq)
+    if loja.por_ano:
+        planilhas = sorted(DESTINO_PADRAO.glob(f"{loja.arquivo}_[0-9][0-9][0-9][0-9].xlsx"))
+    else:
+        planilhas = [x for x in [DESTINO_PADRAO / f"{loja.arquivo}.xlsx"] if x.exists()]
+    partes = [pd.read_excel(x, engine="openpyxl", dtype=object) for x in planilhas]
+    partes = [x for x in partes if not x.empty]
+    return pd.concat(partes, ignore_index=True)[COLUNAS_PADRAO] if partes else None
+
+
+def ler_base_reneg(loja: Loja) -> pd.DataFrame | None:
+    arq = PASTA_BASE / f"{loja.arquivo}_RE.pkl"
+    return pd.read_pickle(arq) if arq.exists() else None
+
+
+def guardar_base(df: pd.DataFrame, nome: str) -> None:
+    PASTA_BASE.mkdir(parents=True, exist_ok=True)
+    tmp = PASTA_BASE / f"~tmp_{nome}.pkl"
+    df.to_pickle(tmp)
+    tmp.replace(PASTA_BASE / f"{nome}.pkl")
+
+
+def _como_moeda(v) -> str:
+    """Só com pagas, a SSÓtica exporta Valor Recebido como número (vazio quando
+    a baixa foi toda em desconto); no relatório completo vem '1.250,99'/'0,00'."""
+    n = _valor(v) or 0
+    return f"{n:,.2f}".replace(",", "#").replace(".", ",").replace("#", ".")
+
+
+def _no_periodo_da_loja(df: pd.DataFrame, loja: Loja) -> pd.DataFrame:
+    """Pelo pagamento vêm também vendas anteriores ao início da loja, que a completa não traz."""
+    if df.empty:
+        return df
+    lanc = df["Data Lançamento"].map(_data)
+    fim = (loja.fim or date.today()).isoformat()
+    return df[lanc.map(lambda d: d is not None and loja.inicio.isoformat() <= d <= fim)]
+
+
+def baixar_leve(ss: SSOtica, loja: Loja, corte: date) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """(em aberto + pagas desde o corte, renegociadas desde o corte), sem tratar."""
+    hoje = date.today()
+
+    def baixar(situacao: str, ini: date, fim: date, tipo: str) -> pd.DataFrame:
+        conteudo = exportar(ss, loja.cod, ini, fim, (situacao,), tipo)
+        return ler_planilha(conteudo) if conteudo else pd.DataFrame()
+
+    abertas = baixar("AP", loja.inicio, loja.fim or hoje, "L")
+    pagas = _no_periodo_da_loja(baixar("PG", corte, hoje, "P"), loja)
+    if not pagas.empty:
+        pagas = pagas.copy()
+        for col in ("Valor Recebido", "Valor Reajustado"):
+            pagas[col] = pagas[col].map(_como_moeda) if col in pagas.columns else "0,00"
+    partes = [x.astype(object) for x in (abertas, pagas) if not x.empty]
+    novas = pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()
+    return novas, _no_periodo_da_loja(baixar("RE", corte, hoje, "R"), loja)
+
+
+def juntar_com_base(base: pd.DataFrame, novas: pd.DataFrame, corte: date, loja: Loja) -> pd.DataFrame:
+    """Troca na base tudo o que a leve cobre. O que a leve deveria trazer e não
+    trouxe (em aberto, ou paga desde o corte) saiu do relatório: sai daqui também."""
+    abertas_antes = int(base["Status"].isin(ABERTAS).sum())
+    abertas_agora = int(novas["Status"].isin(ABERTAS).sum()) if not novas.empty else 0
+    if abertas_antes >= 20 and abertas_agora < abertas_antes * 0.7:
+        raise RuntimeError(f"Carga leve de {loja.arquivo} suspeita: {abertas_agora} parcelas em aberto, "
+                           f"eram {abertas_antes}. Nada foi gravado; rode a completa.")
+    ids_novos = set(novas["ID Parcela"].map(_inteiro)) if not novas.empty else set()
+    receb = base["Data de Recebimento"].map(_data)
+    paga_antiga = ~base["Status"].isin(ABERTAS) & receb.map(lambda d: d is None or d < corte.isoformat())
+    fica = base[paga_antiga & ~base["ID Parcela"].map(_inteiro).isin(ids_novos)]
+    tudo = pd.concat([fica.astype(object), novas.astype(object)], ignore_index=True)
+    ordem = tudo["Data Lançamento"].map(_data).fillna("")
+    return tudo.loc[ordem.sort_values(kind="stable").index, COLUNAS_PADRAO].reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
 
 def baixar_loja(ss: SSOtica, loja: Loja, bruto: Path | None,
                 situacoes: tuple[str, ...] = ("AP", "PG")) -> pd.DataFrame:
@@ -496,6 +602,8 @@ def main() -> None:
     ap.add_argument("--power-bi", action="store_true", help=f"gravar também em {DESTINO_POWER_BI}")
     ap.add_argument("--guardar-bruto", action="store_true", help="guarda as planilhas como vieram da SSÓtica")
     ap.add_argument("--app", action="store_true", help="aplica no Sistema de Cobrança (importar_parcelas_ssotica)")
+    ap.add_argument("--leve", action="store_true",
+                    help=f"só em aberto + pagas/renegociadas nos últimos {DIAS_LEVE} dias; o resto vem da última carga")
     args = ap.parse_args()
 
     SAIDA.mkdir(parents=True, exist_ok=True)
@@ -520,6 +628,10 @@ def main() -> None:
     ss = SSOtica(*credenciais_ssotica())
     ss.login()
     t_total = time.time()
+    corte = date.today() - timedelta(days=DIAS_LEVE)
+    log.info("Carga %s", f"leve (pagas desde {corte:%d/%m/%Y})" if args.leve else "completa")
+    # Rodada de teste (--destino em outra pasta) não mexe na base da carga leve.
+    atualiza_base = args.destino.resolve() == DESTINO_PADRAO.resolve()
     ignoradas_total: list[dict] = []
     # IDs que vieram no relatório, por loja do app: o sumidas_ssotica.py compara
     # com as parcelas em aberto no app (o que sumiu pode ter sido cancelado na
@@ -537,8 +649,18 @@ def main() -> None:
             bloqueadas[loja.cod].append(loja.arquivo)
             log.warning("%s %-38s pulada: acesso suspenso na SSÓtica", loja.cod, loja.arquivo)
             continue
+        base = ler_base(loja) if args.leve else None
+        if args.leve and base is None:
+            log.warning("%s sem base guardada: esta loja vai completa", loja.arquivo)
+        novas = reneg = None   # novas: o que vai para o app; df: o que vai para a planilha
         try:
-            df = tratar(baixar_loja(ss, loja, bruto), loja, apelidos)
+            if base is not None:
+                brutas, reneg_brutas = baixar_leve(ss, loja, corte)
+                novas = tratar(brutas, loja, apelidos)
+                df = juntar_com_base(base, novas, corte, loja)
+                reneg = tratar(reneg_brutas, loja, apelidos)
+            else:
+                df = novas = tratar(baixar_loja(ss, loja, bruto), loja, apelidos)
         except LojaBloqueada as e:
             bloqueadas[loja.cod] = [loja.arquivo]
             log.warning("%s %-38s pulada: %s", loja.cod, loja.arquivo, e)
@@ -557,21 +679,37 @@ def main() -> None:
         else:
             arquivos.append((f"{loja.arquivo}.xlsx", df))
         for nome, parte in arquivos:
-            for d in destinos:
-                salvar(parte, d / nome)
+            salvar(parte, destinos[0] / nome)
+            for d in destinos[1:]:
+                copiar(destinos[0] / nome, d / nome)
+        if atualiza_base:
+            guardar_base(df, loja.arquivo)
         status = df["Status"].value_counts().to_dict() if not df.empty else {}
         log.info("%s %-38s %6d linhas %s (%.0fs)", loja.cod, loja.arquivo, len(df), status, time.time() - t0)
         if supa and loja.app and not df.empty:
             # Renegociadas (situação RE): só para o app tirar da cobrança a
             # parcela antiga; não entram nas planilhas do Power BI.
-            reneg = tratar(baixar_loja(ss, loja, bruto, situacoes=("RE",)), loja, apelidos)
+            reneg_antigas = ler_base_reneg(loja) if base is not None else None
+            if reneg is None or reneg_antigas is None:
+                # Completa, ou leve sem as renegociadas guardadas: baixa todas.
+                reneg = tratar(baixar_loja(ss, loja, bruto, situacoes=("RE",)), loja, apelidos)
+                reneg_antigas = None
             reneg = reneg[reneg["Status"].astype(str).str.strip() == "Renegociado"]
-            linhas = linhas_para_app(df) + linhas_para_app(reneg)
-            for l in linhas:
-                if l["nome_da_loja"]:
-                    no_relatorio.setdefault(l["nome_da_loja"], set()).add(l["id_parcela"])
+            linhas = linhas_para_app(novas) + linhas_para_app(reneg)
+            reneg_todas = reneg
+            if reneg_antigas is not None:
+                fora = set(novas["ID Parcela"].map(_inteiro)) | set(reneg["ID Parcela"].map(_inteiro))
+                antigas = reneg_antigas[~reneg_antigas["ID Parcela"].map(_inteiro).isin(fora)]
+                reneg_todas = pd.concat([antigas.astype(object), reneg.astype(object)], ignore_index=True)
+            if atualiza_base:
+                guardar_base(reneg_todas, f"{loja.arquivo}_RE")
+            # IDs: a loja inteira (planilha + renegociadas), não só o que foi ao app.
+            for parte in (df, reneg_todas):
+                for nome_loja, idp in zip(parte["Nome da Loja"], parte["ID Parcela"].map(_inteiro)):
+                    if not _vazio(nome_loja) and idp is not None:
+                        no_relatorio.setdefault(_como_texto(nome_loja).strip(), set()).add(int(idp))
             res = aplicar_no_app(linhas, *supa)
-            gravar_juros(df, *supa)
+            gravar_juros(novas, *supa)
             ign = res.pop("ignoradas")
             por_motivo: dict[str, int] = {}
             for x in ign:
@@ -589,6 +727,8 @@ def main() -> None:
                                    "lojas": {k: sorted(v) for k, v in no_relatorio.items()}}),
                        encoding="utf-8")
         log.info("IDs do relatório gravados em %s (%d lojas)", arq, len(no_relatorio))
+    if atualiza_base and args.app and not args.leve and not args.loja:
+        (SAIDA / ARQUIVO_COMPLETA).write_text(date.today().isoformat(), encoding="utf-8")
     if bloqueadas:
         log.warning("LOJAS NÃO ATUALIZADAS (acesso suspenso na SSÓtica): %s",
                     "; ".join(f"{cod} ({', '.join(arqs)})" for cod, arqs in bloqueadas.items()))
