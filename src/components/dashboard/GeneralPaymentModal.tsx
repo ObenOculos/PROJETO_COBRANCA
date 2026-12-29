@@ -327,8 +327,9 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
       return () => clearTimeout(t);
     }, [foraDeOrdem, esperaForaDeOrdem]);
     // So muda a exibicao: a marcacao segue sempre a ordem de vencimento.
+    // Com acordo ativo comeca por venda (usuario, 29/12).
     const [ordenarPor, setOrdenarPor] = useState<"vencimento" | "venda">(
-      "vencimento",
+      acordoAtivo ? "venda" : "vencimento",
     );
     // Juros/multa: so o que o cobrador INFORMA (acordado com o cliente).
     // O app nunca presume encargo (decisao do usuario 2026-11-13).
@@ -1893,7 +1894,7 @@ const GeneralPaymentModal: React.FC<GeneralPaymentModalProps> = memo(
                                     </span>
                                     <span className="min-w-0 flex-1">
                                       <span className="block text-gray-900 dark:text-dark-text">
-                                        {ordenarPor === "venda"
+                                        {variasVendas && ordenarPor === "venda"
                                           ? p.numero != null
                                             ? `Parcela ${p.numero}`
                                             : "Parcela"
