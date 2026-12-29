@@ -18,6 +18,8 @@ import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { abrirWhatsApp } from "../../utils/whatsapp";
 import { documentoCombina } from "../../filters/documento";
+import { identificarCliente } from "../../utils/clienteNome";
+import ClienteIdentificado from "../common/ClienteIdentificado";
 import { USER_TYPE_LABELS } from "../../config/profiles";
 import { UserType } from "../../types";
 import {
@@ -36,9 +38,14 @@ import {
   reabrirVendaCancelada,
 } from "../../utils/divergencias";
 import {
-  acordoFaltaEnviar,
+  acordoEsperaDesde,
   AcordoNovo,
+  acordoPendente,
+  diaDoInstante,
   listarAcordosNovos,
+  nomesSistemas,
+  SituacaoAcordo,
+  textoAcordoFinanceiro,
 } from "../../services/acordosNovos";
 import { avisarPendenciasMudaram } from "../../services/pendenciasCorrecoes";
 import {
@@ -55,8 +62,9 @@ import AcordoDetailModal from "./AcordoDetailModal";
 // aparecer no sistema da loja (Ciclone/SSÓtica):
 // - Cancelamento: venda cancelada no app que o ERP nao cancelou. Vale no app
 //   ate o ERP confirmar; o sync confere a cada rodada. O gestor pode reabrir.
-// - Acordo: acordo feito por cobrador que precisa ir ao financeiro para ser
-//   lancado. O cobrador marca o envio; o gestor tambem pode marcar.
+// - Acordo (29/12): falta enviar ao financeiro -> enviado, falta lancar ->
+//   lancado. So sai de pendente quando esta no Ciclone/SSOtica e batendo
+//   (acordos_lancamento_lista). Acordo de gestor ja entra como falta lancar.
 // - Pagamento (02/12): parcela paga no app que a loja nao baixou, ou baixou
 //   menos. Gravado pela importacao da SSOtica; sai sozinho quando a loja
 //   alcanca o app (migration 20261202000010).
@@ -87,6 +95,14 @@ interface Item {
 
 /** Pagamento sem baixa na loja ha mais que isto fica vermelho. */
 const DIAS_PAGAMENTO_ATRASADO = 7;
+/** Acordo esperando lancamento ha mais que isto fica vermelho (29/12). */
+const DIAS_ACORDO_ATRASADO = 7;
+
+const SITUACOES_PENDENTES: { key: SituacaoAcordo; label: string }[] = [
+  { key: "falta_enviar", label: "Falta enviar" },
+  { key: "falta_lancar", label: "Falta lançar" },
+  { key: "diferente", label: "Lançado diferente" },
+];
 
 const dataBR = (iso: string | null) =>
   iso ? new Date(iso).toLocaleDateString("pt-BR") : "";
@@ -103,7 +119,7 @@ const diasEntre = (de: string, ate: string) =>
   Math.max(0, Math.floor((new Date(ate).getTime() - new Date(de).getTime()) / 86_400_000));
 
 const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial }) => {
-  const { refreshCollections, marcarAcordoEnviadoFinanceiro, estornarPagamento, acordoConfiguracaoPadrao } =
+  const { clientesRegistry, refreshCollections, marcarAcordoEnviadoFinanceiro, estornarPagamento, acordoConfiguracaoPadrao } =
     useCollection();
   // Correcao rapida do pagamento sem baixa (02/12).
   const [estornando, setEstornando] = useState<number | null>(null);
@@ -116,6 +132,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   const [aviso, setAviso] = useState<string | null>(null);
   const [secao, setSecao] = useState<"pendentes" | "resolvidos">("pendentes");
   const [tipo, setTipo] = useState<Tipo | "">(tipoInicial ?? "");
+  const [situacao, setSituacao] = useState<SituacaoAcordo | "">("");
   const [busca, setBusca] = useState("");
   const [quem, setQuem] = useState("");
   const [pagina, setPagina] = useState(1);
@@ -130,7 +147,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     setErro(null);
     const [d, a, p] = await Promise.allSettled([
       carregarDivergenciasCancelamento(),
-      listarAcordosNovos(30),
+      listarAcordosNovos(),
       carregarDivergenciasPagamento(),
     ]);
     if (p.status === "fulfilled") setPags(p.value);
@@ -183,9 +200,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           documento: a.clienteDocumento,
           cliente: a.clienteNome,
           quem: a.autorNome,
-          desde: a.criadoEm,
+          desde: acordoEsperaDesde(a),
           valor: a.valorNegociado,
-          pendente: acordoFaltaEnviar(a),
+          pendente: acordoPendente(a),
           acordo: a,
         }),
       ),
@@ -217,16 +234,26 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     [itens],
   );
 
+  const identificar = useCallback(
+    (i: Item) =>
+      identificarCliente(
+        clientesRegistry.get(i.documento),
+        i.cliente ?? (i.documento || "Cliente sem cadastro"),
+      ),
+    [clientesRegistry],
+  );
   const casaBusca = useCallback(
     (i: Item) => {
       const t = busca.trim().toLowerCase();
+      if (!t) return true;
+      const c = identificar(i);
       return (
-        !t ||
-        (i.cliente ?? "").toLowerCase().includes(t) ||
+        [i.cliente ?? "", c.principal, ...c.outros].some((n) => n.toLowerCase().includes(t)) ||
+        c.codigos.some((x) => x.codigo === t) ||
         documentoCombina(i.documento, busca)
       );
     },
-    [busca],
+    [busca, identificar],
   );
   const listaSecao = secao === "pendentes" ? pendentes : resolvidos;
   const porTipo = useMemo(() => {
@@ -246,14 +273,23 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   );
   // O filtro por pessoa usa o nome como chave.
   const nomes = useMemo(() => new Map(porQuem.map(([n]) => [n, n])), [porQuem]);
-  const filtrados = useMemo(
+  const semSituacao = useMemo(
     () =>
       listaSecao.filter(
         (i) => casaBusca(i) && (!tipo || i.tipo === tipo) && (!quem || i.quem === quem),
       ),
     [listaSecao, casaBusca, tipo, quem],
   );
-  useEffect(() => setPagina(1), [busca, quem, tipo, secao]);
+  // Situacao do acordo: so com o tipo Acordo escolhido, nos pendentes.
+  const filtraSituacao = tipo === "acordo" && secao === "pendentes";
+  const filtrados = useMemo(
+    () =>
+      filtraSituacao && situacao
+        ? semSituacao.filter((i) => i.acordo?.situacao === situacao)
+        : semSituacao,
+    [semSituacao, filtraSituacao, situacao],
+  );
+  useEffect(() => setPagina(1), [busca, quem, tipo, secao, situacao]);
   const paginaItens = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
 
   const confirmarReabertura = async (l: LinhaDivergenciaCancelamento) => {
@@ -286,6 +322,31 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     } finally {
       setMarcando(null);
     }
+  };
+
+  /** WhatsApp do financeiro com o acordo; o 1o envio fica registrado. */
+  const mandarAoFinanceiro = async (i: Item, a: AcordoNovo) => {
+    const texto = textoAcordoFinanceiro(a, identificar(i), !!a.enviadoFinanceiroEm);
+    const numero = acordoConfiguracaoPadrao?.whatsappFinanceiro ?? "";
+    let copiado = false;
+    if (numero) abrirWhatsApp(numero, texto);
+    else {
+      try {
+        await navigator.clipboard.writeText(texto);
+        copiado = true;
+      } catch {
+        // sem permissao de area de transferencia
+      }
+      if (!copiado) {
+        setErro("Cadastre o WhatsApp do financeiro em Configurações › Acordos.");
+        return;
+      }
+    }
+    if (!a.enviadoFinanceiroEm) await marcarEnviado(a);
+    if (copiado)
+      setAviso(
+        "Mensagem copiada: cole na conversa do financeiro. Para abrir direto, cadastre o WhatsApp dele em Configurações › Acordos.",
+      );
   };
 
   const textoPedidoBaixa = (l: LinhaDivergenciaPagamento) =>
@@ -352,7 +413,12 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   // ---- cards ----
   const pendCanc = pendentes.filter((i) => i.tipo === "cancelamento");
   const pendCancAtrasados = pendCanc.filter((i) => diasDesde(i.desde) > DIAS_DIVERGENCIA_ATRASADA).length;
-  const pendAcordos = pendentes.filter((i) => i.tipo === "acordo").length;
+  const pendAcordos = pendentes.filter((i) => i.tipo === "acordo");
+  const nSituacao = (s: SituacaoAcordo) =>
+    pendAcordos.filter((i) => i.acordo?.situacao === s).length;
+  const pendLancarAtrasados = pendAcordos.filter(
+    (i) => i.acordo?.situacao === "falta_lancar" && diasDesde(i.desde) > DIAS_ACORDO_ATRASADO,
+  ).length;
   const resCanc = resolvidos.filter((i) => i.tipo === "cancelamento").length;
   const resAcordos = resolvidos.filter((i) => i.tipo === "acordo").length;
   const pendPags = pendentes.filter((i) => i.tipo === "pagamento");
@@ -429,28 +495,45 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
       );
     }
     const a = i.acordo!;
-    if (a.enviadoFinanceiroEm)
+    if (a.status !== "ativo")
+      return <span className="text-[11px] text-gray-500">{a.status}</span>;
+    if (a.situacao === "lancado")
       return (
         <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-green-700 dark:text-green-300">
           <CheckCircle2 className="h-3 w-3" />
-          enviado {formatDate(a.enviadoFinanceiroEm)}
+          lançado{a.sistemas.length ? ` no ${nomesSistemas(a.sistemas)}`.replace("no SSÓtica", "na SSÓtica") : ""}
+          {a.lancadoEm ? ` ${formatDate(a.lancadoEm)}` : ""}
         </span>
       );
-    if (!i.pendente)
-      return (
-        <span className="text-[11px] text-gray-500">
-          {a.status !== "ativo" ? a.status : "antes do envio existir"}
-        </span>
-      );
+    if (a.situacao === "sem_conferencia")
+      return <span className="text-[11px] text-gray-500">sem conferência automática</span>;
+    const vermelho =
+      a.situacao === "diferente" ||
+      (a.situacao === "falta_lancar" && dias > DIAS_ACORDO_ATRASADO);
+    const quanto = `${dias} ${dias === 1 ? "dia" : "dias"}`;
     return (
-      <span
-        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-          dias >= 2
-            ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
-            : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
-        }`}
-      >
-        falta enviar · {dias} {dias === 1 ? "dia" : "dias"}
+      <span className="flex flex-col items-end gap-0.5">
+        <span
+          className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+            vermelho
+              ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+              : "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-200"
+          }`}
+        >
+          {a.situacao === "falta_enviar"
+            ? `falta enviar · ${quanto}`
+            : a.situacao === "falta_lancar"
+              ? `falta lançar · ${quanto}`
+              : "lançado diferente"}
+        </span>
+        {a.situacao === "falta_lancar" && (
+          <span className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+            {a.enviadoFinanceiroEm
+              ? `enviado ${diaDoInstante(a.enviadoFinanceiroEm)}`
+              : "envio não registrado"}
+            {a.sistemasFaltando.length ? ` · ${nomesSistemas(a.sistemasFaltando)}` : ""}
+          </span>
+        )}
       </span>
     );
   };
@@ -466,8 +549,8 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
         </h2>
         <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
           O que foi feito no app e ainda falta aparecer no sistema da loja:
-          venda cancelada que o ERP não cancelou, acordo que não foi mandado ao
-          financeiro e pagamento que a loja não baixou.
+          venda cancelada que o ERP não cancelou, acordo que o financeiro não
+          lançou e pagamento que a loja não baixou.
         </p>
       </div>
 
@@ -507,7 +590,15 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                       ? `${pendCanc.length} (${pendCancAtrasados} há +${DIAS_DIVERGENCIA_ATRASADA} dias)`
                       : String(pendCanc.length),
                 },
-                { label: "Acordos sem envio", value: String(pendAcordos) },
+                { label: "Acordos: falta enviar", value: String(nSituacao("falta_enviar")) },
+                {
+                  label: "Acordos: falta lançar",
+                  value:
+                    pendLancarAtrasados > 0
+                      ? `${nSituacao("falta_lancar")} (${pendLancarAtrasados} há +${DIAS_ACORDO_ATRASADO} dias)`
+                      : String(nSituacao("falta_lancar")),
+                },
+                { label: "Acordos: lançado diferente", value: String(nSituacao("diferente")) },
                 {
                   label: "Pagamentos sem baixa",
                   value:
@@ -529,7 +620,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
               caption={resolvidos.length === 1 ? "item" : "itens"}
               rows={[
                 { label: "Cancelamentos", value: String(resCanc), tone: "green" },
-                { label: "Acordos (últimos 30 dias)", value: String(resAcordos), tone: "green" },
+                { label: "Acordos", value: String(resAcordos), tone: "green" },
                 { label: "Pagamentos (últimos 30 dias)", value: String(resPags), tone: "green" },
               ]}
               compact
@@ -539,7 +630,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
           </div>
 
           <div className="space-y-2">
-            <CampoBusca valor={busca} onChange={setBusca} />
+            <CampoBusca valor={busca} onChange={setBusca} placeholder="Buscar por nome, CPF/CNPJ ou código" />
             <div className="flex flex-wrap items-center gap-1.5">
               <button className={pilulaFiltro(!tipo)} onClick={() => setTipo("")}>
                 Todos os tipos
@@ -561,6 +652,25 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
               <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
               <FiltroCobradores contagem={porQuem} selecionado={quem} onChange={setQuem} nomePorId={nomes} />
             </div>
+            {filtraSituacao && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button className={pilulaFiltro(!situacao)} onClick={() => setSituacao("")}>
+                  Todas as situações
+                </button>
+                {SITUACOES_PENDENTES.map((s) => (
+                  <button
+                    key={s.key}
+                    className={pilulaFiltro(situacao === s.key)}
+                    onClick={() => setSituacao(situacao === s.key ? "" : s.key)}
+                  >
+                    {s.label}
+                    <span className="opacity-70">
+                      {semSituacao.filter((i) => i.acordo?.situacao === s.key).length}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
           {ficha.falhou && (
             <div className="text-xs text-amber-700 dark:text-amber-400">
@@ -587,17 +697,13 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                   <div key={i.key} className="px-3 py-3 space-y-1.5">
                     <div className="flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
-                          {seloTipo(i.tipo)}
-                          <button
-                            onClick={() => ficha.abrir(i.documento)}
-                            title="Abrir a ficha do cliente"
-                            className="text-left font-semibold text-blue-700 dark:text-blue-400 hover:underline"
-                          >
-                            {i.cliente ?? i.documento}
-                          </button>
-                          {ficha.pendente === i.documento && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-                        </div>
+                        <ClienteIdentificado
+                          cliente={identificar(i)}
+                          documento={i.documento}
+                          selo={seloTipo(i.tipo)}
+                          onAbrir={() => ficha.abrir(i.documento)}
+                          abrindo={ficha.pendente === i.documento}
+                        />
                         {l && (
                           <div className="text-xs text-gray-600 dark:text-dark-text-secondary space-y-0.5">
                             <div>
@@ -676,7 +782,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                           <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
                             {a.autorNome}
                             {a.autorTipo && ` · ${USER_TYPE_LABELS[a.autorTipo as UserType] ?? a.autorTipo}`} · feito em{" "}
-                            {formatDate(a.criadoEm)} · {a.numeroParcelas}{" "}
+                            {diaDoInstante(a.criadoEm)} · {a.numeroParcelas}{" "}
                             {a.numeroParcelas === 1 ? "parcela" : "parcelas"} ·{" "}
                             <button
                               onClick={() => setAcordoAberto(a.id)}
@@ -684,6 +790,12 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                             >
                               ver acordo
                             </button>
+                            {a.situacao === "diferente" &&
+                              a.divergencias.map((d) => (
+                                <div key={d} className="text-red-700 dark:text-red-300">
+                                  {d}
+                                </div>
+                              ))}
                           </div>
                         )}
                       </div>
@@ -748,12 +860,23 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                             )}
                           </>
                         )}
-                        {a && i.pendente && (
+                        {a && i.pendente && a.situacao !== "diferente" && (
+                          <button
+                            onClick={() => void mandarAoFinanceiro(i, a)}
+                            disabled={marcando === a.id}
+                            title="Abre o WhatsApp do financeiro com os dados do acordo"
+                            className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                          >
+                            <Send className="h-3.5 w-3.5" />
+                            {a.situacao === "falta_enviar" ? "Enviar" : "Cobrar financeiro"}
+                          </button>
+                        )}
+                        {a && i.pendente && a.situacao === "falta_enviar" && (
                           <button
                             onClick={() => void marcarEnviado(a)}
                             disabled={marcando === a.id}
-                            title="Marcar como enviado ao financeiro"
-                            className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                            title="Já foi enviado por outro meio: só registra"
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg disabled:opacity-50"
                           >
                             {marcando === a.id ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />

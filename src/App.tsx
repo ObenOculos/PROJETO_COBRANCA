@@ -20,6 +20,8 @@ import OfflineIndicator from "./components/common/OfflineIndicator";
 import { navigationItems } from "./config/navigation";
 import { usePendenciasCorrecoes } from "./services/pendenciasCorrecoes";
 
+import LembreteAcordosFinanceiro from "./components/dashboard/LembreteAcordosFinanceiro";
+import { limparLembreteVisto } from "./utils/lembreteAcordos";
 import AppFinanceiro from "./financeiro/AppFinanceiro";
 import VersionChecker from "./components/common/VersionChecker"; // Import VersionChecker
 
@@ -158,6 +160,11 @@ const AppContent: React.FC = () => {
     return () => window.removeEventListener("notificationClick", listener);
   }, [user]);
 
+  // Saiu da conta: o lembrete de acordos volta no proximo login.
+  useEffect(() => {
+    if (!authLoading && !user) limparLembreteVisto();
+  }, [authLoading, user]);
+
   // Ponto vermelho no menu "Correções" (pedidos sem decisão).
   const pendingCorrecoes = usePendenciasCorrecoes(user?.type === "manager");
 
@@ -213,6 +220,7 @@ const AppContent: React.FC = () => {
           />
         )}
       </main>
+      <LembreteAcordosFinanceiro key={user.id} />
       <OfflineIndicator />
       <SpeedInsights />
     </div>

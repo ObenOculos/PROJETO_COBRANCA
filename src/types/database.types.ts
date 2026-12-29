@@ -3791,6 +3791,28 @@ export type Database = {
         Args: { p_collector_id: string };
         Returns: undefined;
       };
+      acordos_lancamento_lista: {
+        Args: never;
+        Returns: {
+          acordo_id: string;
+          client_document: string;
+          client_name: string | null;
+          valor_negociado: number;
+          numero_parcelas: number;
+          status: string;
+          criado_em: string;
+          autor_id: string | null;
+          autor_nome: string | null;
+          autor_tipo: string | null;
+          enviado_financeiro_em: string | null;
+          sistemas: string[];
+          sistemas_faltando: string[];
+          situacao: string;
+          lancado_em: string | null;
+          divergencias: string[];
+          parcelas: Json;
+        }[];
+      };
       divergencias_cancelamento: {
         Args: never;
         Returns: {

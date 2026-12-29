@@ -31,3 +31,39 @@ export const nomeJuridicoCliente = (
   razaoSocial: string | null | undefined,
   nome: string,
 ): string => (razaoSocial ?? "").trim() || nome;
+
+export interface IdentificacaoCliente {
+  /** Nome em destaque: o fantasia (apelido na SSOtica, nome no Ciclone). */
+  principal: string;
+  /** Nome da pessoa e/ou razao social, sem repetir o principal. */
+  outros: string[];
+  codigos: { sistema: string; codigo: string }[];
+}
+
+/** Nome fantasia, nome/razao social e codigos nos sistemas da loja. */
+export const identificarCliente = (
+  cadastro:
+    | {
+        nome?: string | null;
+        apelido?: string | null;
+        razao_social?: string | null;
+        codigo_cliente_erp?: string | null;
+        codigo_cliente_ssotica?: string | null;
+      }
+    | undefined,
+  nomeReserva: string,
+): IdentificacaoCliente => {
+  const nome = (cadastro?.nome ?? "").trim() || nomeReserva;
+  const principal = (cadastro?.apelido ?? "").trim() || nome;
+  const outros: string[] = [];
+  for (const n of [nome, cadastro?.razao_social]) {
+    const distinto = razaoSocialDistinta(n, principal);
+    if (distinto && !outros.some((o) => normalizar(o) === normalizar(distinto)))
+      outros.push(distinto);
+  }
+  const codigos = [
+    { sistema: "Ciclone", codigo: (cadastro?.codigo_cliente_erp ?? "").trim() },
+    { sistema: "SSÓtica", codigo: (cadastro?.codigo_cliente_ssotica ?? "").trim() },
+  ].filter((c) => c.codigo);
+  return { principal, outros, codigos };
+};

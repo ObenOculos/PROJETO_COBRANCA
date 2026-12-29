@@ -1040,7 +1040,7 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
   }, [nDemais, valoresDemais, client.client, totalComAcrescimo, acrescimoTotal, acrescimoGestor, regraAcrescimo.aPartirParcela, valorEntrada, periodicidade, parcelas, ultimaParcela, hoje, entradaOutroDia, dataEntrada]);
   const telefoneCliente = (client.mobile || client.phone || "").replace(/\D/g, "");
 
-  // Depois de criar (cobrador, 01/12): tela "Acordo criado" que lembra de
+  // Depois de criar (cobrador 01/12; gestor tambem desde 29/12): tela "Acordo criado" que lembra de
   // mandar ao financeiro -- WhatsApp com o resumo, Termo para compartilhar
   // e "ja enviei". O gestor ve os acordos novos em Correcoes.
   const [criado, setCriado] = useState<{
@@ -1195,16 +1195,12 @@ const AcordoModal: React.FC<AcordoModalProps> = ({
       }
 
       invalidarHistoricoCliente(client.document);
-      if (isGestor) {
-        onSuccess();
-        return;
-      }
       const demaisCriadas = parcelasCriadas.filter((p) => p.numero !== 1);
       const resumo = [
         `*Acordo novo* – ${client.client}`,
         `CPF/CNPJ: ${client.document}`,
         lojaAcordo ? `Loja: ${lojaAcordo}` : "",
-        `Cobrador: ${user?.name ?? ""}`,
+        `${isGestor ? "Feito por" : "Cobrador"}: ${user?.name ?? ""}`,
         `Total negociado: ${formatCurrency(totalComAcrescimo)}`,
         Number(descontoPercentual) > 0
           ? `Desconto: ${Number(descontoPercentual)}% na multa e juros`
