@@ -3989,9 +3989,12 @@ export type Database = {
         Args: { p_dia: string; p_documento: string; p_valor: number };
         Returns: {
           dia: string;
+          id_parcela: number | null;
+          parcela: number | null;
           quem: string;
           tipo: string;
           valor: number;
+          vencimento: string | null;
         }[];
       };
       pagos_na_loja_pediveis: {
