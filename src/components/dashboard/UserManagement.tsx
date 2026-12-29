@@ -48,6 +48,7 @@ const TYPE_BADGE_CLASS: Record<UserRoleType, string> = {
     "bg-red-100 text-red-800 dark:bg-red-900/30 dark:text-red-300",
   legal_collector:
     "bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300",
+  financeiro: "bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300",
 };
 
 // Ordem dos filtros por perfil e da lista (gestores primeiro, depois as
@@ -58,6 +59,7 @@ const TYPE_ORDER: UserRoleType[] = [
   "internal_collector",
   "third_party_collector",
   "legal_collector",
+  "financeiro",
 ];
 
 const inputClass = cfgInput;
@@ -264,7 +266,7 @@ const UserManagement: React.FC<UserManagementProps> = ({
     const diasQuitado = Number(formData.diasQuitado);
     if (
       editingUser &&
-      formData.type !== "manager" &&
+      isCollectorType(formData.type) &&
       (!Number.isInteger(diasQuitado) || diasQuitado < 1 || diasQuitado > 365)
     ) {
       setLocalError("Dias do quitado na carteira: de 1 a 365.");
@@ -277,7 +279,7 @@ const UserManagement: React.FC<UserManagementProps> = ({
           name: formData.name,
           login: formData.login,
           type: formData.type,
-          ...(formData.type !== "manager"
+          ...(isCollectorType(formData.type)
             ? { diasQuitadoNaCarteira: diasQuitado }
             : {}),
         };
@@ -788,7 +790,7 @@ const UserManagement: React.FC<UserManagementProps> = ({
                   ))}
                 </select>
               </div>
-              {editingUser && formData.type !== "manager" && (
+              {editingUser && isCollectorType(formData.type) && (
                 <div>
                   <label htmlFor="dias-quitado" className={cfgLabel}>
                     Cliente quitado sai da carteira depois de

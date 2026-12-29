@@ -10,6 +10,7 @@ import {
   listarParcelasExcecao,
   ParcelaAtribuivel,
 } from "../../services/atribuicoesPagamento";
+import { isCollectorType } from "../../types";
 import { ModelosMensagem } from "../common/ModelosMensagem";
 import {
   AVISO_LACUNA_MODELO,
@@ -47,7 +48,7 @@ const AtribuirExcecaoModal: React.FC<Props> = ({
   const cobradores = useMemo(
     () =>
       users
-        .filter((u) => u.type !== "manager" && u.active !== false)
+        .filter((u) => isCollectorType(u.type) && u.active !== false)
         .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
     [users],
   );

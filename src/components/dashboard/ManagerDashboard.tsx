@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useMemo } from "react";
+import React, { Suspense, useState, useRef, useEffect, useMemo } from "react";
 import {
   CalendarClock,
   Clock,
@@ -66,6 +66,7 @@ const TABS_NEEDING_FULL_SCOPE = new Set(["clients", "collectors-summary"]);
 // A Cobranca fica DE FORA de proposito — e justamente onde o gestor escolhe o
 // que consultar. (Desempenho/Lojas/Clientes ja se resolvem pelo full scope.)
 // "authorization" (Correções, item 62) tem consulta propria: nao carrega.
+const FinanceiroModulo = React.lazy(() => import("../../financeiro/FinanceiroModulo"));
 const TABS_AUTOLOADING_COLLECTIONS = new Set(["visit-tracking"]);
 
 interface ManagerDashboardProps {
@@ -467,6 +468,12 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
     }
 
     switch (activeTab) {
+      case "financeiro":
+        return (
+          <Suspense fallback={<div className="py-16 text-center text-sm text-gray-500">Carregando…</div>}>
+            <FinanceiroModulo gestor />
+          </Suspense>
+        );
       case "collections":
         return (
           <div className="space-y-3 sm:space-y-4">

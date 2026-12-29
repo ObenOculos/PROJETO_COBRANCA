@@ -146,7 +146,9 @@ const BulkAssignmentModal: React.FC<Props> = ({
   // "atribuir" e ha um cobrador selecionado; "remover"/"nao alterar" cobrador
   // nao tem um unico perfil de destino, entao mantem a lista completa.
   const targetSituacoes =
-    !targetCollectorType || targetCollectorType === "manager"
+    !targetCollectorType ||
+    targetCollectorType === "manager" ||
+    targetCollectorType === "financeiro"
       ? ALL_SITUACOES
       : SITUACAO_BY_PROFILE[targetCollectorType];
   const statusOptions = buildStatusOptions(targetSituacoes);

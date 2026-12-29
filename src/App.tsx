@@ -20,6 +20,7 @@ import OfflineIndicator from "./components/common/OfflineIndicator";
 import { navigationItems } from "./config/navigation";
 import { usePendenciasCorrecoes } from "./services/pendenciasCorrecoes";
 
+import AppFinanceiro from "./financeiro/AppFinanceiro";
 import VersionChecker from "./components/common/VersionChecker"; // Import VersionChecker
 
 const AppContent: React.FC = () => {
@@ -218,6 +219,18 @@ const AppContent: React.FC = () => {
   );
 };
 
+/** Perfil Financeiro tem app proprio, sem os contextos da cobranca. */
+const AppPorPerfil: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user } = useAuth();
+  if (user?.type !== "financeiro") return <>{children}</>;
+  return (
+    <>
+      <AppFinanceiro />
+      <VersionChecker />
+    </>
+  );
+};
+
 function App() {
   useEffect(() => {
     // 🌙 INICIALIZA O DARK MODE GLOBALMENTE
@@ -262,12 +275,14 @@ function App() {
   return (
     <LoadingProvider>
       <AuthProvider>
-        <CollectionProvider>
-          <NotificationProvider>
-            <AppContent />
-            <VersionChecker /> {/* Render VersionChecker here */}
-          </NotificationProvider>
-        </CollectionProvider>
+        <AppPorPerfil>
+          <CollectionProvider>
+            <NotificationProvider>
+              <AppContent />
+              <VersionChecker /> {/* Render VersionChecker here */}
+            </NotificationProvider>
+          </CollectionProvider>
+        </AppPorPerfil>
       </AuthProvider>
     </LoadingProvider>
   );

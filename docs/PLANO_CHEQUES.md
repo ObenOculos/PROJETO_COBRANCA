@@ -1,6 +1,8 @@
 # Plano: rastreio de cheques
 
-> **Status em 23/12/2026: decisões tomadas, nada implementado.**
+> **Status em 23/12/2026: etapas 1, 2 e 4 prontas e no banco (`20261223000012` aplicada em 28/12);
+> tela publicada em 28/12; falta testar com login real. A etapa 3 é uso (cadastrar os cheques em mãos); a 5 depende
+> do contas a pagar.**
 > O controle é feito no app. O Ciclone serve só para consulta e conferência; o app não grava
 > nada lá.
 
@@ -14,7 +16,7 @@ decidiu e quem entregou, com foto.
 | # | Assunto | Decisão |
 |---|---|---|
 | 1 | Quais cheques | Só os recebidos de clientes |
-| 2 | Quem define o destino | O Fábio, com um substituto (**falta o nome**) |
+| 2 | Quem define o destino | Qualquer gestor; fica gravado quem decidiu |
 | 3 | Destinos por cheque | Um só: um fornecedor ou uma conta |
 | 4 | Compensação | Automática, 60 dias depois do vencimento |
 | 5 | Cheques já em mãos | Serão cadastrados no início |
@@ -24,10 +26,10 @@ decidiu e quem entregou, com foto.
 | Passo | Quem | Situação do cheque |
 |---|---|---|
 | 1. Cadastra com foto | Marcia | Aguardando destino |
-| 2. Escolhe fornecedor ou conta | Fábio ou substituto | Destino definido |
+| 2. Escolhe fornecedor ou conta | Gestor | Destino definido |
 | 3. Confirma que entregou ou depositou | Marcia | Entregue ou Depositado |
 | 4. Passam 60 dias do vencimento sem devolução | Automático | Compensado |
-| Se voltar, a qualquer momento | Marcia ou gestor | Devolvido, volta para o Fábio decidir |
+| Se voltar, a qualquer momento | Marcia ou gestor | Devolvido, volta para o gestor decidir |
 
 **Campos do cadastro:** foto da frente (obrigatória) e do verso, cliente, emissor (nome e
 CPF/CNPJ), banco, agência, conta, número, valor, vencimento, remetente (quem entregou) e
@@ -45,6 +47,7 @@ observação. O emissor vem preenchido com o cliente e pode ser trocado.
 
 ### Regra dos 60 dias
 
+- Cheque que voltou e saiu de novo conta 60 dias da nova saída, se ela for depois do vencimento.
 - Vale só para cheque **entregue ou depositado**. Sem destino confirmado, o cheque vencido não
   vira compensado: aparece como atrasado para decidir.
 - O sistema não recebe aviso do banco. "Compensado" quer dizer "ninguém avisou que voltou em
@@ -60,15 +63,15 @@ observação. O emissor vem preenchido com o cliente e pode ser trocado.
 |---|---|
 | `cheques` | Dados do cheque. Correção de digitação fica registrada no histórico |
 | `cheque_movimentos` | Linha do tempo, só INSERT: cadastrado, destino definido, entregue, depositado, devolvido, corrigido, cancelado; com autor, data e motivo |
-| `cheque_destinos_fornecedor`, `cheque_destinos_conta` | Listas para escolher, copiadas do Ciclone (`pg_fornecedor`, `ct_contacaixabanco`) |
-| `cheque_permissoes` | Quem define destino (Fábio e substituto) |
+| `cheque_destinos` | Fornecedores e contas para escolher. O gestor cadastra na hora de definir o destino |
 | Bucket `cheques` | Fotos, **privado**, abertas por link temporário |
 
 Regras:
 
 1. A situação vem do último movimento. Nada é apagado; engano vira "cancelado", com motivo.
 2. Toda escrita passa por função do banco, que confere o perfil e a ordem dos passos.
-3. Mesmo banco, agência, conta e número não entra duas vezes.
+3. O mesmo cheque não entra duas vezes: número igual e mesma conta bancária ou, sem esses dados,
+   mesmo cliente, valor e vencimento. Cancelado não conta.
 4. Leitura só para os perfis gestor e financeiro. A foto mostra CPF e conta bancária.
 
 ## 5. Perfil da Marcia
@@ -94,6 +97,18 @@ Ela não tem usuário no app hoje.
   usa o mesmo registro, para as duas telas nunca discordarem.
 - Sem vínculo, a devolução vale só no rastreio, e a tela avisa que a dívida do cliente não voltou.
 
+Como ficou (migration `20261223000012`):
+
+- Cada baixa liga a um cheque só, do mesmo cliente (`cheques.baixa_erp`). Cancelar o cheque solta
+  a baixa.
+- Aba **Falta cadastrar**: baixas em cheque do Ciclone sem cheque no app. Tocar abre o cadastro
+  preenchido e já ligado; é o caminho da carga inicial. A baixa sai da lista 60 dias depois da data.
+- "Cheque voltou" no Financeiro devolve a dívida, inclusive quando é a Marcia que marca. Em
+  Correções › Cheques, marcar ou desfazer também move o rastreio.
+- Reenviar um cheque que voltou **não** tira a dívida. Só o gestor tira, em "Compensou: tirar a
+  dívida" ou "Não voltou".
+- A dívida muda na próxima carga do Ciclone, como já era.
+
 ## 7. Etapas
 
 1. **Banco:** revisar as leituras de um perfil novo; criar perfil, tabelas, funções e bucket.
@@ -107,5 +122,4 @@ com a contagem física; cobrador não lê cheque nem foto, nem pela API.
 
 ## 8. Em aberto
 
-1. Quem é o substituto do Fábio?
-2. Quem recebe a notícia de devolução, do banco ou do fornecedor, e avisa a Marcia?
+1. Quem recebe a notícia de devolução, do banco ou do fornecedor, e avisa a Marcia?

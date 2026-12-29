@@ -1,4 +1,4 @@
-import { ScheduledVisitChannel, UserType } from "../types";
+import { PerfilCobrador, ScheduledVisitChannel, UserType } from "../types";
 
 /**
  * Maps each collector profile to the situacao values that belong to its domain.
@@ -8,7 +8,7 @@ import { ScheduledVisitChannel, UserType } from "../types";
  * functions that consume this map will automatically include the new phase.
  */
 export const SITUACAO_BY_PROFILE: Record<
-  Exclude<UserType, "manager">,
+  PerfilCobrador,
   readonly string[]
 > = {
   collector: ["Em mãos", "Em tratamento"],
@@ -32,7 +32,7 @@ export const SITUACAO_EM_ACORDO = "Em acordo";
 
 /** Perfis que podem criar/gerenciar acordo de renegociacao (telefone +
  * negociacao, sem rota de visita em campo). */
-export const WALLET_COLLECTOR_TYPES: Exclude<UserType, "manager">[] = [
+export const WALLET_COLLECTOR_TYPES: PerfilCobrador[] = [
   "internal_collector",
   "third_party_collector",
   "legal_collector",
@@ -45,7 +45,7 @@ export const WALLET_COLLECTOR_TYPES: Exclude<UserType, "manager">[] = [
 export const isWalletCollectorType = (
   type: UserType | null | undefined,
 ): boolean =>
-  !!type && WALLET_COLLECTOR_TYPES.includes(type as Exclude<UserType, "manager">);
+  !!type && WALLET_COLLECTOR_TYPES.includes(type as PerfilCobrador);
 
 /** Quem faz acordo de renegociacao (01/12: o externo tambem, que negocia
  * na rua). O banco repete a regra em criar_acordo (migration
@@ -70,7 +70,7 @@ export const podeDarDescontoNaQuitacao = (
  * The confirmed situacao set when a client is assigned to a specific user of
  * a given profile (i.e. user_id is set to a real collector).
  */
-export const PRIMARY_SITUACAO: Record<Exclude<UserType, "manager">, string> = {
+export const PRIMARY_SITUACAO: Record<PerfilCobrador, string> = {
   collector: "Em mãos",
   internal_collector: "Cobrança Interna",
   third_party_collector: "Cobrança Terceirizada",
@@ -107,7 +107,7 @@ export const situacaoAoSairDaCarteira = (
  * tela dele, deixando o contato invisivel/orfao.
  */
 export const CHANNELS_BY_PROFILE: Record<
-  Exclude<UserType, "manager">,
+  PerfilCobrador,
   readonly ScheduledVisitChannel[]
 > = {
   // 21/12/2026: ligacao nascida de "Pediu para ligar" na visita
@@ -130,7 +130,7 @@ export const CANAIS_LIGACAO_EXTERNO: readonly ScheduledVisitChannel[] = [
 export function channelsForCollectorType(
   userType: UserType | undefined,
 ): readonly ScheduledVisitChannel[] {
-  if (!userType || userType === "manager") return [];
+  if (!userType || userType === "manager" || userType === "financeiro") return [];
   return CHANNELS_BY_PROFILE[userType];
 }
 
@@ -140,6 +140,7 @@ export const USER_TYPE_LABELS: Record<UserType, string> = {
   internal_collector: "Cobrança Interna",
   third_party_collector: "Cobrança Terceirizada",
   legal_collector: "Cobrança Jurídica",
+  financeiro: "Financeiro",
 };
 
 /**
@@ -212,7 +213,7 @@ export interface AssignmentSituacaoRule {
 export function assignmentSituacaoRule(
   userType: UserType | undefined,
 ): AssignmentSituacaoRule {
-  if (!userType || userType === "manager") return { keep: [] };
+  if (!userType || userType === "manager" || userType === "financeiro") return { keep: [] };
   return {
     confirm: PRIMARY_SITUACAO[userType],
     keep: SITUACAO_BY_PROFILE[userType],
@@ -264,7 +265,7 @@ export const ALL_SITUACOES: readonly string[] = [
  */
 export function distribuicaoPerfisPayload() {
   const perfis: Record<string, { confirmar: string; manter: string[] }> = {};
-  (Object.keys(PRIMARY_SITUACAO) as Exclude<UserType, "manager">[]).forEach(
+  (Object.keys(PRIMARY_SITUACAO) as PerfilCobrador[]).forEach(
     (type) => {
       perfis[type] = {
         confirmar: PRIMARY_SITUACAO[type],
@@ -277,7 +278,7 @@ export function distribuicaoPerfisPayload() {
 
 /** All situacoes that exist outside the given profile's domain. */
 export function situacoesOutsideProfile(
-  userType: Exclude<UserType, "manager">,
+  userType: PerfilCobrador,
 ): readonly string[] {
   return Object.entries(SITUACAO_BY_PROFILE)
     .filter(([key]) => key !== userType)

@@ -70,9 +70,11 @@ contagem do arquivo que você mexeu (compare com `git show HEAD:<arquivo>`).
 - `src/components/dashboard/VisitTracking.tsx` (~2.9k): Acompanhamento de Visitas.
 - `src/config/`: **fontes únicas de regras** — `visitStatus.ts`,
   `visitOutcomes.ts`, `rescheduleReasons.ts`, `profiles.ts`.
+- `src/financeiro/`: módulo Financeiro (rastreio de cheques), isolado: não usa o
+  `CollectionContext`. O perfil `financeiro` entra por `AppFinanceiro` e só vê ele.
 - `src/filters/`, `src/utils/` (`fetchAllRows`, `supabasePagination`).
 - Perfis (`UserType`): `manager`, `collector`, `internal_collector`,
-  `third_party_collector`, `legal_collector`.
+  `third_party_collector`, `legal_collector`, `financeiro` (não é cobrador).
 
 ## Convenções que já custaram bug — siga
 

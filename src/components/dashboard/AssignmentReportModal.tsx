@@ -13,7 +13,7 @@ import {
 import { Modal } from "../Modal";
 import { supabase } from "../../lib/supabase";
 import { fetchAllRows } from "../../utils/fetchAllRows";
-import { User } from "../../types";
+import { User, isCollectorType } from "../../types";
 
 interface AssignmentReportModalProps {
   isOpen: boolean;
@@ -98,7 +98,7 @@ const AssignmentReportModal: React.FC<AssignmentReportModalProps> = ({
   const collectorOptions = useMemo(
     () =>
       users
-        .filter((u) => u.type !== "manager")
+        .filter((u) => isCollectorType(u.type))
         .sort((a, b) => a.name.localeCompare(b.name)),
     [users],
   );

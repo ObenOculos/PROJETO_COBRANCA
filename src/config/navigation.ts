@@ -1,5 +1,6 @@
 import {
   HandCoins,
+  Landmark,
   MapPin,
   Calendar,
   CircleCheckBig,
@@ -9,6 +10,7 @@ import {
   Shuffle,
   LucideIcon,
 } from "lucide-react";
+import type { UserType } from "../types";
 
 export interface NavItemConfig {
   id: string;
@@ -16,13 +18,7 @@ export interface NavItemConfig {
   collectorName?: string;
   managerIcon: LucideIcon;
   collectorIcon?: LucideIcon;
-  roles: (
-    | "manager"
-    | "collector"
-    | "internal_collector"
-    | "third_party_collector"
-    | "legal_collector"
-  )[];
+  roles: UserType[];
 }
 
 export const navigationItems: NavItemConfig[] = [
@@ -83,6 +79,14 @@ export const navigationItems: NavItemConfig[] = [
     id: "authorization",
     managerName: "Correções",
     managerIcon: CircleCheckBig,
+    roles: ["manager"],
+  },
+  {
+    // Modulo Financeiro (23/12): src/financeiro. O perfil "financeiro" nao
+    // usa este menu -- tem app proprio (AppFinanceiro).
+    id: "financeiro",
+    managerName: "Financeiro",
+    managerIcon: Landmark,
     roles: ["manager"],
   },
   {

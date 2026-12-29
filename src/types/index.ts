@@ -7,7 +7,11 @@ export type UserType =
   | "collector"
   | "internal_collector"
   | "third_party_collector"
-  | "legal_collector";
+  | "legal_collector"
+  | "financeiro";
+
+/** Perfis que cobram: fora o gestor e o Financeiro (so o modulo dele). */
+export type PerfilCobrador = Exclude<UserType, "manager" | "financeiro">;
 
 /** Tipos de usuário que são cobradores: Externo, Interno, Terceirizado e Jurídico. */
 export const COLLECTOR_TYPES: UserType[] = [
