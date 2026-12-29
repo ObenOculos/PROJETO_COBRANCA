@@ -242,7 +242,18 @@ LIBERADOS = [f"{cod}-{tipo}" for cod, tipos in CODIGOS_LIBERADOS.items() for tip
 # Decisao do gestor (2026-12-23, item 168 do PROGRESSO): por enquanto NADA do
 # CAIXA GERAL conta como recebido, nem a baixa classificada como "dinheiro".
 # Vale como perda (saldo zera, sem dinheiro); renegociado segue renegociado.
-# False = volta a regra por baixa descrita acima (a tabela nao foi alterada).
+# SUBSTITUIDA em 2026-12-28 (item 175): valer como perda fazia a inadimplencia
+# subir (perda conta como NAO paga) mesmo quando o cliente tinha pago por outro
+# caminho. Agora cada baixa tem a sua categoria em ciclone_baixas_classificadas:
+#   dinheiro    -> o cliente pagou (outra conta, representante, folha): recebido
+#   fora        -> nem pagamento nem calote (devolucao, venda cancelada, acerto
+#                  entre empresas do grupo, sem explicacao): sai das contas
+#   renegociado -> vale o acordo novo
+#   perda       -> a empresa desistiu de cobrar: nao paga na inadimplencia
+# Baixa nova sem categoria: "dinheiro" se houver o PIX gemeo na outra empresa,
+# senao "fora" (com aviso no log) -- ver classificar_caixa_geral.
+# IGNORAR_CAIXA_GERAL so vale enquanto a tabela nao tiver nenhuma baixa "fora"
+# (migration 20261228000001 nao aplicada).
 IGNORAR_CAIXA_GERAL = True
 QUERY_BAIXAS_CAIXA_GERAL = """
 SELECT DISTINCT b.pgemp_codigo, b.fncrb_numerobaixa
@@ -545,7 +556,8 @@ WITH formas_por_baixa AS (
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
             WHERE bfp.fnfpt_codigo = %(forma_desconto)s
                OR (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
-                   AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
+                   AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa
+                       = ANY(%(baixas_perda)s::text[] || %(baixas_fora)s::text[]))
                OR (bfp.fnfpt_codigo = %(forma_perda)s
                    AND NOT (bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa
                             = ANY(%(baixas_renegociado)s::text[] || %(baixas_dinheiro)s::text[])))
@@ -558,8 +570,16 @@ WITH formas_por_baixa AS (
                    AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_perda)s::text[]))
                OR (bfp.fnfpt_codigo = %(forma_perda)s
                    AND NOT (bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa
-                            = ANY(%(baixas_renegociado)s::text[] || %(baixas_dinheiro)s::text[])))
+                            = ANY(%(baixas_renegociado)s::text[] || %(baixas_dinheiro)s::text[]
+                                  || %(baixas_fora)s::text[])))
         ), 0) AS perda,
+        -- Nem pagamento nem calote (item 175), tambem dentro de `desconto`.
+        COALESCE(SUM(bfp.fnbfp_valor) FILTER (
+            WHERE (bfp.ctplc_codigoexpandido = %(conta_caixa_geral)s
+                   OR bfp.fnfpt_codigo = %(forma_perda)s)
+              AND bfp.fnfpt_codigo NOT IN (%(forma_renegociacao)s, %(forma_desconto)s)
+              AND bfp.pgemp_codigo || '-' || bfp.fncrb_numerobaixa = ANY(%(baixas_fora)s::text[])
+        ), 0) AS fora,
         -- Cheque pre-datado (item 139): o financeiro baixa um a um na data do
         -- cheque. Ate essa data nao e dinheiro: vai para valor_em_cheque.
         COALESCE(SUM(bfp.fnbfp_valor) FILTER (
@@ -613,6 +633,7 @@ SELECT
     bx.principal_renegociado,
     bx.principal_desconto,
     bx.principal_perda,
+    bx.principal_fora,
     bx.principal_em_cheque,
     bx.cheque_proximo
 FROM fn_crtitulo t
@@ -629,6 +650,7 @@ LEFT JOIN LATERAL (
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.renegociacao / NULLIF(fp.total, 0)), 0) AS principal_renegociado,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.desconto / NULLIF(fp.total, 0)), 0) AS principal_desconto,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.perda / NULLIF(fp.total, 0)), 0) AS principal_perda,
+        COALESCE(SUM(tb.fntbd_valorbaixa * fp.fora / NULLIF(fp.total, 0)), 0) AS principal_fora,
         COALESCE(SUM(tb.fntbd_valorbaixa * fp.em_cheque / NULLIF(fp.total, 0)), 0) AS principal_em_cheque,
         MIN(b.fncrb_databaixa) FILTER (WHERE fp.em_cheque > 0) AS cheque_proximo
     FROM fn_crtitulobaixado tb
@@ -791,14 +813,14 @@ def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
     (cliente 102079, rodada das 12h de 07/12). Melhor perder uma rodada."""
     # "dinheiro" so serve para a regra automatica respeitar a decisao manual
     # (ver adicionar_renegociados_outra_empresa); a query dos titulos nao usa.
-    classes: dict = {"perda": [], "renegociado": [], "dinheiro": []}
+    classes: dict = {"perda": [], "renegociado": [], "dinheiro": [], "fora": []}
     tentativas = 3
     for tentativa in range(1, tentativas + 1):
         try:
             resp = sb.request(
                 "GET",
                 "ciclone_baixas_classificadas",
-                params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado,dinheiro)"},
+                params={"select": "pgemp_codigo,numero_baixa,categoria", "categoria": "in.(perda,renegociado,dinheiro,fora)", "order": "pgemp_codigo,numero_baixa", "limit": "1000"},
             )
             break
         except RuntimeError as exc:
@@ -811,6 +833,8 @@ def carregar_baixas_classificadas(sb: "SupabaseRestClient") -> dict:
             logger.warning("Baixas classificadas nao lidas (tentativa %d de %d): %s",
                            tentativa, tentativas, exc)
             time.sleep(10 * tentativa)
+    if len(resp) >= 1000:
+        raise RuntimeError("ciclone_baixas_classificadas passou de 1000 linhas: paginar a leitura.")
     for r in resp:
         classes[r["categoria"]].append(f'{r["pgemp_codigo"]}-{r["numero_baixa"]}')
     return classes
@@ -855,6 +879,60 @@ def adicionar_renegociados_outra_empresa(conn, baixas_classificadas: dict) -> No
     )
 
 
+def classificar_caixa_geral(conn, baixas_classificadas: dict) -> None:
+    """Da categoria as baixas do CAIXA GERAL que ainda nao tem (item 175):
+    "dinheiro" quando o PIX do mesmo valor entrou na outra empresa (a parcela
+    original vale e o avulso vira repetido), senao "fora" -- nem recebido, nem
+    calote -- com aviso, ate alguem classificar na tabela. Rodar DEPOIS de
+    adicionar_renegociados_outra_empresa. Erro aqui INTERROMPE a rodada, como em
+    ignorar_caixa_geral."""
+    if not baixas_classificadas["fora"]:
+        logger.warning("Nenhuma baixa 'fora' na tabela (migration 20261228000001 nao aplicada?): vale a regra antiga")
+        ignorar_caixa_geral(conn, baixas_classificadas)
+        return
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_BAIXAS_CAIXA_GERAL, {
+            "empresas": list(EMPRESAS),
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+            "formas_sem_dinheiro": [FORMA_RENEGOCIACAO, FORMA_DESCONTO, FORMA_PERDA],
+        })
+        todas = {f'{r["pgemp_codigo"]}-{int(r["fncrb_numerobaixa"])}' for r in cur.fetchall()}
+    novas = todas - {chave for lista in baixas_classificadas.values() for chave in lista}
+    if not novas:
+        return
+    linhas = ler_entradas_outra_empresa(conn)
+    gemeas: set = set()
+    casar_entradas_outra_empresa(linhas, baixas_classificadas, gemeas)
+    # Transferencia/entrada avulsa no proprio CAIXA GERAL nao e parcela paga.
+    avulsas = {
+        f'{r["pgemp_codigo"]}-{int(r["fncrb_numerobaixa"])}'
+        for r in linhas if r["fntti_codigo"] in TIPOS_ENTRADA_AVULSA
+    }
+    pagas = (novas & gemeas) - avulsas
+    fora = novas - pagas
+    baixas_classificadas["dinheiro"].extend(sorted(pagas))
+    baixas_classificadas["fora"].extend(sorted(fora))
+    logger.info("Caixa Geral sem categoria: %d com PIX na outra empresa (recebido), %d fora das contas",
+                len(pagas), len(fora))
+    if fora:
+        logger.warning("Baixas do Caixa Geral a classificar em ciclone_baixas_classificadas: %s", sorted(fora))
+
+
+def ler_entradas_outra_empresa(conn) -> list[dict]:
+    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+        cur.execute(QUERY_ENTRADAS_OUTRA_EMPRESA, {
+            "liberados": LIBERADOS,
+            "empresas": list(EMPRESAS),
+            "tipos": list(TIPOS_ENTRADA_AVULSA),
+            "forma_renegociacao": FORMA_RENEGOCIACAO,
+            "forma_desconto": FORMA_DESCONTO,
+            "forma_perda": FORMA_PERDA,
+            "forma_dinheiro": FORMA_DINHEIRO,
+            "conta_caixa_geral": CONTA_CAIXA_GERAL,
+        })
+        return cur.fetchall()
+
+
 def ignorar_caixa_geral(conn, baixas_classificadas: dict) -> None:
     """IGNORAR_CAIXA_GERAL: toda baixa da conta que ainda contaria como
     recebido (sem classificacao ou "dinheiro") passa a valer como perda. Rodar
@@ -878,10 +956,17 @@ def ignorar_caixa_geral(conn, baixas_classificadas: dict) -> None:
     logger.info("Caixa Geral ignorado: %d baixas deixam de contar como recebido", len(novas))
 
 
-def casar_entradas_outra_empresa(linhas: list[dict], baixas_classificadas: dict) -> dict:
+def baixas_sem_dinheiro(baixas_classificadas: dict) -> list[str]:
+    return [b for c in ("perda", "renegociado", "fora") for b in baixas_classificadas[c]]
+
+
+def casar_entradas_outra_empresa(
+    linhas: list[dict], baixas_classificadas: dict, gemeas_achadas: Optional[set] = None
+) -> dict:
     """{fncrt_uuid do avulso: motivo} das entradas que repetem um pagamento ja
-    baixado na parcela original (ver TIPOS_ENTRADA_AVULSA)."""
-    sem_dinheiro = set(baixas_classificadas["perda"]) | set(baixas_classificadas["renegociado"])
+    baixado na parcela original (ver TIPOS_ENTRADA_AVULSA). `gemeas_achadas`
+    recebe as baixas originais que casaram."""
+    sem_dinheiro = set(baixas_sem_dinheiro(baixas_classificadas))
     dinheiro = set(baixas_classificadas["dinheiro"])
     folga = Decimal("0.05")
     avulsos, gemeas, repetidos = [], {}, {}
@@ -916,6 +1001,8 @@ def casar_entradas_outra_empresa(linhas: list[dict], baixas_classificadas: dict)
         if uuid in repetidos or chave_gemea in usadas:
             continue
         usadas.add(chave_gemea)
+        if gemeas_achadas is not None:
+            gemeas_achadas.add(chave_gemea[0])
         repetidos[uuid] = f"mesma entrada da baixa {chave_gemea[0]} ({dias} dia(s))"
     return repetidos
 
@@ -924,18 +1011,7 @@ def marcar_entradas_outra_empresa(conn, linhas_erp: list[dict], baixas_classific
     """Marca em linhas_erp as entradas repetidas. Erro aqui INTERROMPE a
     rodada: seguir sem a marca voltaria a somar o pagamento em dobro e a
     rodada seguinte desfaria (historico falso, como em 07/12/2026)."""
-    with conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
-        cur.execute(QUERY_ENTRADAS_OUTRA_EMPRESA, {
-            "liberados": LIBERADOS,
-            "empresas": list(EMPRESAS),
-            "tipos": list(TIPOS_ENTRADA_AVULSA),
-            "forma_renegociacao": FORMA_RENEGOCIACAO,
-            "forma_desconto": FORMA_DESCONTO,
-            "forma_perda": FORMA_PERDA,
-            "forma_dinheiro": FORMA_DINHEIRO,
-            "conta_caixa_geral": CONTA_CAIXA_GERAL,
-        })
-        linhas = cur.fetchall()
+    linhas = ler_entradas_outra_empresa(conn)
     repetidos = casar_entradas_outra_empresa(linhas, baixas_classificadas)
     total = Decimal("0")
     for row in linhas_erp:
@@ -963,6 +1039,7 @@ def extrair_titulos(conn, baixas_classificadas: dict, cheque_corte: date, limit:
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
             "forma_perda": FORMA_PERDA,
             "baixas_perda": baixas_classificadas["perda"],
+            "baixas_fora": baixas_classificadas["fora"],
             "baixas_renegociado": baixas_classificadas["renegociado"],
             "baixas_dinheiro": baixas_classificadas["dinheiro"],
             "forma_cheque": FORMA_CHEQUE,
@@ -1003,7 +1080,7 @@ def anexar_partes(conn, linhas_erp: list[dict], baixas_classificadas: dict, devo
             "forma_desconto": FORMA_DESCONTO,
             "forma_cheque": FORMA_CHEQUE,
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
-            "sem_dinheiro": baixas_classificadas["perda"] + baixas_classificadas["renegociado"],
+            "sem_dinheiro": baixas_sem_dinheiro(baixas_classificadas),
             "forma_perda": FORMA_PERDA,
             "baixas_dinheiro": baixas_classificadas["dinheiro"],
             "cheque_desde": CHEQUE_INDIVIDUAL_DESDE,
@@ -1033,7 +1110,7 @@ def extrair_juros(conn, baixas_classificadas: dict, devolvidos: set, hoje: date)
             "forma_desconto": FORMA_DESCONTO,
             "forma_cheque": FORMA_CHEQUE,
             "conta_caixa_geral": CONTA_CAIXA_GERAL,
-            "sem_dinheiro": baixas_classificadas["perda"] + baixas_classificadas["renegociado"],
+            "sem_dinheiro": baixas_sem_dinheiro(baixas_classificadas),
             "forma_perda": FORMA_PERDA,
             "baixas_dinheiro": baixas_classificadas["dinheiro"],
         })
@@ -1077,7 +1154,7 @@ def so_juros() -> None:
     conn = conectar_ciclone()
     try:
         adicionar_renegociados_outra_empresa(conn, baixas)
-        ignorar_caixa_geral(conn, baixas)
+        classificar_caixa_geral(conn, baixas)
         juros = extrair_juros(conn, baixas, devolvidos, date.today())
     finally:
         conn.close()
@@ -1143,6 +1220,7 @@ def numero_titulo_numerico(valor) -> Optional[int]:
 class LinhaTransformada:
     banco_dados: dict
     cliente: dict
+    fora_das_contas: bool = False
 
 
 def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
@@ -1206,6 +1284,17 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
     renegociado = (
         pago and renegociado_parte > 0 and dinheiro_parte <= centavo and cheque_parte <= 0
     )
+
+    # Item 175: encerrado sem pagamento e sem calote (devolucao, venda cancelada,
+    # acerto do grupo). Mesmo efeito do agrupado: fora de todas as contas. Nao
+    # usa "cancelado" porque o gatilho liberar_cancelados_da_carteira soltaria
+    # o cliente inteiro da carteira. Se teve dinheiro ou perda, segue recebido
+    # e a parte "fora" fica so no desconto.
+    fora_das_contas = (
+        pago and not renegociado and como_decimal(row["principal_fora"]) > 0
+        and dinheiro_parte <= centavo and cheque_parte <= 0 and perda_parte <= 0
+    )
+    agrupado = agrupado or fora_das_contas
 
     if cancelado:
         status = "cancelado"
@@ -1336,7 +1425,7 @@ def transformar(row: dict, hoje: date) -> Optional[LinhaTransformada]:
         "ultima_baixa_cheque_erp": None,
     }
 
-    return LinhaTransformada(banco_dados=banco_dados, cliente=cliente)
+    return LinhaTransformada(banco_dados=banco_dados, cliente=cliente, fora_das_contas=fora_das_contas)
 
 
 # ---------------------------------------------------------------------------
@@ -1731,7 +1820,8 @@ def segurar_canceladas_no_app(
 
 
 def proteger_e_filtrar_alteradas(
-    atuais: dict, linhas: list[dict], pagas_no_app: Optional[set] = None
+    atuais: dict, linhas: list[dict], pagas_no_app: Optional[set] = None,
+    fora_das_contas: frozenset = frozenset(),
 ) -> tuple[list[dict], list[dict]]:
     """Decide o que de fato grava em BANCO_DADOS nesta rodada.
 
@@ -1778,7 +1868,9 @@ def proteger_e_filtrar_alteradas(
         linha_final = linha
         if (
             atual is not None
-            and linha["status"] not in STATUS_SEMPRE_VALE
+            # Item 175: "fora das contas" e so falta de prova de pagamento; o
+            # pagamento lancado pelo app e a prova, entao ele vale.
+            and (linha["status"] not in STATUS_SEMPRE_VALE or linha["id_parcela"] in fora_das_contas)
             and (pagas_no_app is None or linha["id_parcela"] in pagas_no_app)
         ):
             recebido_atual = como_decimal(atual.get("valor_recebido"))
@@ -1921,8 +2013,8 @@ def main() -> None:
     sb = conectar_cobranca()
     baixas_classificadas = carregar_baixas_classificadas(sb)
     logger.info(
-        "Baixas do Caixa Geral classificadas: %d perda, %d renegociado",
-        len(baixas_classificadas["perda"]), len(baixas_classificadas["renegociado"]),
+        "Baixas do Caixa Geral classificadas: %d perda, %d renegociado, %d dinheiro, %d fora",
+        *(len(baixas_classificadas[c]) for c in ("perda", "renegociado", "dinheiro", "fora")),
     )
 
     # Item 139: sem as colunas do cheque (migration 20261211000003) o corte vai
@@ -1943,7 +2035,7 @@ def main() -> None:
     conn_erp = conectar_ciclone()
     try:
         adicionar_renegociados_outra_empresa(conn_erp, baixas_classificadas)
-        ignorar_caixa_geral(conn_erp, baixas_classificadas)
+        classificar_caixa_geral(conn_erp, baixas_classificadas)
         logger.info("Extraindo titulos (empresas %s)...", EMPRESAS)
         linhas_erp = extrair_titulos(
             conn_erp, baixas_classificadas, hoje if separa_cheque else date.max, limit=args.limit
@@ -2058,6 +2150,7 @@ def main() -> None:
     clientes_por_documento = {}
     codigos_por_documento: dict = {}
     linhas_banco_dados = []
+    fora_ids: set = set()
     for t in transformadas:
         id_parcela = mapa_ids.get(t.banco_dados["codigo_externo"])
         if id_parcela is None:
@@ -2065,6 +2158,8 @@ def main() -> None:
             continue
         linha = dict(t.banco_dados)
         linha["id_parcela"] = id_parcela
+        if t.fora_das_contas:
+            fora_ids.add(id_parcela)
         linhas_banco_dados.append(linha)
         doc = t.cliente["documento"]
         clientes_por_documento[doc] = t.cliente
@@ -2150,7 +2245,7 @@ def main() -> None:
             "(mantidas canceladas; ver painel de divergencias)", em_aberto_no_erp,
         )
     alteradas, protegidos = proteger_e_filtrar_alteradas(
-        atuais_banco_dados, linhas_banco_dados, pagas_no_app
+        atuais_banco_dados, linhas_banco_dados, pagas_no_app, frozenset(fora_ids)
     )
     if protegidos:
         logger.warning(
