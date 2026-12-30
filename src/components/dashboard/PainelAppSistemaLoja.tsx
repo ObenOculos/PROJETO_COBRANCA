@@ -3,30 +3,45 @@ import {
   Ban,
   Banknote,
   CheckCircle2,
+  Eye,
+  FileDown,
   GitCompareArrows,
   Handshake,
   Hourglass,
   ListChecks,
   Loader2,
+  RotateCcw,
   Send,
   Tag,
   Undo2,
+  UserRound,
   Users,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
-import { CampoBusca } from "../common/KitListaGestor";
+import { CampoBusca, MarcaSelecao } from "../common/KitListaGestor";
 import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  BotaoExcel,
+  BotaoLimparFiltros,
+  BotaoSairSelecao,
+  MenuSelecionar,
+} from "../common/AcoesLista";
 import { useCollection } from "../../contexts/CollectionContext";
 import { formatCurrency, formatDate } from "../../utils/formatters";
 import { abrirWhatsApp } from "../../utils/whatsapp";
+import { useSelecaoLista } from "../../hooks/useSelecaoLista";
+import { useTermosAcordo } from "../../hooks/useTermosAcordo";
+import { excelAppSistemaLoja } from "../../utils/appSistemaLojaExcel";
 import { documentoCombina } from "../../filters/documento";
 import { identificarCliente } from "../../utils/clienteNome";
 import ClienteIdentificado from "../common/ClienteIdentificado";
 import { USER_TYPE_LABELS } from "../../config/profiles";
 import { UserType } from "../../types";
 import {
+  DIAS_ACORDO_ATRASADO,
   DIAS_DIVERGENCIA_ATRASADA,
+  DIAS_PAGAMENTO_ATRASADO,
   ERP_LABEL,
 } from "../../config/divergencias";
 import {
@@ -54,7 +69,7 @@ import { avisarPendenciasMudaram } from "../../services/pendenciasCorrecoes";
 import {
   contarPorCobrador,
   diasDesde,
-  pilulaFiltro,
+  pilulaMenu,
   POR_PAGINA_CORRECOES as POR_PAGINA,
 } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -95,11 +110,6 @@ interface Item {
   acordo?: AcordoNovo;
   pag?: LinhaDivergenciaPagamento;
 }
-
-/** Pagamento sem baixa na loja ha mais que isto fica vermelho. */
-const DIAS_PAGAMENTO_ATRASADO = 7;
-/** Acordo esperando lancamento ha mais que isto fica vermelho (29/12). */
-const DIAS_ACORDO_ATRASADO = 7;
 
 const SITUACOES_PENDENTES: { key: SituacaoAcordo; label: string }[] = [
   { key: "falta_enviar", label: "Falta enviar" },
@@ -147,6 +157,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
   const [salvando, setSalvando] = useState(false);
   const [marcando, setMarcando] = useState<string | null>(null);
   const [acordoAberto, setAcordoAberto] = useState<string | null>(null);
+  // Baixar varios acordos em PDF (30/12).
+  const [baixandoPdf, setBaixandoPdf] = useState<{ feitos: number; total: number } | null>(null);
+  const { baixarTermos } = useTermosAcordo();
   const ficha = useFichaCliente({ incluirQuitados: true });
 
   const carregar = useCallback(async () => {
@@ -311,8 +324,53 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
     setSemPessoas(new Set());
     setSemSituacoes(new Set());
   };
-  useEffect(() => setPagina(1), [busca, semPessoas, semTipos, secao, semSituacoes]);
-  const paginaItens = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const comAcordo = useMemo(() => filtrados.filter((i) => i.acordo), [filtrados]);
+  const selecao = useSelecaoLista(comAcordo, (i) => i.key);
+  const acordosMarcados = selecao.marcados.flatMap((i) => (i.acordo ? [i.acordo] : []));
+  useEffect(() => setPagina(1), [busca, semPessoas, semTipos, secao, semSituacoes, selecao.ativa]);
+  // Na selecao so aparecem acordos: pagamento e cancelamento nao tem PDF, e a
+  // primeira pagina podia vir so com eles (30/12).
+  const visiveis = selecao.ativa ? comAcordo : filtrados;
+  const itensExcel = selecao.ativa ? selecao.marcados : filtrados;
+  const paginaItens = visiveis.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+
+  /** Excel com todos os itens filtrados (nao so a pagina na tela). */
+  const baixarExcel = () =>
+    excelAppSistemaLoja(
+      itensExcel.map((i) => ({ ...i, cliente: identificar(i) })),
+      secao,
+    );
+
+  /** Termo de Acordo: 1 = PDF; varios = um .zip com um PDF por acordo. */
+  const baixarPdfs = async (lista: AcordoNovo[], daSelecao = false) => {
+    if (!lista.length || baixandoPdf) return;
+    setErro(null);
+    setAviso(null);
+    setBaixandoPdf({ feitos: 0, total: lista.length });
+    try {
+      const falhas = await baixarTermos(
+        lista.map((a) => a.id),
+        (feitos) => setBaixandoPdf({ feitos, total: lista.length }),
+      );
+      if (falhas.length)
+        setErro(
+          `Não foi possível gerar o PDF de: ${lista
+            .filter((a) => falhas.includes(a.id))
+            .map((a) => a.clienteNome ?? a.clienteDocumento)
+            .join(", ")}.`,
+        );
+      // Continua marcado so o que falhou, para tentar de novo.
+      if (daSelecao) {
+        if (falhas.length) selecao.manter(falhas.map((id) => `a:${id}`));
+        else selecao.sair();
+      }
+    } catch (e) {
+      console.error("Erro ao baixar os acordos:", e);
+      setErro("Não foi possível baixar os acordos.");
+    } finally {
+      setBaixandoPdf(null);
+    }
+  };
 
   const confirmarReabertura = async (l: LinhaDivergenciaCancelamento) => {
     if (!motivo.trim()) return;
@@ -661,7 +719,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                 textos={{ todos: "Todos os tipos", nenhum: "Nenhum tipo", plural: "tipos" }}
                 pilula={{
                   icone: <Tag className="h-3 w-3" />,
-                  classe: pilulaFiltro(semTipos.size > 0),
+                  classe: pilulaMenu(semTipos.size > 0),
                 }}
               />
               {filtraSituacao && (
@@ -680,7 +738,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                   }}
                   pilula={{
                     icone: <Hourglass className="h-3 w-3" />,
-                    classe: pilulaFiltro(semSituacoes.size > 0),
+                    classe: pilulaMenu(semSituacoes.size > 0),
                   }}
                 />
               )}
@@ -691,18 +749,61 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                 textos={{ todos: "Todas as pessoas", nenhum: "Nenhuma pessoa", plural: "pessoas" }}
                 pilula={{
                   icone: <Users className="h-3 w-3" />,
-                  classe: pilulaFiltro(semPessoas.size > 0),
+                  classe: pilulaMenu(semPessoas.size > 0),
                 }}
               />
               {temFiltro && (
-                <button
-                  type="button"
-                  onClick={limparFiltros}
-                  className="px-1.5 py-1 text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-                >
-                  Limpar filtros
-                </button>
+                <BotaoLimparFiltros onClick={limparFiltros} />
               )}
+              <div className="ml-auto flex items-center gap-1.5">
+              {selecao.ativa ? (
+                  <button
+                    type="button"
+                    onClick={() => void baixarPdfs(acordosMarcados, true)}
+                    disabled={!!baixandoPdf || acordosMarcados.length === 0}
+                    title={
+                      acordosMarcados.length === 0
+                        ? "Clique nos acordos da lista para selecionar"
+                        : "Baixa os acordos selecionados (vários vêm juntos num arquivo .zip)"
+                    }
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                  >
+                    {baixandoPdf ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <FileDown className="h-4 w-4" />
+                    )}
+                    {baixandoPdf
+                      ? `Gerando ${baixandoPdf.feitos}/${baixandoPdf.total}`
+                      : `Baixar selecionados (${acordosMarcados.length})`}
+                  </button>
+              ) : (
+                comAcordo.length > 0 && (
+                  <MenuSelecionar
+                    rotulo="Acordos PDF"
+                    titulo="Baixar acordos em PDF"
+                    icone={
+                      baixandoPdf ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <FileDown className="h-4 w-4 text-red-600 dark:text-red-400" />
+                      )
+                    }
+                    total={comAcordo.length}
+                    disabled={!!baixandoPdf}
+                    onIniciar={selecao.iniciar}
+                  />
+                )
+              )}
+              <BotaoExcel
+                total={itensExcel.length}
+                selecionando={selecao.ativa}
+                onClick={baixarExcel}
+              />
+              {selecao.ativa && (
+                <BotaoSairSelecao onClick={selecao.sair} disabled={!!baixandoPdf} />
+              )}
+              </div>
             </div>
           </div>
           {ficha.falhou && (
@@ -711,7 +812,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
             </div>
           )}
 
-          {filtrados.length === 0 ? (
+          {visiveis.length === 0 ? (
             <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
               {listaSecao.length === 0
                 ? secao === "pendentes"
@@ -727,8 +828,21 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                 const pg = i.pag;
                 const erp = l?.erp ? ERP_LABEL[l.erp] ?? l.erp : "ERP";
                 return (
-                  <div key={i.key} className="px-3 py-3 space-y-1.5">
-                    <div className="flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
+                  <div
+                    key={i.key}
+                    onClickCapture={selecao.cliqueLinha(i.key, !!baixandoPdf)}
+                    className={`px-3 py-3 space-y-1.5 ${selecao.classeLinha(i.key)}`}
+                  >
+                    <div className="flex items-start gap-2.5">
+                    {selecao.ativa && (
+                      <MarcaSelecao
+                        className="mt-0.5"
+                        marcado={selecao.marcado(i.key)}
+                        titulo="Marcar para baixar o PDF"
+                        onChange={() => selecao.alternar(i.key)}
+                      />
+                    )}
+                    <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
                       <div className="min-w-0 flex-1 space-y-0.5">
                         <ClienteIdentificado
                           cliente={identificar(i)}
@@ -819,9 +933,19 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                             {a.numeroParcelas === 1 ? "parcela" : "parcelas"} ·{" "}
                             <button
                               onClick={() => setAcordoAberto(a.id)}
-                              className="font-medium text-blue-700 dark:text-blue-400 hover:underline"
+                              className="inline-flex items-center gap-1 align-middle font-medium text-blue-700 dark:text-blue-400 hover:underline"
                             >
+                              <Eye className="h-3.5 w-3.5" />
                               ver acordo
+                            </button>
+                            <button
+                              onClick={() => void baixarPdfs([a])}
+                              disabled={!!baixandoPdf}
+                              title="Baixar o PDF deste acordo"
+                              aria-label="Baixar o PDF deste acordo"
+                              className="ml-2 inline-flex items-center align-middle text-blue-700 dark:text-blue-400 hover:text-blue-900 disabled:opacity-50"
+                            >
+                              <FileDown className="h-4 w-4" />
                             </button>
                             {a.situacao === "diferente" &&
                               a.divergencias.map((d) => (
@@ -848,8 +972,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                               setMotivo("");
                             }}
                             title="Desfaz o cancelamento no app (fica registrado); a venda volta para a cobrança"
-                            className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                            className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
                           >
+                            <RotateCcw className="h-3.5 w-3.5" />
                             Reabrir no app
                           </button>
                         )}
@@ -886,8 +1011,9 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                               <button
                                 onClick={() => ficha.abrir(i.documento)}
                                 title="O pagamento não dá para estornar direto daqui (já estornado ou dividido em várias parcelas): corrija pela Ficha › Corrigir pagamento"
-                                className="rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
+                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
                               >
+                                <UserRound className="h-3.5 w-3.5" />
                                 Abrir ficha
                               </button>
                             )}
@@ -920,6 +1046,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
                           </button>
                         )}
                       </div>
+                    </div>
                     </div>
 
                     {pg && estornando === pg.id_parcela && (
@@ -989,7 +1116,7 @@ const PainelAppSistemaLoja: React.FC<{ tipoInicial?: Tipo }> = ({ tipoInicial })
               })}
             </div>
           )}
-          <Pagination page={pagina} total={filtrados.length} perPage={POR_PAGINA} onChange={setPagina} />
+          <Pagination page={pagina} total={visiveis.length} perPage={POR_PAGINA} onChange={setPagina} />
         </>
       )}
 

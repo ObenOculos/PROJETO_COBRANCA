@@ -10,7 +10,9 @@ import {
   Percent,
   RotateCcw,
   Store,
+  Tag,
   Undo2,
+  Users,
   XCircle,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
@@ -18,10 +20,18 @@ import Pagination from "../common/Pagination";
 import { ModelosMensagem } from "../common/ModelosMensagem";
 import {
   CampoBusca,
-  FiltroCobradores,
   MarcaSelecao,
   SeletorMes,
 } from "../common/KitListaGestor";
+import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  BotaoExcel,
+  BotaoLimparFiltros,
+  BotaoSairSelecao,
+  MenuSelecionar,
+} from "../common/AcoesLista";
+import { useSelecaoLista } from "../../hooks/useSelecaoLista";
+import { excelPedidos } from "../../utils/correcoesExcel";
 import { useCollection } from "../../contexts/CollectionContext";
 import { supabase } from "../../lib/supabase";
 import { formatCurrency, formatDate } from "../../utils/formatters";
@@ -37,7 +47,7 @@ import {
   limitesDoMes,
   mesAtualStr,
   nomeDoMes,
-  pilulaFiltro,
+  pilulaMenu,
   POR_PAGINA_CORRECOES as POR_PAGINA,
 } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -264,12 +274,14 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
   const [secao, setSecao] = useState<"analise" | "decididos">("analise");
-  const [tipo, setTipo] = useState<TipoPedido | "">(tipoInicial ?? "");
+  // Filtros de marcar varios: guardam o que foi DESMARCADO (vazio = todos).
+  const [semTipos, setSemTipos] = useState<Set<string>>(
+    () => new Set(tipoInicial ? TIPOS.map((t) => t.key).filter((k) => k !== tipoInicial) : []),
+  );
   const [busca, setBusca] = useState("");
-  const [cobrador, setCobrador] = useState("");
+  const [semCobradores, setSemCobradores] = useState<Set<string>>(new Set());
   const [ordem, setOrdem] = useState<Ordem>("espera");
   const [pagina, setPagina] = useState(1);
-  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
   // Decisao: uma linha (key) ou o lote ("lote").
   const [aberto, setAberto] = useState<string | null>(null);
@@ -382,27 +394,32 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
     [busca],
   );
   const listaSecao = secao === "analise" ? abertos : decididos;
-  const porTipo = useMemo(() => {
-    const m = new Map<TipoPedido, number>();
-    listaSecao
-      .filter((i) => casaBusca(i) && (!cobrador || i.cobradorId === cobrador))
-      .forEach((i) => m.set(i.tipo, (m.get(i.tipo) ?? 0) + 1));
-    return m;
-  }, [listaSecao, casaBusca, cobrador]);
-  const porCobrador = useMemo(
-    () =>
+  // A quantidade de cada opcao segue a busca e o outro filtro.
+  const opcoesTipo = useMemo(() => {
+    const base = listaSecao.filter((i) => casaBusca(i) && !semCobradores.has(i.cobradorId));
+    return TIPOS.map((t) => ({
+      id: t.key,
+      nome: t.label,
+      qtd: base.filter((i) => i.tipo === t.key).length,
+    }));
+  }, [listaSecao, casaBusca, semCobradores]);
+  const opcoesCobrador = useMemo(() => {
+    const qtd = new Map(
       contarPorCobrador(
-        listaSecao.filter((i) => casaBusca(i) && (!tipo || i.tipo === tipo)),
+        listaSecao.filter((i) => casaBusca(i) && !semTipos.has(i.tipo)),
         (i) => i.cobradorId,
       ),
-    [listaSecao, casaBusca, tipo],
-  );
+    );
+    return Array.from(new Set(itens.map((i) => i.cobradorId)))
+      .map((id) => ({ id, nome: nomePorId.get(id) ?? "Cobrador", qtd: qtd.get(id) ?? 0 }))
+      .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [itens, listaSecao, casaBusca, semTipos, nomePorId]);
   const filtrados = useMemo(() => {
     const l = listaSecao.filter(
       (i) =>
         casaBusca(i) &&
-        (!tipo || i.tipo === tipo) &&
-        (!cobrador || i.cobradorId === cobrador),
+        !semTipos.has(i.tipo) &&
+        !semCobradores.has(i.cobradorId),
     );
     if (secao === "decididos") return l;
     // Desconto e prazo primeiro: valem 3 dias e o cobrador costuma estar com
@@ -415,15 +432,40 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         chave(b) - chave(a) ||
         a.key.localeCompare(b.key),
     );
-  }, [listaSecao, casaBusca, tipo, cobrador, secao, ordem]);
+  }, [listaSecao, casaBusca, semTipos, semCobradores, secao, ordem]);
 
-  useEffect(() => setPagina(1), [busca, cobrador, tipo, ordem, secao, mes]);
-  useEffect(() => setSelecionados(new Set()), [busca, cobrador, tipo, secao]);
-  const paginaItens = filtrados.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
-  // Estorno mexe no dinheiro do caixa: nunca entra no lote.
-  const marcaveis = paginaItens.filter((i) => i.tipo !== "estorno");
-  const todosDaPagina =
-    marcaveis.length > 0 && marcaveis.every((i) => selecionados.has(i.key));
+  // Estorno mexe no dinheiro do caixa: nunca entra no lote. Na selecao dos
+  // pedidos em analise a lista mostra so o que pode ser marcado.
+  const marcaveis = useMemo(
+    () => (secao === "analise" ? filtrados.filter((i) => i.tipo !== "estorno") : filtrados),
+    [filtrados, secao],
+  );
+  const selecao = useSelecaoLista(marcaveis, (i) => i.key);
+  const visiveis = selecao.ativa ? marcaveis : filtrados;
+  useEffect(
+    () => setPagina(1),
+    [busca, semCobradores, semTipos, ordem, secao, mes, selecao.ativa],
+  );
+  const paginaItens = visiveis.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
+  const temFiltro = !!busca.trim() || semTipos.size > 0 || semCobradores.size > 0;
+  const limparFiltros = () => {
+    setBusca("");
+    setSemTipos(new Set());
+    setSemCobradores(new Set());
+  };
+  const sairDaSelecao = () => {
+    selecao.sair();
+    setAberto(null);
+  };
+  const iniciarSelecao = (todos: boolean) => {
+    setAberto(null);
+    selecao.iniciar(todos);
+  };
+  const trocarSecao = (s: "analise" | "decididos") => {
+    if (s === secao) return;
+    sairDaSelecao();
+    setSecao(s);
+  };
 
   // ---- estorno: quanto ainda da para estornar do pagamento ----
   const disponivel = useCallback(
@@ -589,7 +631,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
       setErroAcao("Escreva o motivo da recusa para os cobradores.");
       return;
     }
-    const alvo = abertos.filter((i) => selecionados.has(i.key) && i.tipo !== "estorno");
+    const alvo = selecao.marcados.filter((i) => i.tipo !== "estorno");
     setSalvando(true);
     setErroAcao(null);
     let ok = 0;
@@ -609,7 +651,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         (falhas.length ? ` ${falhas.length} com falha: ${falhas.join("; ")}` : ""),
     );
     setAberto(null);
-    setSelecionados(new Set());
+    selecao.sair();
     await carregar();
     setSalvando(false);
   };
@@ -661,45 +703,24 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
     } · ${formatCurrency(Number(pag.payment_amount))}`;
   };
 
-  /** O que o cobrador pediu, por tipo (meio da linha). */
-  const detalhe = (i: Item) => {
-    if (i.lote) {
-      return (
-        <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-          Pagou na loja em {formatDate(i.lote.itens[0].data_pagamento)} ·{" "}
-          {i.lote.itens
-            .map(
-              (it) =>
-                `venda #${it.venda ?? "—"} parc. ${it.parcela ?? "—"} (${formatCurrency(Number(it.valor))})`,
-            )
-            .join(", ")}
-        </div>
-      );
-    }
-    if (i.correcao) {
-      return (
-        <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-          Pagamento {linhaPagamento(i.correcao)}
-        </div>
-      );
-    }
+  /** O que o cobrador pediu, por tipo (meio da linha e Excel). */
+  const detalhe = (i: Item): string => {
+    if (i.lote)
+      return `Pagou na loja em ${formatDate(i.lote.itens[0].data_pagamento)} · ${i.lote.itens
+        .map(
+          (it) =>
+            `venda #${it.venda ?? "—"} parc. ${it.parcela ?? "—"} (${formatCurrency(Number(it.valor))})`,
+        )
+        .join(", ")}`;
+    if (i.correcao) return `Pagamento ${linhaPagamento(i.correcao)}`;
     if (i.prazo) {
       const pz = i.prazo;
-      return (
-        <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-          Acordo com {pz.numero_parcelas} {pz.numero_parcelas === 1 ? "parcela" : "parcelas"}, a última em{" "}
-          {formatDate(pz.ultima_parcela)} · total {formatCurrency(pz.valor_negociado)}
-        </div>
-      );
+      return `Acordo com ${pz.numero_parcelas} ${pz.numero_parcelas === 1 ? "parcela" : "parcelas"}, a última em ${formatDate(pz.ultima_parcela)} · total ${formatCurrency(pz.valor_negociado)}`;
     }
     const p = i.desconto!;
-    return (
-      <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-        {ehAcordo(p)
+    return ehAcordo(p)
           ? `Acordo com ${p.parcelas.length} ${p.parcelas.length === 1 ? "título" : "títulos"}: total ${formatCurrency(p.valor_devido)}, negociado ${formatCurrency(p.valor_pago)}`
-          : `${p.tipo === "tudo" ? "Quitar a dívida inteira" : `${p.parcelas.length} ${p.parcelas.length === 1 ? "parcela marcada" : "parcelas marcadas"}`}: devia ${formatCurrency(p.valor_devido)}, paga ${formatCurrency(p.valor_pago)}`}
-      </div>
-    );
+          : `${p.tipo === "tudo" ? "Quitar a dívida inteira" : `${p.parcelas.length} ${p.parcelas.length === 1 ? "parcela marcada" : "parcelas marcadas"}`}: devia ${formatCurrency(p.valor_devido)}, paga ${formatCurrency(p.valor_pago)}`;
   };
 
   /** Valor a direita, por tipo. */
@@ -756,8 +777,8 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
         {i === null && (
           <p className="text-xs text-gray-700 dark:text-dark-text">
             {acao === "aprovar"
-              ? `${selecionados.size} pedidos aprovados como foram pedidos (crédito: valor baixado no ERP; desconto: o valor ou percentual pedido).`
-              : `${selecionados.size} pedidos recusados, com o mesmo motivo para todos.`}
+              ? `${selecao.marcados.length} pedidos aprovados como foram pedidos (crédito: valor baixado no ERP; desconto: o valor ou percentual pedido).`
+              : `${selecao.marcados.length} pedidos recusados, com o mesmo motivo para todos.`}
           </p>
         )}
         <div className="flex flex-col sm:flex-row gap-2">
@@ -845,7 +866,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
           </button>
           <button
             onClick={() => void (i === null ? decidirLote() : decidir(i))}
-            disabled={salvando}
+            disabled={salvando || (i === null && selecao.marcados.length === 0)}
             className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
               acao === "aprovar" ? "bg-teal-600 hover:bg-teal-700" : "bg-red-600 hover:bg-red-700"
             }`}
@@ -886,6 +907,33 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
     }
     return { texto, cor: "text-teal-600 dark:text-teal-400", Icone: CheckCircle2 };
   };
+
+  const itensExcel = selecao.ativa ? selecao.marcados : filtrados;
+  const baixarExcel = () =>
+    excelPedidos(
+      itensExcel.map((i) => ({
+        tipo: i.tipo,
+        cliente: i.cliente ?? i.documento,
+        documento: i.documento,
+        cobrador: nome(i.cobradorId),
+        pedidoEm: i.criadoEm,
+        detalhe: detalhe(i),
+        pedido: i.prazo
+          ? `${i.prazo.meses_pedido} meses`
+          : i.desconto && ehAcordo(i.desconto)
+            ? pctTexto(i.desconto.desconto_percentual_pedido)
+            : null,
+        valor: i.valor,
+        motivo: i.motivo,
+        resultado: i.decisao ? resultadoDecidido(i).texto : null,
+        decididoEm: i.decididoEm,
+        decididoPor: i.decisao
+          ? (i.decididoPor && nomePorId.get(i.decididoPor)) || "Gestor"
+          : null,
+        resposta: i.resposta,
+      })),
+      secao,
+    );
 
   // ---- numeros dos cards ----
   const somaAbertos = (t: TipoPedido) => {
@@ -948,7 +996,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                 };
               })}
               compact
-              onClick={() => setSecao("analise")}
+              onClick={() => trocarSecao("analise")}
               hint="Mostrar esta lista"
             />
             <SummaryCard
@@ -964,7 +1012,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                 ...(desfeitosMes > 0 ? [{ label: "Desfeitos", value: String(desfeitosMes) }] : []),
               ]}
               compact
-              onClick={() => setSecao("decididos")}
+              onClick={() => trocarSecao("decididos")}
               hint="Mostrar esta lista"
             />
           </div>
@@ -991,30 +1039,58 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
               )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className={pilulaFiltro(!tipo)} onClick={() => setTipo("")}>
-                Todos os tipos
-              </button>
-              {TIPOS.map((t) => {
-                const Icone = t.icon;
-                return (
-                  <button
-                    key={t.key}
-                    className={pilulaFiltro(tipo === t.key)}
-                    onClick={() => setTipo(tipo === t.key ? "" : t.key)}
-                  >
-                    <Icone className="h-3 w-3" />
-                    {t.label}
-                    <span className="opacity-70">{porTipo.get(t.key) ?? 0}</span>
-                  </button>
-                );
-              })}
-              <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
-              <FiltroCobradores
-                contagem={porCobrador}
-                selecionado={cobrador}
-                onChange={setCobrador}
-                nomePorId={nomePorId}
+              <FiltroMultiplo
+                opcoes={opcoesTipo}
+                excluidos={semTipos}
+                onChange={setSemTipos}
+                textos={{ todos: "Todos os tipos", nenhum: "Nenhum tipo", plural: "tipos" }}
+                pilula={{
+                  icone: <Tag className="h-3 w-3" />,
+                  classe: pilulaMenu(semTipos.size > 0),
+                }}
               />
+              <FiltroMultiplo
+                opcoes={opcoesCobrador}
+                excluidos={semCobradores}
+                onChange={setSemCobradores}
+                textos={{ todos: "Todos os cobradores", nenhum: "Nenhum cobrador", plural: "cobradores" }}
+                pilula={{
+                  icone: <Users className="h-3 w-3" />,
+                  classe: pilulaMenu(semCobradores.size > 0),
+                }}
+              />
+              {temFiltro && <BotaoLimparFiltros onClick={limparFiltros} />}
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {selecao.ativa && secao === "analise" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => abrir("lote", "aprovar")}
+                      disabled={salvando || selecao.marcados.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 bg-teal-600 text-white hover:bg-teal-700"
+                    >
+                      <CheckCircle2 className="h-4 w-4" /> Aprovar ({selecao.marcados.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => abrir("lote", "recusar")}
+                      disabled={salvando || selecao.marcados.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 bg-red-600 text-white hover:bg-red-700"
+                    >
+                      <XCircle className="h-4 w-4" /> Recusar ({selecao.marcados.length})
+                    </button>
+                  </>
+                )}
+                {!selecao.ativa && (
+                  <MenuSelecionar total={marcaveis.length} onIniciar={iniciarSelecao} />
+                )}
+                <BotaoExcel
+                  total={itensExcel.length}
+                  selecionando={selecao.ativa}
+                  onClick={baixarExcel}
+                />
+                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} disabled={salvando} />}
+              </div>
             </div>
           </div>
           {ficha.falhou && (
@@ -1025,48 +1101,9 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
 
           {secao === "analise" && (
             <section className="space-y-2">
-              {marcaveis.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <MarcaSelecao
-                    marcado={todosDaPagina}
-                    parcial={marcaveis.some((i) => selecionados.has(i.key))}
-                    rotulo="Marcar a página"
-                    titulo="Estornos não entram: são decididos um por vez"
-                    onChange={() =>
-                      setSelecionados((s) => {
-                        const n = new Set(s);
-                        marcaveis.forEach((i) => (todosDaPagina ? n.delete(i.key) : n.add(i.key)));
-                        return n;
-                      })
-                    }
-                  />
-                  {selecionados.size > 0 && aberto !== "lote" && (
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-gray-800 dark:text-dark-text">
-                        {selecionados.size} marcados
-                      </span>
-                      <button
-                        onClick={() => abrir("lote", "aprovar")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700"
-                      >
-                        <CheckCircle2 className="h-3.5 w-3.5" /> Aprovar
-                      </button>
-                      <button
-                        onClick={() => abrir("lote", "recusar")}
-                        className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 font-semibold text-gray-700 dark:text-dark-text hover:bg-gray-50 dark:hover:bg-dark-bg"
-                      >
-                        <XCircle className="h-3.5 w-3.5" /> Recusar
-                      </button>
-                      <button onClick={() => setSelecionados(new Set())} className="text-gray-500 underline">
-                        limpar
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
               {aberto === "lote" && painelDecisao(null)}
 
-              {filtrados.length === 0 ? (
+              {visiveis.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
                   {abertos.length === 0
                     ? "Nenhum pedido esperando decisão."
@@ -1081,25 +1118,15 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                     return (
                       <div
                         key={i.key}
-                        className={`px-3 py-3 space-y-2 transition-colors ${
-                          selecionados.has(i.key) ? "bg-teal-50/70 dark:bg-teal-900/10 shadow-[inset_3px_0_0_0_rgb(13,148,136)]" : ""
-                        }`}
+                        onClickCapture={selecao.cliqueLinha(i.key, salvando)}
+                        className={`px-3 py-3 space-y-2 transition-colors ${selecao.classeLinha(i.key)}`}
                       >
                         <div className="flex gap-3">
-                          {i.tipo === "estorno" ? (
-                            <span className="w-5 flex-shrink-0" title="Estorno: decidido um por vez" />
-                          ) : (
+                          {selecao.ativa && (
                             <MarcaSelecao
                               className="mt-0.5"
-                              marcado={selecionados.has(i.key)}
-                              onChange={() =>
-                                setSelecionados((s) => {
-                                  const n = new Set(s);
-                                  if (n.has(i.key)) n.delete(i.key);
-                                  else n.add(i.key);
-                                  return n;
-                                })
-                              }
+                              marcado={selecao.marcado(i.key)}
+                              onChange={() => selecao.alternar(i.key)}
                             />
                           )}
                           <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
@@ -1117,7 +1144,9 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                               <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
                                 {nome(i.cobradorId)} pediu em {dataHora(i.criadoEm)}
                               </div>
-                              {detalhe(i)}
+                              <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                                {detalhe(i)}
+                              </div>
                               <div className="text-sm text-gray-700 dark:text-dark-text italic">
                                 “{i.motivo}”
                               </div>
@@ -1165,7 +1194,7 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
 
                         {/* Credito: prova da tratativa antes do pagamento */}
                         {i.lote && (
-                          <div className="ml-7 rounded-lg bg-gray-50 dark:bg-dark-bg/40 px-3 py-2 text-xs space-y-0.5">
+                          <div className="rounded-lg bg-gray-50 dark:bg-dark-bg/40 px-3 py-2 text-xs space-y-0.5">
                             <div className="font-semibold text-gray-700 dark:text-dark-text">
                               Conversas nos 30 dias antes do pagamento
                             </div>
@@ -1200,16 +1229,16 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                   })}
                 </div>
               )}
-              <Pagination page={pagina} total={filtrados.length} perPage={POR_PAGINA} onChange={setPagina} />
+              <Pagination page={pagina} total={visiveis.length} perPage={POR_PAGINA} onChange={setPagina} />
             </section>
           )}
 
           {secao === "decididos" && (
             <section className="space-y-2">
-              {filtrados.length === 0 ? (
+              {visiveis.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
                   Nenhum pedido decidido em {nomeDoMes(mes)}
-                  {busca || cobrador || tipo ? " com estes filtros" : ""}.
+                  {temFiltro ? " com estes filtros" : ""}.
                 </div>
               ) : (
                 <ul className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
@@ -1217,7 +1246,18 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                     const r = resultadoDecidido(i);
                     const p0 = i.lote?.itens[0];
                     return (
-                      <li key={i.key} className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary space-y-1">
+                      <li
+                      key={i.key}
+                      onClickCapture={selecao.cliqueLinha(i.key)}
+                      className={`flex items-start gap-2.5 px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary ${selecao.classeLinha(i.key)}`}
+                    >
+                      {selecao.ativa && (
+                        <MarcaSelecao
+                          marcado={selecao.marcado(i.key)}
+                          onChange={() => selecao.alternar(i.key)}
+                        />
+                      )}
+                        <div className="min-w-0 flex-1 space-y-1">
                         <div className={i.decisao === "desfeito" ? "line-through decoration-gray-400" : ""}>
                           {seloTipo(i.tipo)}{" "}
                           <span className={`inline-flex items-center gap-1 font-semibold ${r.cor}`}>
@@ -1243,12 +1283,13 @@ const PedidosCobradores: React.FC<{ tipoInicial?: TipoPedido }> = ({
                             {dataHora(p0.desfeita_em)} — {p0.desfeita_motivo}
                           </div>
                         )}
+                        </div>
                       </li>
                     );
                   })}
                 </ul>
               )}
-              <Pagination page={pagina} total={filtrados.length} perPage={POR_PAGINA} onChange={setPagina} />
+              <Pagination page={pagina} total={visiveis.length} perPage={POR_PAGINA} onChange={setPagina} />
             </section>
           )}
         </>

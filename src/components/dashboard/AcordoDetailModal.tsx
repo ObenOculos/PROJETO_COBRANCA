@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { useCollection } from "../../contexts/CollectionContext";
 import { calculateOverdueDays, formatCurrency } from "../../utils/formatters";
-import { nomeJuridicoCliente } from "../../utils/clienteNome";
 import { todayLocalStr } from "../../config/visitStatus";
 import { clientBalanceSplit } from "../../filters/clientStatus";
 import { SaldoAberto } from "../common/SaldoAberto";
@@ -34,8 +33,7 @@ import {
   AcordoParcelaNoTitulo,
   AcordoTitulo,
 } from "../../types";
-import { gerarTermoAcordoPdf, nomeArquivoTermoAcordo } from "../../utils/termoAcordo";
-import { lojaDosTitulos, resolverCredorAcordo } from "../../utils/credorAcordo";
+import { useTermosAcordo } from "../../hooks/useTermosAcordo";
 import AcordoLancamentoCiclone from "./AcordoLancamentoCiclone";
 import AvisoTopo from "../common/AvisoTopo";
 import { useAuth } from "../../contexts/AuthContext";
@@ -75,12 +73,10 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     fetchAcordoDetalhe,
     registrarPagamentoAcordo,
     cancelarAcordo,
-    getClientGroups,
-    cadastroCredor,
-    clientesRegistry,
     corrigirCreditoPagamentoAcordo,
     users,
   } = useCollection();
+  const { baixarTermo: baixarTermoPdf } = useTermosAcordo();
   const { user } = useAuth();
   const isGestor = user?.type === "manager";
   const nomeUsuario = (id?: string | null) =>
@@ -317,45 +313,7 @@ const AcordoDetailModal: React.FC<AcordoDetailModalProps> = ({
     setBaixandoTermo(true);
     setError("");
     try {
-      const clientGroup = getClientGroups().find(
-        (g) => g.document === acordo.clientDocument,
-      );
-      const endereco = clientGroup
-        ? [
-            [clientGroup.address, clientGroup.number]
-              .filter(Boolean)
-              .join(", "),
-            clientGroup.complemento,
-            clientGroup.neighborhood,
-            clientGroup.cep ? `CEP: ${clientGroup.cep}` : "",
-            [clientGroup.city, clientGroup.state].filter(Boolean).join("/"),
-          ]
-            .filter(Boolean)
-            .join(", ")
-        : "";
-      const pdf = await gerarTermoAcordoPdf({
-        acordo,
-        titulos,
-        parcelas,
-        // Loja dos títulos, com os dados vigentes quando o acordo foi
-        // criado (trocar a chave hoje não muda o Termo de ontem).
-        empresa: resolverCredorAcordo(
-          cadastroCredor,
-          lojaDosTitulos(titulos),
-          acordo.createdAt,
-        ),
-        devedor: {
-          // Razao social do CPF/CNPJ (ERP) quando existe; senao o nome
-          // gravado no acordo.
-          nome: nomeJuridicoCliente(
-            clientesRegistry.get(acordo.clientDocument)?.razao_social,
-            acordo.clientName || clientGroup?.client || acordo.clientDocument,
-          ),
-          documento: acordo.clientDocument,
-          endereco: endereco || "endereço não informado",
-        },
-      });
-      pdf.save(nomeArquivoTermoAcordo(acordo));
+      await baixarTermoPdf({ acordo, titulos, parcelas });
     } catch (err) {
       setError(
         "Falha ao gerar o Termo de Acordo: " +

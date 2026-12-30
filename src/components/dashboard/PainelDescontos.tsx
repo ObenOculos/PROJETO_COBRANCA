@@ -1,11 +1,21 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { BadgePercent, Loader2, Lock } from "lucide-react";
+import { BadgePercent, Loader2, Lock, Tag, Users } from "lucide-react";
 import Pagination from "../common/Pagination";
-import { CampoBusca, SeletorMes } from "../common/KitListaGestor";
+import { CampoBusca, MarcaSelecao, SeletorMes } from "../common/KitListaGestor";
+import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  BotaoExcel,
+  BotaoLimparFiltros,
+  BotaoSairSelecao,
+  MenuSelecionar,
+} from "../common/AcoesLista";
+import { useSelecaoLista } from "../../hooks/useSelecaoLista";
+import { excelDescontos } from "../../utils/correcoesExcel";
 import { documentoCombina } from "../../filters/documento";
 import {
+  contarPorCobrador,
   mesAtualStr,
-  pilulaFiltro,
+  pilulaMenu,
   POR_PAGINA_CORRECOES as POR_PAGINA,
 } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -21,6 +31,7 @@ import { supabase } from "../../lib/supabase";
 
 type Origem = "gestor" | "pedido" | "cobrador";
 
+const ORIGENS: Origem[] = ["gestor", "pedido", "cobrador"];
 const ORIGEM_LABEL: Record<Origem, string> = {
   gestor: "Dado por gestor",
   pedido: "Liberado por pedido",
@@ -59,7 +70,9 @@ const PainelDescontos: React.FC = () => {
   const [mes, setMes] = useState(mesAtualStr);
   const [linhas, setLinhas] = useState<LinhaDesconto[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [origem, setOrigem] = useState<Origem | "">("");
+  // Filtros de marcar varios: guardam o que foi DESMARCADO (vazio = todos).
+  const [semOrigens, setSemOrigens] = useState<Set<string>>(new Set());
+  const [semPessoas, setSemPessoas] = useState<Set<string>>(new Set());
   const [busca, setBusca] = useState("");
   const [pagina, setPagina] = useState(1);
 
@@ -108,6 +121,15 @@ const PainelDescontos: React.FC = () => {
     [usuarioPorId],
   );
 
+  /** Quem deu: quem registrou; antes de 03/12, o cobrador do pagamento. */
+  const quemDeu = useCallback(
+    (l: LinhaDesconto): string =>
+      (l.registrado_por_id && usuarioPorId.get(l.registrado_por_id)?.name) ||
+      l.collector_name ||
+      "Sem nome registrado",
+    [usuarioPorId],
+  );
+
   const casaBusca = useCallback(
     (l: LinhaDesconto) => {
       const t = busca.trim().toLowerCase();
@@ -137,14 +159,64 @@ const PainelDescontos: React.FC = () => {
   const totalValor =
     resumo.gestor.valor + resumo.pedido.valor + resumo.cobrador.valor;
 
+  const opcoesOrigem = useMemo(() => {
+    const base = todas.filter((l) => casaBusca(l) && !semPessoas.has(quemDeu(l)));
+    return ORIGENS.map((o) => ({
+      id: o,
+      nome: ORIGEM_LABEL[o],
+      qtd: base.filter((l) => origemDe(l) === o).length,
+    }));
+  }, [todas, casaBusca, semPessoas, quemDeu, origemDe]);
+  const opcoesPessoa = useMemo(() => {
+    const qtd = new Map(
+      contarPorCobrador(
+        todas.filter((l) => casaBusca(l) && !semOrigens.has(origemDe(l))),
+        quemDeu,
+      ),
+    );
+    return Array.from(new Set(todas.map(quemDeu)))
+      .map((n) => ({ id: n, nome: n, qtd: qtd.get(n) ?? 0 }))
+      .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [todas, casaBusca, semOrigens, origemDe, quemDeu]);
   const lista = useMemo(
     () =>
       todas.filter(
-        (l) => casaBusca(l) && (!origem || origemDe(l) === origem),
+        (l) =>
+          casaBusca(l) &&
+          !semOrigens.has(origemDe(l)) &&
+          !semPessoas.has(quemDeu(l)),
       ),
-    [todas, casaBusca, origem, origemDe],
+    [todas, casaBusca, semOrigens, semPessoas, origemDe, quemDeu],
   );
-  useEffect(() => setPagina(1), [busca, origem, mes]);
+  const temFiltro = !!busca.trim() || semOrigens.size > 0 || semPessoas.size > 0;
+  const limparFiltros = () => {
+    setBusca("");
+    setSemOrigens(new Set());
+    setSemPessoas(new Set());
+  };
+  const selecao = useSelecaoLista(lista, (l) => l.id);
+  const sairDaSelecao = selecao.sair;
+  const itensExcel = selecao.ativa ? selecao.marcados : lista;
+  const baixarExcel = () =>
+    excelDescontos(
+      itensExcel.map((l) => ({
+        cliente: l.client_name ?? l.client_document,
+        documento: l.client_document,
+        data: l.payment_date,
+        loja: l.store_name,
+        origem: ORIGEM_LABEL[origemDe(l)],
+        quem: quemDeu(l),
+        emNomeDe:
+          l.registrado_por_id && l.collector_id !== l.registrado_por_id
+            ? l.collector_name
+            : null,
+        pago: Number(l.payment_amount) || 0,
+        desconto: Number(l.discount_amount) || 0,
+        observacao: l.notes?.trim() || null,
+      })),
+      mes,
+    );
+  useEffect(() => setPagina(1), [busca, semOrigens, semPessoas, mes]);
   const paginaItens = lista.slice(
     (pagina - 1) * POR_PAGINA,
     pagina * POR_PAGINA,
@@ -206,19 +278,9 @@ const PainelDescontos: React.FC = () => {
                 />
               </div>
             )}
-            <div className="mt-2 flex flex-wrap gap-1.5">
-              <button
-                className={pilulaFiltro(!origem)}
-                onClick={() => setOrigem("")}
-              >
-                Todos
-              </button>
-              {(["gestor", "pedido", "cobrador"] as Origem[]).map((o) => (
-                <button
-                  key={o}
-                  className={pilulaFiltro(origem === o)}
-                  onClick={() => setOrigem(origem === o ? "" : o)}
-                >
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-gray-600 dark:text-dark-text-secondary">
+              {ORIGENS.map((o) => (
+                <span key={o} className="inline-flex items-center gap-1.5">
                   <span
                     className={`h-2 w-2 rounded-full ${
                       o === "gestor"
@@ -229,17 +291,53 @@ const PainelDescontos: React.FC = () => {
                     }`}
                   />
                   {ORIGEM_LABEL[o]}
-                  <span className="opacity-70 tabular-nums">
+                  <span className="font-medium tabular-nums text-gray-900 dark:text-dark-text">
                     {formatCurrency(resumo[o].valor)}
                   </span>
-                </button>
+                </span>
               ))}
             </div>
           </div>
 
           <section className="space-y-2">
             {todas.length > 0 && (
-              <CampoBusca valor={busca} onChange={setBusca} />
+              <div className="space-y-2">
+                <CampoBusca valor={busca} onChange={setBusca} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <FiltroMultiplo
+                opcoes={opcoesOrigem}
+                excluidos={semOrigens}
+                onChange={setSemOrigens}
+                textos={{ todos: "Todas as origens", nenhum: "Nenhuma origem", plural: "origens" }}
+                pilula={{
+                  icone: <Tag className="h-3 w-3" />,
+                  classe: pilulaMenu(semOrigens.size > 0),
+                }}
+              />
+              <FiltroMultiplo
+                opcoes={opcoesPessoa}
+                excluidos={semPessoas}
+                onChange={setSemPessoas}
+                textos={{ todos: "Todas as pessoas", nenhum: "Nenhuma pessoa", plural: "pessoas" }}
+                pilula={{
+                  icone: <Users className="h-3 w-3" />,
+                  classe: pilulaMenu(semPessoas.size > 0),
+                }}
+              />
+              {temFiltro && <BotaoLimparFiltros onClick={limparFiltros} />}
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {!selecao.ativa && (
+                  <MenuSelecionar total={lista.length} onIniciar={selecao.iniciar} />
+                )}
+                <BotaoExcel
+                  total={itensExcel.length}
+                  selecionando={selecao.ativa}
+                  onClick={baixarExcel}
+                />
+                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} />}
+              </div>
+            </div>
+              </div>
             )}
             {ficha.falhou && (
               <div className="text-xs text-amber-700 dark:text-amber-400">
@@ -272,8 +370,17 @@ const PainelDescontos: React.FC = () => {
                   return (
                     <div
                       key={l.id}
-                      className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-start sm:justify-between"
+                      onClickCapture={selecao.cliqueLinha(l.id)}
+                      className={`flex items-start gap-2.5 px-3 py-3 ${selecao.classeLinha(l.id)}`}
                     >
+                      {selecao.ativa && (
+                        <MarcaSelecao
+                          className="mt-0.5"
+                          marcado={selecao.marcado(l.id)}
+                          onChange={() => selecao.alternar(l.id)}
+                        />
+                      )}
+                      <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div className="min-w-0 space-y-1">
                         <div className="text-sm">
                           <button
@@ -335,6 +442,7 @@ const PainelDescontos: React.FC = () => {
                         <div className="text-xs tabular-nums text-gray-500 dark:text-dark-text-secondary">
                           pagou {formatCurrency(pago)}
                         </div>
+                      </div>
                       </div>
                     </div>
                   );

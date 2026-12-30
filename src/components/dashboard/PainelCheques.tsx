@@ -4,15 +4,25 @@ import {
   Banknote,
   Lightbulb,
   Loader2,
+  Store,
   Tag,
   UserCheck,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
-import { CampoBusca } from "../common/KitListaGestor";
+import { CampoBusca, MarcaSelecao } from "../common/KitListaGestor";
+import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  BotaoExcel,
+  BotaoLimparFiltros,
+  BotaoSairSelecao,
+  MenuSelecionar,
+} from "../common/AcoesLista";
+import { useSelecaoLista } from "../../hooks/useSelecaoLista";
+import { excelCheques } from "../../utils/correcoesExcel";
 import { documentoCombina } from "../../filters/documento";
 import {
-  pilulaFiltro,
+  pilulaMenu,
   POR_PAGINA_CORRECOES as POR_PAGINA,
 } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -77,7 +87,8 @@ const PainelCheques: React.FC = () => {
   const [grupo, setGrupo] = useState<GrupoCheque>("cheque_conferir");
   const [aberto, setAberto] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
-  const [loja, setLoja] = useState("");
+  // Filtro de marcar varios: guarda o que foi DESMARCADO (vazio = todas).
+  const [semLojas, setSemLojas] = useState<Set<string>>(new Set());
   const [pagina, setPagina] = useState(1);
   const [gravandoDoc, setGravandoDoc] = useState<string | null>(null);
 
@@ -136,28 +147,50 @@ const PainelCheques: React.FC = () => {
     },
     [busca],
   );
-  const porLoja = useMemo(() => {
+  const opcoesLoja = useMemo(() => {
     const m = new Map<string, number>();
-    doGrupo.filter(casaBusca).forEach((l) => {
+    doGrupo.forEach((l) => {
       const k = l.loja || "Sem loja";
-      m.set(k, (m.get(k) ?? 0) + 1);
+      m.set(k, (m.get(k) ?? 0) + (casaBusca(l) ? 1 : 0));
     });
-    return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    return [...m.entries()]
+      .map(([nome, qtd]) => ({ id: nome, nome, qtd }))
+      .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
   }, [doGrupo, casaBusca]);
   // Maior valor primeiro: cheque em carteira + o que esta vencido.
   const lista = useMemo(
     () =>
       doGrupo
-        .filter((l) => casaBusca(l) && (!loja || (l.loja || "Sem loja") === loja))
+        .filter((l) => casaBusca(l) && !semLojas.has(l.loja || "Sem loja"))
         .sort(
           (a, b) =>
             (Number(b.cheques_valor) || 0) + (Number(b.vencido) || 0) -
               ((Number(a.cheques_valor) || 0) + (Number(a.vencido) || 0)) ||
             a.documento.localeCompare(b.documento),
         ),
-    [doGrupo, casaBusca, loja],
+    [doGrupo, casaBusca, semLojas],
   );
-  useEffect(() => setPagina(1), [busca, loja, grupo]);
+  useEffect(() => setPagina(1), [busca, semLojas, grupo]);
+  const temFiltro = !!busca.trim() || semLojas.size > 0;
+  const limparFiltros = () => {
+    setBusca("");
+    setSemLojas(new Set());
+  };
+  const trocarGrupo = (g: GrupoCheque) => {
+    // Loja desmarcada num grupo pode nem existir no outro.
+    if (g !== grupo) setSemLojas(new Set());
+    selecao.sair();
+    setGrupo(g);
+  };
+  const selecao = useSelecaoLista(lista, (l) => l.documento);
+  const sairDaSelecao = selecao.sair;
+  const iniciarSelecao = (todos: boolean) => {
+    setAberto(null);
+    selecao.iniciar(todos);
+  };
+  const itensExcel = selecao.ativa ? selecao.marcados : lista;
+  const baixarExcel = () =>
+    excelCheques(itensExcel, grupo, (id) => (id && nomePorId.get(id)) || "");
   const paginaItens = lista.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
   const soma = (g: GrupoCheque, f: (l: LinhaPainelCheque) => number) =>
     (porGrupo.get(g) ?? []).reduce((s, l) => s + (Number(f(l)) || 0), 0);
@@ -266,7 +299,7 @@ const PainelCheques: React.FC = () => {
                 },
               ]}
               compact
-              onClick={() => setGrupo("cheque_conferir")}
+              onClick={() => trocarGrupo("cheque_conferir")}
               hint="Compensou (falta baixa) ou voltou? Confirmar com o financeiro"
             />
             <SummaryCard
@@ -283,7 +316,7 @@ const PainelCheques: React.FC = () => {
                 },
               ]}
               compact
-              onClick={() => setGrupo("cheque_carteira")}
+              onClick={() => trocarGrupo("cheque_carteira")}
               hint="Mostrar esta lista"
             />
             <SummaryCard
@@ -305,7 +338,7 @@ const PainelCheques: React.FC = () => {
                 },
               ]}
               compact
-              onClick={() => setGrupo("paga_em_cheque")}
+              onClick={() => trocarGrupo("paga_em_cheque")}
               hint="Mostrar esta lista"
             />
             <SummaryCard
@@ -327,7 +360,7 @@ const PainelCheques: React.FC = () => {
                 },
               ]}
               compact
-              onClick={() => setGrupo("sugestao")}
+              onClick={() => trocarGrupo("sugestao")}
               hint="Clientes que pagaram em cheque no Ciclone. Nada é marcado sozinho"
             />
           </div>
@@ -339,7 +372,7 @@ const PainelCheques: React.FC = () => {
               </h3>
               {grupo === "sugestao" && qtd("dispensada") > 0 && (
                 <button
-                  onClick={() => setGrupo("dispensada")}
+                  onClick={() => trocarGrupo("dispensada")}
                   className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
                 >
                   Ver os mantidos na cobrança ({qtd("dispensada")})
@@ -347,7 +380,7 @@ const PainelCheques: React.FC = () => {
               )}
               {grupo === "dispensada" && (
                 <button
-                  onClick={() => setGrupo("sugestao")}
+                  onClick={() => trocarGrupo("sugestao")}
                   className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
                 >
                   ← Voltar às Sugestões
@@ -361,23 +394,32 @@ const PainelCheques: React.FC = () => {
                   onChange={setBusca}
                   placeholder="Buscar por nome, CPF ou código"
                 />
-                {porLoja.length > 1 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button className={pilulaFiltro(!loja)} onClick={() => setLoja("")}>
-                      Todas as lojas
-                    </button>
-                    {porLoja.map(([nome, n]) => (
-                      <button
-                        key={nome}
-                        className={pilulaFiltro(loja === nome)}
-                        onClick={() => setLoja(loja === nome ? "" : nome)}
-                      >
-                        {nome}
-                        <span className="opacity-70">{n}</span>
-                      </button>
-                    ))}
-                  </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {opcoesLoja.length > 1 && (
+                <FiltroMultiplo
+                  opcoes={opcoesLoja}
+                  excluidos={semLojas}
+                  onChange={setSemLojas}
+                  textos={{ todos: "Todas as lojas", nenhum: "Nenhuma loja", plural: "lojas" }}
+                  pilula={{
+                    icone: <Store className="h-3 w-3" />,
+                    classe: pilulaMenu(semLojas.size > 0),
+                  }}
+                />
+              )}
+              {temFiltro && <BotaoLimparFiltros onClick={limparFiltros} />}
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {!selecao.ativa && (
+                  <MenuSelecionar total={lista.length} onIniciar={iniciarSelecao} />
                 )}
+                <BotaoExcel
+                  total={itensExcel.length}
+                  selecionando={selecao.ativa}
+                  onClick={baixarExcel}
+                />
+                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} />}
+              </div>
+            </div>
               </div>
             )}
             {ficha.falhou && (
@@ -411,8 +453,20 @@ const PainelCheques: React.FC = () => {
                   const podeDesmarcar = l.paga_em_cheque;
                   const podeMarcar = !l.paga_em_cheque;
                   return (
-                    <div key={l.documento} className="px-3 py-3 space-y-2">
-                      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
+                    <div
+                      key={l.documento}
+                      onClickCapture={selecao.cliqueLinha(l.documento)}
+                      className={`px-3 py-3 space-y-2 ${selecao.classeLinha(l.documento)}`}
+                    >
+                      <div className="flex items-start gap-2.5">
+                      {selecao.ativa && (
+                        <MarcaSelecao
+                          className="mt-0.5"
+                          marcado={selecao.marcado(l.documento)}
+                          onChange={() => selecao.alternar(l.documento)}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
                         <div className="min-w-0 space-y-1">
                           <div className="text-sm">
                             <button
@@ -561,6 +615,7 @@ const PainelCheques: React.FC = () => {
                         )}
                       </div>
 
+                      </div>
                       {aberto === l.documento && (
                         <MarcarChequeInline
                           documento={l.documento}

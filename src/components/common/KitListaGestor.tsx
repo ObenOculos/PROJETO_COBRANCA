@@ -1,6 +1,6 @@
 import React from "react";
 import { Check, ChevronLeft, ChevronRight, Minus, Search } from "lucide-react";
-import { MESES, mesAtualStr, pilulaFiltro } from "../../utils/listaGestor";
+import { MESES, mesAtualStr } from "../../utils/listaGestor";
 
 // Kit das listas de decisao do gestor (Correções, 02/12): mesmo visual e
 // comportamento em todas as subabas -- busca, botoes de filtro, mes do
@@ -57,30 +57,6 @@ export const SeletorMes: React.FC<{
     </div>
   );
 };
-
-/** Botoes por cobrador com a quantidade de cada um (maior primeiro). */
-export const FiltroCobradores: React.FC<{
-  contagem: [string, number][];
-  selecionado: string;
-  onChange: (id: string) => void;
-  nomePorId: Map<string, string>;
-}> = ({ contagem, selecionado, onChange, nomePorId }) => (
-  <>
-    <button className={pilulaFiltro(!selecionado)} onClick={() => onChange("")}>
-      Todos os cobradores
-    </button>
-    {contagem.map(([id, n]) => (
-      <button
-        key={id}
-        className={pilulaFiltro(selecionado === id)}
-        onClick={() => onChange(selecionado === id ? "" : id)}
-      >
-        {nomePorId.get(id) ?? "Cobrador"}
-        <span className="opacity-70">{n}</span>
-      </button>
-    ))}
-  </>
-);
 
 /** Circulo de selecao (02/12): substitui o checkbox quadrado do navegador.
  * Vazio e discreto; marcado, verde com o check. `parcial` mostra "-" (parte

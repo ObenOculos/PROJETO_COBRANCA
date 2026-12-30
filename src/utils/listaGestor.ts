@@ -41,6 +41,10 @@ export const pilulaFiltro = (ativo: boolean): string =>
       : "border-gray-200 dark:border-dark-border bg-white dark:bg-dark-bg text-gray-600 dark:text-dark-text-secondary hover:bg-gray-50 dark:hover:bg-dark-bg-tertiary"
   }`;
 
+/** Pilula de filtro em menu (FiltroMultiplo) na barra de acoes: mesma altura
+ * dos botoes de components/common/AcoesLista (30/12). */
+export const pilulaMenu = (ativo: boolean): string => `${pilulaFiltro(ativo)} h-8`;
+
 /** Conta itens por cobrador. */
 export const contarPorCobrador = <T,>(
   itens: T[],

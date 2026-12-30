@@ -8,7 +8,9 @@ import {
   PhoneOff,
   ShieldAlert,
   Store,
+  Tag,
   UserCheck,
+  Users,
   X,
 } from "lucide-react";
 import SummaryCard from "../common/SummaryCard";
@@ -16,17 +18,25 @@ import Pagination from "../common/Pagination";
 import { SaldoAberto } from "../common/SaldoAberto";
 import {
   CampoBusca,
-  FiltroCobradores,
   MarcaSelecao,
   SeletorMes,
 } from "../common/KitListaGestor";
+import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  BotaoExcel,
+  BotaoLimparFiltros,
+  BotaoSairSelecao,
+  MenuSelecionar,
+} from "../common/AcoesLista";
+import { useSelecaoLista } from "../../hooks/useSelecaoLista";
+import { excelReincidentes } from "../../utils/correcoesExcel";
 import {
   contarPorCobrador,
   diasDesde,
   limitesDoMes,
   mesAtualStr,
   nomeDoMes,
-  pilulaFiltro as pilula,
+  pilulaMenu,
   POR_PAGINA_CORRECOES as POR_PAGINA,
 } from "../../utils/listaGestor";
 import { useFichaCliente } from "../../hooks/useFichaCliente";
@@ -69,6 +79,8 @@ const ORDENS: { key: Ordem; label: string }[] = [
   { key: "tentativas", label: "Mais tentativas" },
 ];
 
+const MOTIVOS = ["tentativas_sem_retorno", "limite_remarcacao", "fora_dia_programado"];
+
 /** Situacao do cliente para decidir: saldo, atraso e loja de referencia. */
 interface InfoCliente {
   saldo: ClientBalanceSplit;
@@ -96,8 +108,9 @@ const CasosGestor: React.FC = () => {
 
   // Filtros e ordem (valem para as duas listas; ordem so na analise).
   const [busca, setBusca] = useState("");
-  const [cobrador, setCobrador] = useState("");
-  const [motivo, setMotivo] = useState("");
+  // Filtros de marcar varios: guardam o que foi DESMARCADO (vazio = todos).
+  const [semCobradores, setSemCobradores] = useState<Set<string>>(new Set());
+  const [semMotivos, setSemMotivos] = useState<Set<string>>(new Set());
   const [ordem, setOrdem] = useState<Ordem>("vencido");
   const [pagina, setPagina] = useState(1);
   const [mes, setMes] = useState(mesAtualStr);
@@ -109,7 +122,6 @@ const CasosGestor: React.FC = () => {
   const [salvando, setSalvando] = useState(false);
   const [progresso, setProgresso] = useState<string | null>(null);
   const [erroAcao, setErroAcao] = useState<string | null>(null);
-  const [selecionados, setSelecionados] = useState<Set<string>>(new Set());
 
   // Ficha: todo reincidente tem saldo, basta a carteira.
   const fichaCliente = useFichaCliente();
@@ -229,26 +241,16 @@ const CasosGestor: React.FC = () => {
   }, [pendentes, acordoAtivoOverdueMap]);
 
   // ---- filtros ----
-  /** Busca e motivo (sem o cobrador: base da contagem por cobrador). */
-  const casaFiltroSem = useCallback(
+  const casaBusca = useCallback(
     (c: Caso) => {
-      if (motivo && c.motivo !== motivo) return false;
       const t = busca.trim().toLowerCase();
-      if (
-        t &&
-        !(c.cliente_nome ?? "").toLowerCase().includes(t) &&
-        !documentoCombina(c.documento, busca)
-      ) {
-        return false;
-      }
-      return true;
+      return (
+        !t ||
+        (c.cliente_nome ?? "").toLowerCase().includes(t) ||
+        documentoCombina(c.documento, busca)
+      );
     },
-    [motivo, busca],
-  );
-  const casaFiltro = useCallback(
-    (c: Caso) =>
-      (!cobrador || c.collector_id === cobrador) && casaFiltroSem(c),
-    [cobrador, casaFiltroSem],
+    [busca],
   );
 
   const listaBase = useMemo(
@@ -256,20 +258,33 @@ const CasosGestor: React.FC = () => {
     [secao, pendentes, decididos],
   );
 
-  // Contagem por cobrador respeita busca e motivo (nao o proprio cobrador).
-  const porCobrador = useMemo(
-    () =>
+  // A quantidade de cada opcao segue a busca e o outro filtro.
+  const opcoesMotivo = useMemo(() => {
+    const base = listaBase.filter((c) => casaBusca(c) && !semCobradores.has(c.collector_id));
+    return MOTIVOS.map((m) => ({
+      id: m,
+      nome: MOTIVO_CASO_LABEL[m],
+      qtd: base.filter((c) => c.motivo === m).length,
+    }));
+  }, [listaBase, casaBusca, semCobradores]);
+  const opcoesCobrador = useMemo(() => {
+    const qtd = new Map(
       contarPorCobrador(
-        listaBase.filter((c) =>
-          casaFiltroSem(c),
-        ),
+        listaBase.filter((c) => casaBusca(c) && !semMotivos.has(c.motivo)),
         (c) => c.collector_id,
       ),
-    [listaBase, casaFiltroSem],
-  );
+    );
+    const todos = [...(pendentes ?? []), ...(decididos ?? [])].map((c) => c.collector_id);
+    return Array.from(new Set(todos))
+      .map((id) => ({ id, nome: nomePorId.get(id) ?? "Cobrador", qtd: qtd.get(id) ?? 0 }))
+      .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
+  }, [listaBase, casaBusca, semMotivos, pendentes, decididos, nomePorId]);
 
   const filtrados = useMemo(() => {
-    const l = listaBase.filter(casaFiltro);
+    const l = listaBase.filter(
+      (c) =>
+        casaBusca(c) && !semMotivos.has(c.motivo) && !semCobradores.has(c.collector_id),
+    );
     if (secao === "decididos") return l;
     const v = (c: Caso) => info.get(c.documento);
     const chave: Record<Ordem, (c: Caso) => number> = {
@@ -282,10 +297,32 @@ const CasosGestor: React.FC = () => {
       (a, b) =>
         chave[ordem](b) - chave[ordem](a) || a.id.localeCompare(b.id),
     );
-  }, [listaBase, casaFiltro, secao, info, ordem]);
+  }, [listaBase, casaBusca, semMotivos, semCobradores, secao, info, ordem]);
 
-  useEffect(() => setPagina(1), [busca, cobrador, motivo, ordem, secao, mes]);
-  useEffect(() => setSelecionados(new Set()), [busca, cobrador, motivo, secao]);
+  useEffect(() => setPagina(1), [busca, semCobradores, semMotivos, ordem, secao, mes]);
+  const temFiltro = !!busca.trim() || semCobradores.size > 0 || semMotivos.size > 0;
+  const limparFiltros = () => {
+    setBusca("");
+    setSemCobradores(new Set());
+    setSemMotivos(new Set());
+  };
+  const selecao = useSelecaoLista(filtrados, (c) => c.id);
+  const sairDaSelecao = () => {
+    selecao.sair();
+    setAberto(null);
+  };
+  const iniciarSelecao = (todos: boolean) => {
+    setAberto(null);
+    selecao.iniciar(todos);
+  };
+  const trocarSecao = (s: "analise" | "decididos") => {
+    if (s === secao) return;
+    sairDaSelecao();
+    setSecao(s);
+  };
+  const itensExcel = selecao.ativa ? selecao.marcados : filtrados;
+  const baixarExcel = () =>
+    excelReincidentes(itensExcel, secao, (id) => (id && nomePorId.get(id)) || "", info);
 
   const paginaItens = filtrados.slice(
     (pagina - 1) * POR_PAGINA,
@@ -305,7 +342,7 @@ const CasosGestor: React.FC = () => {
 
   const depoisDeDecidir = async (algumSpc: boolean) => {
     setAberto(null);
-    setSelecionados(new Set());
+    selecao.sair();
     await Promise.all([
       carregarPendentes(),
       carregarDecididos(),
@@ -339,7 +376,7 @@ const CasosGestor: React.FC = () => {
   };
 
   const decidirLote = async () => {
-    const alvo = (pendentes ?? []).filter((c) => selecionados.has(c.id));
+    const alvo = selecao.marcados;
     if (alvo.length === 0) return;
     setSalvando(true);
     setErroAcao(null);
@@ -374,16 +411,14 @@ const CasosGestor: React.FC = () => {
   const qtdRemarcacao = (pendentes ?? []).filter(
     (c) => c.motivo === "limite_remarcacao",
   ).length;
-  const todosDaPagina =
-    paginaItens.length > 0 && paginaItens.every((c) => selecionados.has(c.id));
 
   const painelDecisao = (c: Caso | null) => (
     <div className="rounded-lg border border-gray-200 dark:border-dark-border bg-gray-50/60 dark:bg-dark-bg p-3 space-y-2">
       <p className="text-xs text-gray-700 dark:text-dark-text">
         {c === null
           ? acao === "spc"
-            ? `${selecionados.size} clientes saem da carteira e vão para Aguardando Jurídico. Os agendamentos deles são encerrados.`
-            : `${selecionados.size} clientes continuam com o cobrador. Remarcações pedidas são aplicadas.`
+            ? `${selecao.marcados.length} clientes saem da carteira e vão para Aguardando Jurídico. Os agendamentos deles são encerrados.`
+            : `${selecao.marcados.length} clientes continuam com o cobrador. Remarcações pedidas são aplicadas.`
           : acao === "spc"
             ? "O cliente sai da carteira do cobrador e vai para Aguardando Jurídico. O agendamento dele é encerrado."
             : acao === "recusar"
@@ -418,7 +453,7 @@ const CasosGestor: React.FC = () => {
         </button>
         <button
           onClick={() => void (c === null ? decidirLote() : decidir(c))}
-          disabled={salvando}
+          disabled={salvando || (c === null && selecao.marcados.length === 0)}
           className={`inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-40 ${
             acao === "spc"
               ? "bg-red-600 hover:bg-red-700"
@@ -492,7 +527,7 @@ const CasosGestor: React.FC = () => {
                 },
               ]}
               compact
-              onClick={() => setSecao("analise")}
+              onClick={() => trocarSecao("analise")}
               hint="Mostrar esta lista"
             />
             <SummaryCard
@@ -526,7 +561,7 @@ const CasosGestor: React.FC = () => {
                   : []),
               ]}
               compact
-              onClick={() => setSecao("decididos")}
+              onClick={() => trocarSecao("decididos")}
               hint="Mostrar esta lista"
             />
           </div>
@@ -553,83 +588,63 @@ const CasosGestor: React.FC = () => {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <button className={pilula(!motivo)} onClick={() => setMotivo("")}>
-                Todos os motivos
-              </button>
-              <button
-                className={pilula(motivo === "tentativas_sem_retorno")}
-                onClick={() => setMotivo("tentativas_sem_retorno")}
-              >
-                <PhoneOff className="h-3 w-3" /> Sem retorno
-              </button>
-              <button
-                className={pilula(motivo === "limite_remarcacao")}
-                onClick={() => setMotivo("limite_remarcacao")}
-              >
-                <CalendarClock className="h-3 w-3" /> Remarcações
-              </button>
-              <button
-                className={pilula(motivo === "fora_dia_programado")}
-                onClick={() => setMotivo("fora_dia_programado")}
-              >
-                <CalendarX className="h-3 w-3" /> Fora do dia
-              </button>
-              <span className="mx-1 h-5 w-px bg-gray-200 dark:bg-dark-border" />
-              <FiltroCobradores
-                contagem={porCobrador}
-                selecionado={cobrador}
-                onChange={setCobrador}
-                nomePorId={nomePorId}
+              <FiltroMultiplo
+                opcoes={opcoesMotivo}
+                excluidos={semMotivos}
+                onChange={setSemMotivos}
+                textos={{ todos: "Todos os motivos", nenhum: "Nenhum motivo", plural: "motivos" }}
+                pilula={{
+                  icone: <Tag className="h-3 w-3" />,
+                  classe: pilulaMenu(semMotivos.size > 0),
+                }}
               />
+              <FiltroMultiplo
+                opcoes={opcoesCobrador}
+                excluidos={semCobradores}
+                onChange={setSemCobradores}
+                textos={{ todos: "Todos os cobradores", nenhum: "Nenhum cobrador", plural: "cobradores" }}
+                pilula={{
+                  icone: <Users className="h-3 w-3" />,
+                  classe: pilulaMenu(semCobradores.size > 0),
+                }}
+              />
+              {temFiltro && <BotaoLimparFiltros onClick={limparFiltros} />}
+              <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {selecao.ativa && secao === "analise" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => abrirDecisao("lote", "manter")}
+                      disabled={salvando || selecao.marcados.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 bg-teal-600 text-white hover:bg-teal-700"
+                    >
+                      <UserCheck className="h-4 w-4" /> Manter ({selecao.marcados.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => abrirDecisao("lote", "spc")}
+                      disabled={salvando || selecao.marcados.length === 0}
+                      className="inline-flex h-8 items-center gap-1 rounded-lg px-3 text-xs font-semibold disabled:opacity-50 bg-red-600 text-white hover:bg-red-700"
+                    >
+                      <ShieldAlert className="h-4 w-4" /> SPC ({selecao.marcados.length})
+                    </button>
+                  </>
+                )}
+                {!selecao.ativa && (
+                  <MenuSelecionar total={filtrados.length} onIniciar={iniciarSelecao} />
+                )}
+                <BotaoExcel
+                  total={itensExcel.length}
+                  selecionando={selecao.ativa}
+                  onClick={baixarExcel}
+                />
+                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} disabled={salvando} />}
+              </div>
             </div>
           </div>
 
           {secao === "analise" && (
             <section className="space-y-2">
-              {/* Barra do lote */}
-              {filtrados.length > 0 && (
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <MarcaSelecao
-                    marcado={todosDaPagina}
-                    parcial={paginaItens.some((c) => selecionados.has(c.id))}
-                    rotulo="Marcar a página"
-                    onChange={() =>
-                      setSelecionados((s) => {
-                        const n = new Set(s);
-                        paginaItens.forEach((c) =>
-                          todosDaPagina ? n.delete(c.id) : n.add(c.id),
-                        );
-                        return n;
-                      })
-                    }
-                  />
-                  {selecionados.size > 0 && aberto !== "lote" && (
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-gray-800 dark:text-dark-text">
-                        {selecionados.size} marcados
-                      </span>
-                      <button
-                        onClick={() => abrirDecisao("lote", "manter")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-teal-600 px-3 py-1.5 font-semibold text-white hover:bg-teal-700"
-                      >
-                        <UserCheck className="h-3.5 w-3.5" /> Manter
-                      </button>
-                      <button
-                        onClick={() => abrirDecisao("lote", "spc")}
-                        className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 font-semibold text-white hover:bg-red-700"
-                      >
-                        <ShieldAlert className="h-3.5 w-3.5" /> SPC
-                      </button>
-                      <button
-                        onClick={() => setSelecionados(new Set())}
-                        className="text-gray-500 underline"
-                      >
-                        limpar
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
               {aberto === "lote" && painelDecisao(null)}
 
               {filtrados.length === 0 ? (
@@ -649,23 +664,17 @@ const CasosGestor: React.FC = () => {
                     return (
                       <div
                         key={c.id}
-                        className={`px-3 py-3 space-y-2 transition-colors ${
-                          selecionados.has(c.id) ? "bg-teal-50/70 dark:bg-teal-900/10 shadow-[inset_3px_0_0_0_rgb(13,148,136)]" : ""
-                        }`}
+                        onClickCapture={selecao.cliqueLinha(c.id, salvando)}
+                        className={`px-3 py-3 space-y-2 transition-colors ${selecao.classeLinha(c.id)}`}
                       >
                         <div className="flex gap-3">
-                          <MarcaSelecao
-                            className="mt-0.5"
-                            marcado={selecionados.has(c.id)}
-                            onChange={() =>
-                              setSelecionados((s) => {
-                                const n = new Set(s);
-                                if (n.has(c.id)) n.delete(c.id);
-                                else n.add(c.id);
-                                return n;
-                              })
-                            }
-                          />
+                          {selecao.ativa && (
+                            <MarcaSelecao
+                              className="mt-0.5"
+                              marcado={selecao.marcado(c.id)}
+                              onChange={() => selecao.alternar(c.id)}
+                            />
+                          )}
                           <div className="min-w-0 flex-1 flex flex-col lg:flex-row lg:items-start gap-2 lg:gap-4">
                             <div className="min-w-0 flex-1 space-y-1">
                               <button
@@ -806,15 +815,23 @@ const CasosGestor: React.FC = () => {
               ) : filtrados.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
                   Nenhum caso decidido em {nomeDoMes(mes)}
-                  {busca || cobrador || motivo ? " com estes filtros" : ""}.
+                  {temFiltro ? " com estes filtros" : ""}.
                 </div>
               ) : (
                 <ul className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
                   {paginaItens.map((c) => (
                     <li
                       key={c.id}
-                      className="px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary"
+                      onClickCapture={selecao.cliqueLinha(c.id)}
+                      className={`flex items-start gap-2.5 px-3 py-2 text-xs text-gray-600 dark:text-dark-text-secondary ${selecao.classeLinha(c.id)}`}
                     >
+                      {selecao.ativa && (
+                        <MarcaSelecao
+                          marcado={selecao.marcado(c.id)}
+                          onChange={() => selecao.alternar(c.id)}
+                        />
+                      )}
+                      <div className="min-w-0 flex-1">
                       <span
                         className={`font-semibold ${
                           c.status === "spc"
@@ -854,6 +871,7 @@ const CasosGestor: React.FC = () => {
                           }`}{" "}
                       em {dataBR(c.decidido_em)}
                       {c.observacao_gestor && ` — ${c.observacao_gestor}`}
+                      </div>
                     </li>
                   ))}
                 </ul>
