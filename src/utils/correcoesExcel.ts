@@ -2,7 +2,7 @@ import { GRUPO_CHEQUE_LABEL, GrupoCheque } from "../config/cheque";
 import { MOTIVO_CASO_LABEL } from "../config/reincidencia";
 import { ClientBalanceSplit } from "../filters/clientStatus";
 import { Database } from "../types/database.types";
-import { LinhaPainelCheque } from "./cheques";
+import { ChequePreDatado, LinhaPainelCheque } from "./cheques";
 import { diasDesde } from "./listaGestor";
 import {
   abaTabela,
@@ -21,7 +21,7 @@ type NomeDe = (id: string | null) => string;
 
 export const excelCheques = (
   linhas: LinhaPainelCheque[],
-  grupo: GrupoCheque,
+  rotulo: string,
   nome: NomeDe,
 ): void => {
   const colunas: Coluna<LinhaPainelCheque>[] = [
@@ -29,6 +29,7 @@ export const excelCheques = (
     texto("CPF/CNPJ", 20, (l) => l.documento, "apagado"),
     texto("Código", 12, (l) => l.codigo_cliente_erp),
     texto("Loja", 26, (l) => l.loja),
+    texto("Situação", 24, (l) => GRUPO_CHEQUE_LABEL[l.grupo as GrupoCheque]),
     inteiro("Cheques", (l) => l.cheques_qtd),
     dinheiro("Valor em cheques", (l) => Number(l.cheques_valor) || 0, "moedaForte"),
     data("Cheque mais antigo", (l) => l.cheque_venc_mais_antigo),
@@ -44,8 +45,36 @@ export const excelCheques = (
     data("Saiu em", (l) => l.saiu_em),
   ];
   baixarExcel(
-    [abaTabela("Cheques", GRUPO_CHEQUE_LABEL[grupo], "Clientes em condição de cheque", colunas, linhas)],
-    `cheques_${grupo}`,
+    [abaTabela("Cheques", rotulo, "Clientes em condição de cheque", colunas, linhas)],
+    rotulo === "Para decidir" ? "cheques_para_decidir" : "cheques_acompanhar",
+  );
+};
+
+export const excelChequesPreDatados = (
+  linhas: ChequePreDatado[],
+  rotulo: string,
+  situacao: string,
+): void => {
+  const colunas: Coluna<ChequePreDatado>[] = [
+    data("Data do cheque", (c) => c.data_cheque),
+    texto("Cliente", 40, (c) => c.cliente, "textoForte"),
+    texto("CPF/CNPJ", 20, (c) => c.documento, "apagado"),
+    texto("Código", 12, (c) => c.codigo_cliente_erp),
+    texto("Loja", 26, (c) => c.loja),
+    texto("Títulos", 24, (c) => c.titulos),
+    dinheiro("Valor", (c) => Number(c.valor) || 0, "moedaForte"),
+    texto("Observação", 50, (c) => c.observacao),
+    ...(situacao === "voltou"
+      ? [
+          texto<ChequePreDatado>("Marcado por", 26, (c) => c.marcado_por),
+          data<ChequePreDatado>("Marcado em", (c) => c.marcado_em),
+          texto<ChequePreDatado>("Motivo", 50, (c) => c.motivo),
+        ]
+      : []),
+  ];
+  baixarExcel(
+    [abaTabela("Cheques pré-datados", rotulo, "Cheques pré-datados", colunas, linhas)],
+    `cheques_pre_datados_${situacao}`,
   );
 };
 

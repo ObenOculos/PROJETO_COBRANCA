@@ -1,14 +1,16 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Banknote,
+  CalendarClock,
+  Eye,
   Lightbulb,
   Loader2,
+  RotateCcw,
   Store,
   Tag,
   UserCheck,
 } from "lucide-react";
-import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
 import { CampoBusca, MarcaSelecao } from "../common/KitListaGestor";
 import FiltroMultiplo from "../common/FiltroMultiplo";
@@ -34,7 +36,6 @@ import {
   DIAS_CONFERIR_CHEQUE,
   GRUPO_CHEQUE_LABEL,
   GrupoCheque,
-  MESES_SUGESTAO_CHEQUE,
 } from "../../config/cheque";
 import {
   LinhaPainelCheque,
@@ -68,11 +69,37 @@ const dataBR = (iso: string | null) => {
 
 const ORDEM: GrupoCheque[] = [
   "cheque_conferir",
+  "sugestao",
   "cheque_carteira",
   "paga_em_cheque",
-  "sugestao",
   "dispensada",
 ];
+
+// Abas internas (30/12): cada uma responde uma pergunta. Antes eram quatro
+// cards de mesmo peso com a lista de cheques pre-datados no meio.
+type Aba = "decidir" | "acompanhar" | "compensar";
+const GRUPOS_DA_ABA: Record<Aba, GrupoCheque[]> = {
+  decidir: ["cheque_conferir", "sugestao"],
+  acompanhar: ["cheque_carteira", "paga_em_cheque", "dispensada"],
+  compensar: [],
+};
+const ICONE_GRUPO: Record<GrupoCheque, React.ElementType> = {
+  cheque_conferir: AlertTriangle,
+  sugestao: Lightbulb,
+  dispensada: UserCheck,
+  cheque_carteira: Banknote,
+  paga_em_cheque: Tag,
+};
+/** Texto de apoio do titulo: o que e e o que fazer. */
+const EXPLICA_ABA: Record<Aba, string> = {
+  decidir: `Cheque vencido há mais de ${DIAS_CONFERIR_CHEQUE} dias: confirme com o financeiro se compensou ou voltou. Já pagou em cheque: diga se a dívida de agora também será.`,
+  acompanhar:
+    "Cheque em carteira entra e sai sozinho pelo Ciclone. Quem paga em cheque foi marcado por um gestor. Esses dois ficam sem cobrador; os mantidos seguem na cobrança.",
+  compensar:
+    "Cheques pré-datados: na data de cada um, contam como recebidos sozinhos. Se algum voltar, marque aqui.",
+};
+const BOTAO_LINHA =
+  "inline-flex items-center justify-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:text-dark-text dark:hover:bg-dark-bg";
 
 const CHAVE_CACHE_CHEQUES = "correcoes|cheques";
 
@@ -84,12 +111,15 @@ const PainelCheques: React.FC = () => {
   );
   const [erro, setErro] = useState<string | null>(null);
   const [aviso, setAviso] = useState<string | null>(null);
-  const [grupo, setGrupo] = useState<GrupoCheque>("cheque_conferir");
+  const [aba, setAba] = useState<Aba>("decidir");
+  const [semGrupos, setSemGrupos] = useState<Set<string>>(new Set());
+  const [qtdCompensar, setQtdCompensar] = useState<number | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
   const [busca, setBusca] = useState("");
   // Filtro de marcar varios: guarda o que foi DESMARCADO (vazio = todas).
   const [semLojas, setSemLojas] = useState<Set<string>>(new Set());
   const [pagina, setPagina] = useState(1);
+  const [lote, setLote] = useState<{ feitos: number; total: number } | null>(null);
   const [gravandoDoc, setGravandoDoc] = useState<string | null>(null);
 
   const nomePorId = useMemo(
@@ -123,18 +153,23 @@ const PainelCheques: React.FC = () => {
     return m;
   }, [linhas]);
 
-  // Abre no primeiro grupo com algo, na primeira carga.
+  // Abre na primeira aba com algo, so ate o gestor escolher uma: decidir o
+  // ultimo da lista nao pode joga-lo para outra aba.
+  const escolheuAba = useRef(false);
   useEffect(() => {
-    if (!linhas) return;
-    if ((porGrupo.get(grupo) ?? []).length === 0) {
-      const primeiro = ORDEM.find((g) => (porGrupo.get(g) ?? []).length > 0);
-      if (primeiro) setGrupo(primeiro);
-    }
-    // so na carga
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [linhas]);
+    if (escolheuAba.current || !linhas || erro || qtdCompensar === null) return;
+    escolheuAba.current = true;
+    const tem = (a: Aba) =>
+      GRUPOS_DA_ABA[a].some((g) => (porGrupo.get(g) ?? []).length > 0);
+    if (tem("decidir")) return;
+    if (qtdCompensar > 0) setAba("compensar");
+    else if (tem("acompanhar")) setAba("acompanhar");
+  }, [linhas, porGrupo, erro, qtdCompensar]);
 
-  const doGrupo = useMemo(() => porGrupo.get(grupo) ?? [], [porGrupo, grupo]);
+  const daAba = useMemo(
+    () => GRUPOS_DA_ABA[aba].flatMap((g) => porGrupo.get(g) ?? []),
+    [porGrupo, aba],
+  );
   const casaBusca = useCallback(
     (l: LinhaPainelCheque) => {
       const t = busca.trim().toLowerCase();
@@ -149,38 +184,53 @@ const PainelCheques: React.FC = () => {
   );
   const opcoesLoja = useMemo(() => {
     const m = new Map<string, number>();
-    doGrupo.forEach((l) => {
+    daAba.forEach((l) => {
       const k = l.loja || "Sem loja";
-      m.set(k, (m.get(k) ?? 0) + (casaBusca(l) ? 1 : 0));
+      m.set(k, (m.get(k) ?? 0) + (casaBusca(l) && !semGrupos.has(l.grupo) ? 1 : 0));
     });
     return [...m.entries()]
       .map(([nome, qtd]) => ({ id: nome, nome, qtd }))
       .sort((a, b) => b.qtd - a.qtd || a.nome.localeCompare(b.nome, "pt-BR"));
-  }, [doGrupo, casaBusca]);
+  }, [daAba, casaBusca, semGrupos]);
+  const opcoesGrupo = GRUPOS_DA_ABA[aba].map((g) => ({
+    id: g,
+    nome: GRUPO_CHEQUE_LABEL[g],
+    qtd: daAba.filter(
+      (l) => l.grupo === g && casaBusca(l) && !semLojas.has(l.loja || "Sem loja"),
+    ).length,
+  }));
   // Maior valor primeiro: cheque em carteira + o que esta vencido.
   const lista = useMemo(
     () =>
-      doGrupo
-        .filter((l) => casaBusca(l) && !semLojas.has(l.loja || "Sem loja"))
+      daAba
+        .filter(
+          (l) =>
+            casaBusca(l) && !semGrupos.has(l.grupo) && !semLojas.has(l.loja || "Sem loja"),
+        )
         .sort(
           (a, b) =>
             (Number(b.cheques_valor) || 0) + (Number(b.vencido) || 0) -
               ((Number(a.cheques_valor) || 0) + (Number(a.vencido) || 0)) ||
             a.documento.localeCompare(b.documento),
         ),
-    [doGrupo, casaBusca, semLojas],
+    [daAba, casaBusca, semGrupos, semLojas],
   );
-  useEffect(() => setPagina(1), [busca, semLojas, grupo]);
-  const temFiltro = !!busca.trim() || semLojas.size > 0;
+  useEffect(() => setPagina(1), [busca, semLojas, semGrupos, aba]);
+  const temFiltro = !!busca.trim() || semLojas.size > 0 || semGrupos.size > 0;
   const limparFiltros = () => {
     setBusca("");
     setSemLojas(new Set());
+    setSemGrupos(new Set());
   };
-  const trocarGrupo = (g: GrupoCheque) => {
-    // Loja desmarcada num grupo pode nem existir no outro.
-    if (g !== grupo) setSemLojas(new Set());
+  const trocarAba = (nova: Aba) => {
+    escolheuAba.current = true;
+    if (nova === aba) return;
+    // Loja ou situacao desmarcada numa aba pode nem existir na outra.
+    setSemLojas(new Set());
+    setSemGrupos(new Set());
     selecao.sair();
-    setGrupo(g);
+    setAberto(null);
+    setAba(nova);
   };
   const selecao = useSelecaoLista(lista, (l) => l.documento);
   const sairDaSelecao = selecao.sair;
@@ -190,10 +240,8 @@ const PainelCheques: React.FC = () => {
   };
   const itensExcel = selecao.ativa ? selecao.marcados : lista;
   const baixarExcel = () =>
-    excelCheques(itensExcel, grupo, (id) => (id && nomePorId.get(id)) || "");
+    excelCheques(itensExcel, ABAS.find((a) => a.id === aba)!.rotulo, (id) => (id && nomePorId.get(id)) || "");
   const paginaItens = lista.slice((pagina - 1) * POR_PAGINA, pagina * POR_PAGINA);
-  const soma = (g: GrupoCheque, f: (l: LinhaPainelCheque) => number) =>
-    (porGrupo.get(g) ?? []).reduce((s, l) => s + (Number(f(l)) || 0), 0);
   const qtd = (g: GrupoCheque) => (porGrupo.get(g) ?? []).length;
 
   // Marcar/desmarcar tambem existe na Ficha: ao fechar, recarrega.
@@ -230,8 +278,8 @@ const PainelCheques: React.FC = () => {
       await dispensarSugestaoCheque(l.documento, manter);
       setAviso(
         manter
-          ? `${l.cliente} continua na cobrança e saiu das Sugestões. Só volta se pagar em cheque de novo no Ciclone.`
-          : `${l.cliente} voltou para as Sugestões.`,
+          ? `${l.cliente} continua na cobrança. Só volta para esta lista se pagar em cheque de novo no Ciclone.`
+          : `${l.cliente} voltou para "${GRUPO_CHEQUE_LABEL.sugestao}".`,
       );
       await carregar();
     } catch (e) {
@@ -241,19 +289,102 @@ const PainelCheques: React.FC = () => {
     }
   };
 
+  /** O mesmo para os selecionados; o que falhar continua marcado. So vale para
+   * quem ja pagou em cheque (manter) ou ja foi mantido (rever). */
+  const grupoLote: GrupoCheque = aba === "decidir" ? "sugestao" : "dispensada";
+  const marcadosLote = selecao.marcados.filter((l) => l.grupo === grupoLote);
+  const manterSelecionados = async (manter: boolean) => {
+    const alvo = marcadosLote;
+    if (!alvo.length) return;
+    setErro(null);
+    const falhas: LinhaPainelCheque[] = [];
+    let feitos = 0;
+    setLote({ feitos, total: alvo.length });
+    for (const l of alvo) {
+      try {
+        await dispensarSugestaoCheque(l.documento, manter);
+      } catch (e) {
+        console.error("Erro ao gravar a decisão do cheque:", l.documento, e);
+        falhas.push(l);
+      }
+      setLote({ feitos: ++feitos, total: alvo.length });
+    }
+    const ok = alvo.length - falhas.length;
+    if (ok > 0)
+      setAviso(
+        `${ok} ${ok === 1 ? "cliente" : "clientes"} ${
+          manter
+            ? ok === 1 ? "mantido na cobrança." : "mantidos na cobrança."
+            : `de volta em "${GRUPO_CHEQUE_LABEL.sugestao}".`
+        }`,
+      );
+    await carregar();
+    if (falhas.length) {
+      selecao.manter(falhas.map((l) => l.documento));
+      setErro(`Não foi possível gravar: ${falhas.map((l) => l.cliente).join(", ")}.`);
+    } else selecao.sair();
+    setLote(null);
+  };
+
+  const totalDecidir = qtd("cheque_conferir") + qtd("sugestao");
+  const ABAS: { id: Aba; rotulo: string; icone: React.ElementType; qtd: number | null }[] = [
+    { id: "decidir", rotulo: "Para decidir", icone: Lightbulb, qtd: linhas ? totalDecidir : null },
+    {
+      id: "acompanhar",
+      rotulo: "Acompanhar",
+      icone: Eye,
+      qtd: linhas ? GRUPOS_DA_ABA.acompanhar.reduce((n, g) => n + qtd(g), 0) : null,
+    },
+    { id: "compensar", rotulo: "Cheques a compensar", icone: CalendarClock, qtd: qtdCompensar },
+  ];
+
   return (
     <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-4">
-      <div>
-        <h2 className="text-xl lg:text-2xl font-bold text-gray-900 dark:text-dark-text flex items-center">
-          <Banknote className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-amber-600 flex-shrink-0" />
-          Clientes em condição de cheque
-        </h2>
-        <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
-          Estes clientes não ficam com nenhum cobrador: só o gestor trata.
-          Cheque em carteira no Ciclone entra e sai sozinho (quando o financeiro
-          dá baixa ou passa para devolvido). &quot;Paga em cheque&quot; é marcado aqui
-          ou na ficha do cliente.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-72">
+          <h2 className="text-xl lg:text-2xl font-bold text-gray-900 dark:text-dark-text flex items-center">
+            <Banknote className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-amber-600 flex-shrink-0" />
+            Cheques
+          </h2>
+          <p className="mt-1 text-xs text-gray-500 dark:text-dark-text-secondary">
+            {EXPLICA_ABA[aba]}
+          </p>
+        </div>
+        <div
+          role="tablist"
+          aria-label="Cheques"
+          className="inline-flex flex-wrap gap-0.5 rounded-lg bg-gray-100 dark:bg-dark-bg p-0.5"
+        >
+          {ABAS.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              role="tab"
+              aria-selected={aba === a.id}
+              onClick={() => trocarAba(a.id)}
+              disabled={!!lote}
+              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-semibold transition-all touch-manipulation ${
+                aba === a.id
+                  ? "bg-white dark:bg-dark-bg-secondary text-blue-600 dark:text-blue-400 shadow-sm"
+                  : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text"
+              }`}
+            >
+              <a.icone className="h-4 w-4" />
+              {a.rotulo}
+              {a.qtd !== null && (
+                <span
+                  className={`rounded-full px-1.5 py-0.5 text-[11px] tabular-nums ${
+                    a.id === "decidir" && a.qtd > 0
+                      ? "bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300"
+                      : "bg-gray-200 text-gray-600 dark:bg-dark-border dark:text-dark-text-secondary"
+                  }`}
+                >
+                  {a.qtd}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
       </div>
 
       {aviso && (
@@ -273,121 +404,23 @@ const PainelCheques: React.FC = () => {
         </div>
       )}
 
-      <ChequesPreDatados
-        onAbrirFicha={(doc) => ficha.abrir(doc)}
-        fichaPendente={ficha.pendente}
-      />
+      {/* Fica montado: a contagem da aba vem dele. */}
+      <div className={aba === "compensar" ? "" : "hidden"}>
+        <ChequesPreDatados
+          onAbrirFicha={(doc) => ficha.abrir(doc)}
+          fichaPendente={ficha.pendente}
+          onContagem={setQtdCompensar}
+        />
+      </div>
 
-      {linhas === null ? (
+      {aba === "compensar" ? null : linhas === null ? (
         <div className="py-10 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
           Carregando…
         </div>
       ) : (
         <>
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2">
-            <SummaryCard
-              selecionado={grupo === "cheque_conferir"}
-              icon={AlertTriangle}
-              title={GRUPO_CHEQUE_LABEL.cheque_conferir}
-              value={String(qtd("cheque_conferir"))}
-              valueTone={qtd("cheque_conferir") > 0 ? "red" : "neutral"}
-              caption={qtd("cheque_conferir") === 1 ? "cliente" : "clientes"}
-              rows={[
-                {
-                  label: `Cheques vencidos há +${DIAS_CONFERIR_CHEQUE} dias`,
-                  value: formatCurrency(soma("cheque_conferir", (l) => l.cheques_valor)),
-                },
-              ]}
-              compact
-              onClick={() => trocarGrupo("cheque_conferir")}
-              hint="Compensou (falta baixa) ou voltou? Confirmar com o financeiro"
-            />
-            <SummaryCard
-              selecionado={grupo === "cheque_carteira"}
-              icon={Banknote}
-              title={GRUPO_CHEQUE_LABEL.cheque_carteira}
-              value={String(qtd("cheque_carteira"))}
-              valueTone="neutral"
-              caption={qtd("cheque_carteira") === 1 ? "cliente" : "clientes"}
-              rows={[
-                {
-                  label: "Cheques no prazo",
-                  value: formatCurrency(soma("cheque_carteira", (l) => l.cheques_valor)),
-                },
-              ]}
-              compact
-              onClick={() => trocarGrupo("cheque_carteira")}
-              hint="Mostrar esta lista"
-            />
-            <SummaryCard
-              selecionado={grupo === "paga_em_cheque"}
-              icon={Tag}
-              title={GRUPO_CHEQUE_LABEL.paga_em_cheque}
-              value={String(qtd("paga_em_cheque"))}
-              valueTone="neutral"
-              caption="marcados pelo gestor"
-              rows={[
-                {
-                  label: "Vencido",
-                  value: formatCurrency(soma("paga_em_cheque", (l) => l.vencido)),
-                  tone: "red",
-                },
-                {
-                  label: "A vencer",
-                  value: formatCurrency(soma("paga_em_cheque", (l) => l.a_vencer)),
-                },
-              ]}
-              compact
-              onClick={() => trocarGrupo("paga_em_cheque")}
-              hint="Mostrar esta lista"
-            />
-            <SummaryCard
-              selecionado={grupo === "sugestao"}
-              icon={Lightbulb}
-              title={GRUPO_CHEQUE_LABEL.sugestao}
-              value={String(qtd("sugestao"))}
-              valueTone="neutral"
-              caption={`pagaram em cheque (${MESES_SUGESTAO_CHEQUE} meses)`}
-              rows={[
-                {
-                  label: "Vencido",
-                  value: formatCurrency(soma("sugestao", (l) => l.vencido)),
-                  tone: "red",
-                },
-                {
-                  label: "A vencer",
-                  value: formatCurrency(soma("sugestao", (l) => l.a_vencer)),
-                },
-              ]}
-              compact
-              onClick={() => trocarGrupo("sugestao")}
-              hint="Clientes que pagaram em cheque no Ciclone. Nada é marcado sozinho"
-            />
-          </div>
-
           <section className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-gray-800 dark:text-dark-text">
-                {GRUPO_CHEQUE_LABEL[grupo]} ({lista.length})
-              </h3>
-              {grupo === "sugestao" && qtd("dispensada") > 0 && (
-                <button
-                  onClick={() => trocarGrupo("dispensada")}
-                  className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
-                >
-                  Ver os mantidos na cobrança ({qtd("dispensada")})
-                </button>
-              )}
-              {grupo === "dispensada" && (
-                <button
-                  onClick={() => trocarGrupo("sugestao")}
-                  className="text-xs font-medium text-teal-700 hover:underline dark:text-teal-300"
-                >
-                  ← Voltar às Sugestões
-                </button>
-              )}
-            </div>
-            {doGrupo.length > 0 && (
+            {daAba.length > 0 && (
               <div className="space-y-2">
                 <CampoBusca
                   valor={busca}
@@ -395,6 +428,20 @@ const PainelCheques: React.FC = () => {
                   placeholder="Buscar por nome, CPF ou código"
                 />
             <div className="flex flex-wrap items-center gap-1.5">
+              <FiltroMultiplo
+                opcoes={opcoesGrupo}
+                excluidos={semGrupos}
+                onChange={setSemGrupos}
+                textos={{
+                  todos: "Todas as situações",
+                  nenhum: "Nenhuma situação",
+                  plural: "situações",
+                }}
+                pilula={{
+                  icone: <Tag className="h-3 w-3" />,
+                  classe: pilulaMenu(semGrupos.size > 0),
+                }}
+              />
               {opcoesLoja.length > 1 && (
                 <FiltroMultiplo
                   opcoes={opcoesLoja}
@@ -409,6 +456,25 @@ const PainelCheques: React.FC = () => {
               )}
               {temFiltro && <BotaoLimparFiltros onClick={limparFiltros} />}
               <div className="ml-auto flex flex-wrap items-center gap-1.5">
+                {selecao.ativa && (porGrupo.get(grupoLote) ?? []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void manterSelecionados(aba === "decidir")}
+                    disabled={!!lote || marcadosLote.length === 0}
+                    className="inline-flex h-8 items-center gap-1 rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50"
+                  >
+                    {lote ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : aba === "decidir" ? (
+                      <UserCheck className="h-4 w-4" />
+                    ) : (
+                      <RotateCcw className="h-4 w-4" />
+                    )}
+                    {lote
+                      ? `Gravando ${lote.feitos}/${lote.total}`
+                      : `${aba === "decidir" ? "Manter na cobrança" : "Rever mantidos"} (${marcadosLote.length})`}
+                  </button>
+                )}
                 {!selecao.ativa && (
                   <MenuSelecionar total={lista.length} onIniciar={iniciarSelecao} />
                 )}
@@ -417,7 +483,7 @@ const PainelCheques: React.FC = () => {
                   selecionando={selecao.ativa}
                   onClick={baixarExcel}
                 />
-                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} />}
+                {selecao.ativa && <BotaoSairSelecao onClick={sairDaSelecao} disabled={!!lote} />}
               </div>
             </div>
               </div>
@@ -427,35 +493,23 @@ const PainelCheques: React.FC = () => {
                 Não foi possível abrir a ficha deste cliente.
               </div>
             )}
-            {grupo === "sugestao" && lista.length > 0 && (
-              <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                Pagaram alguma vez em cheque, mas o Ciclone não diz se a dívida
-                de agora também vai ser em cheque. Confira antes de marcar: quem
-                deve de verdade precisa continuar na cobrança — use &quot;Manter
-                na cobrança&quot; e ele sai desta lista.
-              </p>
-            )}
-            {grupo === "dispensada" && lista.length > 0 && (
-              <p className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                O gestor disse que não é cheque: seguem na cobrança normal. Voltam
-                sozinhos para as Sugestões se pagarem em cheque de novo no Ciclone.
-              </p>
-            )}
             {lista.length === 0 ? (
               <div className="rounded-xl border border-dashed border-gray-200 dark:border-dark-border py-6 text-center text-sm text-gray-500 dark:text-dark-text-secondary">
-                {doGrupo.length === 0
+                {daAba.length === 0
                   ? "Nenhum cliente nesta lista."
                   : "Nenhum cliente com estes filtros."}
               </div>
             ) : (
-              <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border/40">
+              <div className="rounded-xl border border-gray-200 dark:border-dark-border divide-y divide-gray-100 dark:divide-dark-border">
                 {paginaItens.map((l) => {
                   const podeDesmarcar = l.paga_em_cheque;
                   const podeMarcar = !l.paga_em_cheque;
+                  const grupo = l.grupo as GrupoCheque;
+                  const IconeGrupo = ICONE_GRUPO[grupo];
                   return (
                     <div
                       key={l.documento}
-                      onClickCapture={selecao.cliqueLinha(l.documento)}
+                      onClickCapture={selecao.cliqueLinha(l.documento, !!lote)}
                       className={`px-3 py-3 space-y-2 ${selecao.classeLinha(l.documento)}`}
                     >
                       <div className="flex items-start gap-2.5">
@@ -466,9 +520,9 @@ const PainelCheques: React.FC = () => {
                           onChange={() => selecao.alternar(l.documento)}
                         />
                       )}
-                      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-2">
-                        <div className="min-w-0 space-y-1">
-                          <div className="text-sm">
+                      <div className="min-w-0 flex-1 flex flex-col sm:flex-row sm:items-start gap-2 sm:gap-6">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
                             <button
                               onClick={() => ficha.abrir(l.documento)}
                               title="Abrir a ficha do cliente"
@@ -477,40 +531,43 @@ const PainelCheques: React.FC = () => {
                               {l.cliente}
                             </button>
                             {ficha.pendente === l.documento && (
-                              <Loader2 className="ml-1 inline h-3.5 w-3.5 animate-spin" />
-                            )}{" "}
-                            <span className="text-xs font-normal text-gray-400">
-                              {l.codigo_cliente_erp
-                                ? `cód. ${l.codigo_cliente_erp}`
-                                : l.documento}
-                              {l.loja ? ` · ${l.loja}` : ""}
-                            </span>
-                          </div>
-
-                          {l.cheques_qtd > 0 && (
-                            <div
-                              className={`text-sm ${
-                                l.grupo === "cheque_conferir"
-                                  ? "text-red-700 dark:text-red-400"
-                                  : "text-gray-800 dark:text-dark-text"
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            )}
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                                grupo === "cheque_conferir"
+                                  ? "bg-red-50 text-red-700 dark:bg-red-900/20 dark:text-red-300"
+                                  : "bg-gray-100 text-gray-600 dark:bg-dark-bg dark:text-dark-text-secondary"
                               }`}
                             >
-                              {l.cheques_qtd} cheque{l.cheques_qtd !== 1 ? "s" : ""}{" "}
-                              em carteira ·{" "}
-                              <strong>{formatCurrency(Number(l.cheques_valor))}</strong>
-                              {l.cheque_venc_mais_antigo &&
-                                (l.dias_cheque_vencido
-                                  ? ` · venceu em ${dataBR(l.cheque_venc_mais_antigo)} (${l.dias_cheque_vencido} dias)`
-                                  : ` · vence em ${dataBR(l.cheque_venc_mais_antigo)}`)}
+                              <IconeGrupo className="h-3 w-3" />
+                              {GRUPO_CHEQUE_LABEL[grupo]}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-gray-500 dark:text-dark-text-secondary">
+                            <span>
+                              {l.documento}
+                              {l.codigo_cliente_erp ? ` · Cód. ${l.codigo_cliente_erp}` : ""}
+                            </span>
+                            {l.loja && (
+                              <span className="inline-flex items-center gap-1">
+                                <Store className="h-3 w-3" />
+                                {l.loja}
+                              </span>
+                            )}
+                          </div>
+
+                          {l.cheques_qtd > 0 && l.cheque_venc_mais_antigo && (
+                            <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
+                              {l.dias_cheque_vencido
+                                ? `Cheque venceu em ${dataBR(l.cheque_venc_mais_antigo)}, há ${l.dias_cheque_vencido} ${l.dias_cheque_vencido === 1 ? "dia" : "dias"}`
+                                : `Cheque vence em ${dataBR(l.cheque_venc_mais_antigo)}`}
                             </div>
                           )}
 
                           {l.paga_em_cheque && (
                             <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                              <span className="font-semibold text-amber-700 dark:text-amber-400">
-                                Paga em cheque
-                              </span>{" "}
-                              · marcado por{" "}
+                              Marcado por{" "}
                               {(l.marcado_por && nomePorId.get(l.marcado_por)) || "gestor"}{" "}
                               em {dataBR(l.marcado_em)}
                               {l.motivo && (
@@ -521,10 +578,7 @@ const PainelCheques: React.FC = () => {
 
                           {l.grupo === "dispensada" && (
                             <div className="text-xs text-gray-600 dark:text-dark-text-secondary">
-                              <span className="font-semibold text-teal-700 dark:text-teal-300">
-                                Mantido na cobrança
-                              </span>{" "}
-                              por{" "}
+                              Decidido por{" "}
                               {(l.marcado_por && nomePorId.get(l.marcado_por)) || "gestor"}{" "}
                               em {dataBR(l.marcado_em)}
                               {l.motivo && (
@@ -547,14 +601,6 @@ const PainelCheques: React.FC = () => {
                             </div>
                           )}
 
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <SaldoAberto
-                              saldo={{
-                                vencido: Number(l.vencido) || 0,
-                                aVencer: Number(l.a_vencer) || 0,
-                              }}
-                            />
-                          </div>
 
                           {l.grupo !== "sugestao" && l.grupo !== "dispensada" && l.saiu_de && (
                             <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
@@ -565,28 +611,47 @@ const PainelCheques: React.FC = () => {
                           )}
                         </div>
 
-                        {aberto !== l.documento && (
-                          <div className="flex flex-wrap gap-2 flex-shrink-0">
+                        <div className="flex flex-shrink-0 flex-wrap items-baseline gap-x-3 sm:block sm:min-w-[9rem] sm:text-right">
+                          {l.cheques_qtd > 0 && (
+                            <div className="whitespace-nowrap text-base font-bold tabular-nums text-gray-900 dark:text-dark-text">
+                              {formatCurrency(Number(l.cheques_valor))}{" "}
+                              <span className="text-xs font-normal">
+                                em {l.cheques_qtd} {l.cheques_qtd === 1 ? "cheque" : "cheques"}
+                              </span>
+                            </div>
+                          )}
+                          <SaldoAberto
+                            variante="linhas"
+                            saldo={{
+                              vencido: Number(l.vencido) || 0,
+                              aVencer: Number(l.a_vencer) || 0,
+                            }}
+                          />
+                        </div>
+
+                        {aberto !== l.documento && !selecao.ativa && (
+                          <div className="flex flex-shrink-0 flex-wrap gap-2 sm:w-44 sm:flex-col">
                             {podeMarcar && (
                               <button
                                 onClick={() => setAberto(l.documento)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-amber-700"
+                                title="Sai da carteira do cobrador e fica só com o gestor"
+                                className={BOTAO_LINHA}
                               >
-                                <Tag className="h-3.5 w-3.5" />
-                                Marcar &quot;Paga em cheque&quot;
+                                <Tag className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                                Paga em cheque
                               </button>
                             )}
                             {l.grupo === "sugestao" && (
                               <button
                                 onClick={() => void manterNaCobranca(l, true)}
                                 disabled={gravandoDoc !== null}
-                                title="Não é cheque: o cliente continua com o cobrador e sai das Sugestões"
-                                className="inline-flex items-center gap-1 rounded-lg border border-teal-200 dark:border-teal-800 px-3 py-1.5 text-xs font-semibold text-teal-700 hover:bg-teal-50 disabled:opacity-50 dark:text-teal-300 dark:hover:bg-teal-900/20"
+                                title="Não é cheque: o cliente continua com o cobrador e sai desta lista"
+                                className={BOTAO_LINHA}
                               >
                                 {gravandoDoc === l.documento ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 ) : (
-                                  <UserCheck className="h-3.5 w-3.5" />
+                                  <UserCheck className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
                                 )}
                                 Manter na cobrança
                               </button>
@@ -595,19 +660,24 @@ const PainelCheques: React.FC = () => {
                               <button
                                 onClick={() => void manterNaCobranca(l, false)}
                                 disabled={gravandoDoc !== null}
-                                className="inline-flex items-center gap-1 rounded-lg border border-gray-200 dark:border-dark-border px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 dark:text-dark-text dark:hover:bg-dark-bg"
+                                title="Volta para a lista de quem já pagou em cheque, para decidir de novo"
+                                className={BOTAO_LINHA}
                               >
-                                {gravandoDoc === l.documento && (
+                                {gravandoDoc === l.documento ? (
                                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <RotateCcw className="h-3.5 w-3.5" />
                                 )}
-                                Voltar às Sugestões
+                                Rever
                               </button>
                             )}
                             {podeDesmarcar && (
                               <button
                                 onClick={() => setAberto(l.documento)}
-                                className="inline-flex items-center gap-1 rounded-lg border border-teal-200 dark:border-teal-800 px-3 py-1.5 text-xs font-medium text-teal-700 hover:bg-teal-50 dark:text-teal-300 dark:hover:bg-teal-900/20"
+                                title="Volta para a distribuição normal da carteira"
+                                className={BOTAO_LINHA}
                               >
+                                <RotateCcw className="h-3.5 w-3.5" />
                                 Desmarcar
                               </button>
                             )}
