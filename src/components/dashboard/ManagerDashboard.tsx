@@ -480,8 +480,17 @@ const ManagerDashboard: React.FC<ManagerDashboardProps> = ({
             <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <div className="flex items-center justify-between w-full sm:w-auto">
                 <h2 className="text-xl lg:text-2xl font-bold text-gray-900 dark:text-dark-text flex items-center">
-                  <FileText className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-blue-600 dark:text-blue-400 flex-shrink-0" />
-                  Caixa
+                  {collectionsView === "cash-report" ? (
+                    <>
+                      <DollarSign className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-blue-600 dark:text-blue-400 flex-shrink-0" />
+                      Relatório do Caixa
+                    </>
+                  ) : (
+                    <>
+                      <FileText className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-blue-600 dark:text-blue-400 flex-shrink-0" />
+                      Todas as Cobranças
+                    </>
+                  )}
                 </h2>
                 {collectionsView !== "cash-report" && (
                   <button

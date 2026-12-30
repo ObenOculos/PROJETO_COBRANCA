@@ -1,6 +1,7 @@
 import React, {
   useState,
   useMemo,
+  useCallback,
   useEffect,
   useRef,
   useDeferredValue,
@@ -8,13 +9,11 @@ import React, {
 import {
   Calendar,
   Download,
-  DollarSign,
   FileText,
   Printer,
   RefreshCw,
   ChevronDown,
   FileSpreadsheet,
-  User,
   Users,
   Store,
   Wallet,
@@ -31,14 +30,23 @@ import {
 } from "../../filters/sales";
 import { useAuth } from "../../contexts/AuthContext";
 import ClientDetailModal from "./ClientDetailModal";
-import SummaryCard from "../common/SummaryCard";
 import Pagination from "../common/Pagination";
 import FiltroMultiplo from "../common/FiltroMultiplo";
+import {
+  identificarCliente,
+  razaoSocialDistinta,
+  type IdentificacaoCliente,
+} from "../../utils/clienteNome";
+import MenuEscolha from "../common/MenuEscolha";
+import { collectionsBalanceSplit } from "../../filters/clientStatus";
+import { CampoBusca } from "../common/KitListaGestor";
+import { documentoCombina } from "../../filters/documento";
 import {
   formaAcordo,
   formaPagamentoGrupo,
   formaPagamentoRotulo,
 } from "../../config/formasPagamento";
+import { estiloFormaPagamento } from "../../config/formasPagamentoEstilo";
 import { fetchAllRows } from "../../utils/fetchAllRows";
 import {
   clientesDoCaixa,
@@ -47,6 +55,9 @@ import {
   txtDoCaixa,
 } from "../../utils/relatorioCaixa";
 import { ClientGroup } from "../../types";
+
+/** Cobradores à vista antes do "Ver todos". */
+const COBRADORES_VISIVEIS = 8;
 
 interface DailyCashReportProps {
   collections: Collection[];
@@ -119,6 +130,32 @@ const observacaoAjuste = (p: {
     Boolean,
   );
   return partes.length > 0 ? partes.join(" · ") : undefined;
+};
+
+const semAcento = (s: string): string =>
+  s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+/** Busca da lista: qualquer nome do cliente (sem acento), CPF/CNPJ, código
+ * na loja ou começo do nº da venda. */
+const pagamentoCombina = (
+  p: { client: string; clientDocument: string; saleNumber: string },
+  busca: string,
+  identificar: (documento: string, nome: string) => IdentificacaoCliente,
+): boolean => {
+  const termo = semAcento(busca.trim());
+  if (!termo) return true;
+  const venda = termo.replace(/^#\s*/, "");
+  const cliente = identificar(p.clientDocument, p.client);
+  return (
+    [p.client, cliente.principal, ...cliente.outros].some((n) =>
+      semAcento(n).includes(termo),
+    ) ||
+    cliente.codigos.some((c) => c.codigo.toLowerCase() === termo) ||
+    documentoCombina(p.clientDocument, busca) ||
+    // Pagamento de acordo pode trazer várias vendas: "123, 456".
+    (venda !== "" &&
+      p.saleNumber.split(", ").some((n) => n.startsWith(venda)))
+  );
 };
 
 // Helper function to get current date in Brazilian timezone
@@ -202,6 +239,14 @@ const PER_PAGE_OPTIONS = [10, 25, 50, 100];
 
 type QuickRangeKey = keyof ReturnType<typeof getQuickDateRanges>;
 
+/** Períodos do dia a dia, em botão; os demais ficam em "Outro período". */
+const PERIODOS_BOTAO: QuickRangeKey[] = [
+  "hoje",
+  "ontem",
+  "mesAtual",
+  "mesPassado",
+];
+
 const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
   const {
     users,
@@ -209,7 +254,13 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
     refreshData,
     getClientGroups,
     acordoAtivoOverdueMap,
+    clientesRegistry,
   } = useCollection();
+  const identificar = useCallback(
+    (documento: string, nome: string) =>
+      identificarCliente(clientesRegistry.get(documento), nome),
+    [clientesRegistry],
+  );
   const { user } = useAuth();
 
   const [selectedClientForModal, setSelectedClientForModal] =
@@ -233,10 +284,19 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
   const [excludedStores, setExcludedStores] = useState<Set<string>>(
     new Set(),
   );
-  // Cobrador clicado nos cards: filtra só a lista de pagamentos.
+  // Clique na linha de quem não está no menu de cobradores (gestor, "Não
+  // atribuído"): filtra só a lista. Cobrador do menu usa o filtro de cima.
   const [focusCollector, setFocusCollector] = useState<string | null>(null);
+  // Tabela à vista: a lista de pagamentos ou o resumo por cobrador.
+  const [tabela, setTabela] = useState<"pagamentos" | "cobradores">(
+    "pagamentos",
+  );
+  const [verTodosCobradores, setVerTodosCobradores] = useState(false);
   // Forma de pagamento clicada no card do total: filtra só a lista.
   const [focusForma, setFocusForma] = useState<string | null>(null);
+  // Busca por cliente, CPF ou venda: filtra só a lista, não o total.
+  const [busca, setBusca] = useState("");
+  const dfBusca = useDeferredValue(busca);
   const [showUpdateNotification, setShowUpdateNotification] = useState(false);
   const [showExportOptions, setShowExportOptions] = useState(false);
   const exportDropdownRef = useRef<HTMLDivElement>(null);
@@ -461,6 +521,13 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
             ? quickRanges[key].single
             : quickRanges[key].end === endDate),
       ) ?? null);
+
+  // Valor do menu "Outro período": vazio quando um dos botões está ativo.
+  const outroPeriodo = !activeQuickRange
+    ? "datas"
+    : PERIODOS_BOTAO.includes(activeQuickRange)
+      ? ""
+      : activeQuickRange;
 
   const openCustomDates = () => {
     setCustomDates(true);
@@ -1029,12 +1096,28 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
   // Lista de pagamentos (com o cobrador clicado, se houver).
   const listedPayments = useMemo(
     () =>
-      reportData.payments.filter(
-        (p) =>
-          (!focusCollector || p.collectorId === focusCollector) &&
-          (!focusForma || formaPagamentoGrupo(p.paymentMethod) === focusForma),
-      ),
-    [reportData.payments, focusCollector, focusForma],
+      reportData.payments
+        .filter(
+          (p) =>
+            (!focusCollector || p.collectorId === focusCollector) &&
+            (!focusForma ||
+              formaPagamentoGrupo(p.paymentMethod) === focusForma) &&
+            pagamentoCombina(p, dfBusca, identificar),
+        )
+        // Mais recente primeiro (slice: com ou sem hora, vale o dia).
+        .sort(
+          (a, b) =>
+            b.receivedDate
+              .slice(0, 10)
+              .localeCompare(a.receivedDate.slice(0, 10)) ||
+            a.client.localeCompare(b.client, "pt-BR"),
+        ),
+    [reportData.payments, focusCollector, focusForma, dfBusca, identificar],
+  );
+  const buscando = dfBusca.trim() !== "";
+  const totalListado = useMemo(
+    () => listedPayments.reduce((s, p) => s + p.totalReceivedValue, 0),
+    [listedPayments],
   );
 
   const paginatedPayments = useMemo(
@@ -1042,6 +1125,26 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
       listedPayments.slice((detailsPage - 1) * perPage, detailsPage * perPage),
     [listedPayments, detailsPage, perPage],
   );
+
+  // Saldo atual dos clientes da página, Vencido x A vencer: a mesma conta da
+  // aba Clientes do Excel. null = sem título na base.
+  const saldoPorDoc = useMemo(() => {
+    const mapa = new Map<
+      string,
+      ReturnType<typeof collectionsBalanceSplit> | null
+    >();
+    paginatedPayments.forEach(({ clientDocument: doc }) => {
+      if (mapa.has(doc)) return;
+      const titulos = collectionsByDoc.get(doc);
+      mapa.set(
+        doc,
+        titulos || acordoAtivoOverdueMap.has(doc)
+          ? collectionsBalanceSplit(doc, titulos ?? [], acordoAtivoOverdueMap)
+          : null,
+      );
+    });
+    return mapa;
+  }, [paginatedPayments, collectionsByDoc, acordoAtivoOverdueMap]);
 
   // Novo cálculo: some o foco num cobrador que não está mais no resultado.
   useEffect(() => {
@@ -1163,6 +1266,47 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
     dateRangeMode === "single"
       ? formatDate(selectedDate)
       : `${formatDate(selectedDate)} até ${formatDate(endDate)}`;
+  const cobradoresMarcados = availableCollectors.filter(
+    (u) => !excludedCollectorIds.has(u.id),
+  );
+  // Um cobrador só marcado no filtro de cima.
+  const cobradorUnico =
+    excludedCollectorIds.size > 0 && cobradoresMarcados.length === 1
+      ? cobradoresMarcados[0].id
+      : null;
+  /** Clique na linha do cobrador: marca só ele no filtro; de novo, todos. */
+  const alternarCobrador = (id: string) => {
+    if (id === cobradorUnico) {
+      setExcludedCollectorIds(new Set());
+      return;
+    }
+    if (id === focusCollector) {
+      setFocusCollector(null);
+      return;
+    }
+    if (availableCollectors.some((u) => u.id === id)) {
+      setFocusCollector(null);
+      setExcludedCollectorIds(
+        new Set(availableCollectors.map((u) => u.id).filter((x) => x !== id)),
+      );
+    } else {
+      setFocusCollector(id);
+    }
+    // Abre a lista já filtrada.
+    setTabela("pagamentos");
+  };
+
+  // Os maiores primeiro; o cobrador clicado continua à vista ao recolher.
+  const cobradoresNaTela = reportData.collectorSummary
+    .map((cobrador, i) => ({ cobrador, posicao: i + 1 }))
+    .filter(
+      ({ cobrador, posicao }) =>
+        verTodosCobradores ||
+        posicao <= COBRADORES_VISIVEIS ||
+        cobrador.collectorId === focusCollector,
+    );
+  const maiorRecebido = reportData.collectorSummary[0]?.receivedAmount ?? 0;
+
   const focusName = focusCollector
     ? reportData.collectorSummary.find((c) => c.collectorId === focusCollector)
         ?.collectorName
@@ -1205,24 +1349,94 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         )}
 
       {/* Cabeçalho + período + filtros, sempre à vista */}
-      <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 lg:p-5 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-          <div>
-            <h2 className="text-xl lg:text-2xl font-bold text-gray-900 dark:text-dark-text flex items-center">
-              <DollarSign className="h-5 w-5 lg:h-6 lg:w-6 mr-2 text-blue-600 dark:text-blue-400 flex-shrink-0" />
-              Relatório do Caixa
-            </h2>
-            <p className="text-xs text-gray-500 dark:text-dark-text-secondary mt-0.5 flex items-center gap-2">
-              {periodoLabel}
-              {showUpdateNotification && (
-                <span className="text-green-600 dark:text-green-400">
-                  · Atualizado
-                </span>
-              )}
-            </p>
-          </div>
+      <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 space-y-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {PERIODOS_BOTAO.map((key) => (
+            <button
+              key={key}
+              onClick={() => applyQuickDateRange(key)}
+              className={chipClass(activeQuickRange === key)}
+            >
+              {quickRanges[key].label}
+            </button>
+          ))}
+          <MenuEscolha
+            opcoes={[
+              ...(Object.keys(quickRanges) as QuickRangeKey[])
+                .filter((key) => !PERIODOS_BOTAO.includes(key))
+                .map((key) => ({ id: key, nome: quickRanges[key].label })),
+              { id: "datas", nome: "Escolher datas" },
+            ]}
+            valor={outroPeriodo}
+            onChange={(id) => {
+              if (id === "datas") openCustomDates();
+              else applyQuickDateRange(id as QuickRangeKey);
+            }}
+            vazio="Outro período"
+            pilula={{
+              icone: <Calendar className="h-3.5 w-3.5" />,
+              classe: selectClass(outroPeriodo !== ""),
+            }}
+          />
 
-          <div className="flex items-center gap-1">
+          <span
+            aria-hidden="true"
+            className="hidden sm:block h-5 w-px bg-gray-200 dark:bg-dark-border"
+          />
+
+          <FiltroMultiplo
+            opcoes={availableCollectors.map((c) => ({
+              id: c.id,
+              nome: c.name,
+              tipo: c.type,
+            }))}
+            excluidos={excludedCollectorIds}
+            onChange={setExcludedCollectorIds}
+            textos={{
+              todos: "Todos os cobradores",
+              nenhum: "Nenhum cobrador",
+              plural: "cobradores",
+            }}
+            pilula={{
+              icone: <Users className="h-3.5 w-3.5" />,
+              classe: selectClass(excludedCollectorIds.size > 0),
+            }}
+          />
+
+          <FiltroMultiplo
+            opcoes={availableStores.map((l) => ({ id: l, nome: l }))}
+            excluidos={excludedStores}
+            onChange={setExcludedStores}
+            textos={{
+              todos: "Todas as lojas",
+              nenhum: "Nenhuma loja",
+              plural: "lojas",
+            }}
+            pilula={{
+              icone: <Store className="h-3.5 w-3.5" />,
+              classe: selectClass(excludedStores.size > 0),
+            }}
+          />
+
+          {(excludedCollectorIds.size > 0 || excludedStores.size > 0) && (
+            <button
+              type="button"
+              onClick={() => {
+                setExcludedCollectorIds(new Set());
+                setExcludedStores(new Set());
+              }}
+              className="px-1 text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400"
+            >
+              Limpar filtros
+            </button>
+          )}
+
+          <div className="ml-auto flex items-center gap-1">
+            {showUpdateNotification && (
+              <span className="mr-1 text-xs text-green-600 dark:text-green-400">
+                Atualizado
+              </span>
+            )}
             <button
               onClick={() => refreshData()}
               className="p-2 text-gray-500 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text hover:bg-gray-100 dark:hover:bg-dark-bg rounded-lg transition-colors"
@@ -1270,58 +1484,6 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {(Object.keys(quickRanges) as QuickRangeKey[]).map((key) => (
-            <button
-              key={key}
-              onClick={() => applyQuickDateRange(key)}
-              className={chipClass(activeQuickRange === key)}
-            >
-              {quickRanges[key].label}
-            </button>
-          ))}
-          <button
-            onClick={openCustomDates}
-            className={chipClass(customDates || !activeQuickRange)}
-          >
-            Escolher datas
-          </button>
-
-          <FiltroMultiplo
-            opcoes={availableCollectors.map((c) => ({
-              id: c.id,
-              nome: c.name,
-              tipo: c.type,
-            }))}
-            excluidos={excludedCollectorIds}
-            onChange={setExcludedCollectorIds}
-            textos={{
-              todos: "Todos os cobradores",
-              nenhum: "Nenhum cobrador",
-              plural: "cobradores",
-            }}
-            pilula={{
-              icone: <Users className="h-3.5 w-3.5" />,
-              classe: selectClass(excludedCollectorIds.size > 0),
-            }}
-          />
-
-          <FiltroMultiplo
-            opcoes={availableStores.map((l) => ({ id: l, nome: l }))}
-            excluidos={excludedStores}
-            onChange={setExcludedStores}
-            textos={{
-              todos: "Todas as lojas",
-              nenhum: "Nenhuma loja",
-              plural: "lojas",
-            }}
-            pilula={{
-              icone: <Store className="h-3.5 w-3.5" />,
-              classe: selectClass(excludedStores.size > 0),
-            }}
-          />
-        </div>
-
         {(customDates || !activeQuickRange) && (
           <div className="flex flex-wrap items-center gap-2 text-xs text-gray-500 dark:text-dark-text-secondary">
             <Calendar className="h-3.5 w-3.5" />
@@ -1358,306 +1520,536 @@ const DailyCashReport: React.FC<DailyCashReportProps> = ({ collections }) => {
         </div>
       ) : (
         <>
-          {/* Total do período, com a divisão por forma de pagamento */}
+          {/* Total do período */}
           <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4">
-            <div className="grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-4 md:gap-6">
+            <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
-                  <Wallet className="h-4 w-4 flex-shrink-0" />
-                  Recebido no período
+                  <Wallet className="h-4 w-4 flex-shrink-0 text-green-600 dark:text-green-400" />
+                  {dateRangeMode === "single" || selectedDate === endDate
+                    ? `Recebido em ${formatDate(selectedDate)}`
+                    : `Recebido de ${periodoLabel}`}
                 </div>
-                <div className="mt-1 text-3xl lg:text-4xl font-bold text-green-600 dark:text-green-400 truncate">
+                <div className="mt-1 text-3xl font-extrabold tracking-tight tabular-nums truncate text-gray-900 dark:text-dark-text">
                   {formatCurrency(reportData.totalReceived)}
                 </div>
-                <div className="text-xs text-gray-500 dark:text-dark-text-secondary">
-                  {reportData.totalPayments}{" "}
-                  {reportData.totalPayments === 1 ? "pagamento" : "pagamentos"}{" "}
-                  · {reportData.collectorSummary.length}{" "}
-                  {reportData.collectorSummary.length === 1
-                    ? "cobrador"
-                    : "cobradores"}
-                </div>
-                <div className="mt-3 pt-2 border-t border-gray-100 dark:border-dark-border/40 space-y-1 text-xs">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-gray-500 dark:text-dark-text-secondary">
-                      Juros incluídos
-                    </span>
-                    <span className="font-semibold text-gray-700 dark:text-dark-text">
-                      {formatCurrency(reportData.totalPaymentJuros)}
-                    </span>
-                  </div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-gray-500 dark:text-dark-text-secondary">
-                      Descontos dados
-                    </span>
-                    <span
-                      className={`font-semibold ${reportData.totalPaymentDiscount > 0 ? "text-amber-600 dark:text-amber-400" : "text-gray-700 dark:text-dark-text"}`}
-                    >
-                      {formatCurrency(reportData.totalPaymentDiscount)}
-                    </span>
-                  </div>
-                </div>
               </div>
-
-              <div className="min-w-0 md:border-l md:border-gray-100 md:dark:border-dark-border/40 md:pl-6">
-                <div className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary mb-2">
-                  Por forma de pagamento
-                </div>
-                <div className="space-y-1">
-                  {reportData.byMethod.map((m) => {
-                    const share =
-                      reportData.totalReceived > 0
-                        ? Math.max(
-                            0,
-                            (m.valor / reportData.totalReceived) * 100,
-                          )
-                        : 0;
-                    const ativo = focusForma === m.grupo;
-                    return (
-                      <button
-                        key={m.grupo}
-                        type="button"
-                        onClick={() =>
-                          setFocusForma((current) =>
-                            current === m.grupo ? null : m.grupo,
-                          )
-                        }
-                        title="Mostrar só os pagamentos desta forma na lista"
-                        className={`w-full text-left rounded-lg px-2 py-1.5 transition-colors ${ativo ? "bg-blue-50 dark:bg-blue-900/20 ring-1 ring-blue-300 dark:ring-blue-800" : "hover:bg-gray-50 dark:hover:bg-dark-bg/40"}`}
+              <div className="flex flex-wrap gap-x-6 gap-y-2">
+                {[
+                  {
+                    rotulo: "Pagamentos",
+                    valor: String(reportData.totalPayments),
+                  },
+                  {
+                    rotulo: "Juros incluídos",
+                    valor: formatCurrency(reportData.totalPaymentJuros),
+                  },
+                  {
+                    rotulo: "Descontos dados",
+                    valor: formatCurrency(reportData.totalPaymentDiscount),
+                    alerta: reportData.totalPaymentDiscount > 0,
+                  },
+                ].map((m) => (
+                  <div key={m.rotulo}>
+                    <div
+                      className={`text-base font-bold tabular-nums whitespace-nowrap ${m.alerta ? "text-amber-600 dark:text-amber-400" : "text-gray-700 dark:text-dark-text"}`}
+                    >
+                      {m.valor}
+                    </div>
+                    <div className="text-[11px] text-gray-500 dark:text-dark-text-secondary">
+                      {m.rotulo}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+            <div className="mt-3 border-t border-gray-200 dark:border-dark-border pt-2.5">
+              <div className="mb-2 text-xs font-semibold text-gray-500 dark:text-dark-text-secondary">
+                Por forma de pagamento
+              </div>
+              <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] sm:grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-2">
+                {reportData.byMethod.map((m) => {
+                  const parte =
+                    reportData.totalReceived > 0
+                      ? Math.max(0, (m.valor / reportData.totalReceived) * 100)
+                      : 0;
+                  const parteTexto = `${parte.toFixed(1).replace(".", ",")}%`;
+                  const ativo = focusForma === m.grupo;
+                  const estilo = estiloFormaPagamento(m.grupo);
+                  const Icone = estilo.icone;
+                  return (
+                    <button
+                      key={m.grupo}
+                      type="button"
+                      aria-pressed={ativo}
+                      onClick={() => {
+                        setFocusForma(ativo ? null : m.grupo);
+                        if (!ativo) setTabela("pagamentos");
+                      }}
+                      title={`${m.rotulo}: ${m.qtd} ${m.qtd === 1 ? "pagamento" : "pagamentos"}${m.valor > 0 ? `, ${parteTexto} do total` : ""}. Clique para filtrar a lista.`}
+                      className={`min-w-0 rounded-xl border px-3 py-2.5 text-left transition-colors ${ativo ? "border-blue-400 bg-blue-50 dark:border-blue-700 dark:bg-blue-900/20" : "border-gray-200 dark:border-dark-border hover:bg-gray-50 dark:hover:bg-dark-bg"}`}
+                    >
+                      <div className="flex items-center gap-1.5 text-xs text-gray-600 dark:text-dark-text-secondary">
+                        <Icone
+                          className={`h-4 w-4 flex-shrink-0 ${estilo.texto}`}
+                        />
+                        <span className="truncate">{m.rotulo}</span>
+                      </div>
+                      <div
+                        className={`mt-1 truncate text-base font-bold tabular-nums ${m.valor < 0 ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
                       >
-                        <div className="flex items-baseline justify-between gap-2 text-sm">
-                          <span className="text-gray-700 dark:text-dark-text truncate">
-                            {m.rotulo}
-                            <span className="ml-1.5 text-[11px] text-gray-400 dark:text-dark-text-secondary">
-                              {m.qtd}
-                            </span>
-                          </span>
-                          <span
-                            className={`font-semibold whitespace-nowrap ${m.valor < 0 ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
-                          >
-                            {formatCurrency(m.valor)}
-                          </span>
-                        </div>
-                        <div className="mt-1 h-1 rounded-full bg-gray-100 dark:bg-dark-bg overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-green-500/70"
-                            style={{ width: `${Math.min(100, share)}%` }}
-                          />
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
+                        {formatCurrency(m.valor)}
+                      </div>
+                      <div className="mt-1.5 h-1 rounded-full bg-gray-100 dark:bg-dark-border overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${estilo.barra}`}
+                          style={{ width: `${Math.min(100, parte)}%` }}
+                        />
+                      </div>
+                      <div className="mt-1 flex justify-between gap-2 text-[11px] tabular-nums text-gray-500 dark:text-dark-text-secondary">
+                        <span>
+                          {m.qtd} {m.qtd === 1 ? "pagamento" : "pagamentos"}
+                        </span>
+                        {m.valor > 0 && <span>{parteTexto}</span>}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </div>
 
-          {/* Por cobrador */}
-          <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border p-4 space-y-2">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h3 className="text-sm font-semibold text-gray-700 dark:text-dark-text">
-                Por cobrador
-              </h3>
-              {reportData.collectorSummary.length > 1 && (
-                <span className="text-[11px] text-gray-400 dark:text-dark-text-secondary">
-                  Clique num cobrador para ver só os pagamentos dele na lista
+          {/* Pagamentos ou cobradores, no mesmo espaço */}
+          <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-100 dark:border-dark-border">
+              <div
+                role="group"
+                aria-label="Mostrar"
+                className="flex w-full sm:w-auto rounded-md bg-gray-100 dark:bg-dark-bg p-0.5"
+              >
+                {(
+                  [
+                    ["pagamentos", `Pagamentos (${listedPayments.length})`],
+                    [
+                      "cobradores",
+                      `Por cobrador (${reportData.collectorSummary.length})`,
+                    ],
+                  ] as const
+                ).map(([id, rotulo]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={tabela === id}
+                    onClick={() => setTabela(id)}
+                    className={`flex-1 sm:flex-none px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap transition-colors touch-manipulation ${
+                      tabela === id
+                        ? "bg-white dark:bg-dark-bg-secondary text-blue-600 dark:text-blue-400 shadow-sm"
+                        : "text-gray-600 dark:text-dark-text-secondary hover:text-gray-900 dark:hover:text-dark-text"
+                    }`}
+                  >
+                    {rotulo}
+                  </button>
+                ))}
+              </div>
+              {tabela === "pagamentos" ? (
+                <>
+                  <span className="min-w-0 flex-1 text-sm">
+                      {focusLabels.length > 0 && (
+                        <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
+                          {" "}
+                          · {focusLabels.join(" · ")}
+                        </span>
+                      )}
+                      {buscando && listedPayments.length > 0 && (
+                        <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
+                          {" "}
+                          · {formatCurrency(totalListado)} encontrados
+                        </span>
+                      )}
+                  </span>
+                  <div className="flex w-full sm:w-auto items-center gap-3">
+                    {(focusLabels.length > 0 || busca !== "") && (
+                      <button
+                        onClick={() => {
+                          setFocusCollector(null);
+                          setFocusForma(null);
+                          setBusca("");
+                        }}
+                        className="order-last sm:order-first whitespace-nowrap text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                      >
+                        Mostrar todos
+                      </button>
+                    )}
+                    <div className="flex flex-1 sm:w-80 sm:flex-none">
+                      <CampoBusca
+                        valor={busca}
+                        onChange={setBusca}
+                        placeholder="Buscar cliente, CPF ou nº da venda"
+                      />
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <span className="hidden sm:inline text-[11px] text-gray-400 dark:text-dark-text-secondary">
+                  Clique num cobrador para ver os pagamentos dele
                 </span>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2">
-              {reportData.collectorSummary.map((collector, index) => {
-                const percentage =
-                  reportData.totalReceived > 0
-                    ? (collector.receivedAmount / reportData.totalReceived) *
-                      100
-                    : 0;
-                return (
-                  <SummaryCard
-                    key={collector.collectorId}
-                    icon={User}
-                    title={`${index + 1}º ${collector.collectorName}`}
-                    value={formatCurrency(collector.receivedAmount)}
-                    caption={`${percentage.toFixed(1)}% do total`}
-                    selecionado={focusCollector === collector.collectorId}
-                    onClick={() =>
-                      setFocusCollector((current) =>
-                        current === collector.collectorId
-                          ? null
-                          : collector.collectorId,
-                      )
-                    }
-                    hint="Mostrar só os pagamentos deste cobrador na lista"
-                    rows={[
-                      {
-                        label: "Pagamentos",
-                        value: String(collector.transactionCount),
-                      },
-                      {
-                        label: "Clientes",
-                        value: String(collector.clients.length),
-                      },
-                      {
-                        label: "Juros",
-                        value: formatCurrency(collector.jurosAmount),
-                      },
-                      {
-                        label: "Descontos",
-                        value: formatCurrency(collector.discountAmount),
-                        tone:
-                          collector.discountAmount > 0 ? "amber" : undefined,
-                      },
-                    ]}
-                  />
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Pagamentos */}
-          <div className="bg-white dark:bg-dark-bg-secondary rounded-2xl shadow-sm border border-gray-200 dark:border-dark-border overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 border-b border-gray-100 dark:border-dark-border">
-              <h3 className="text-sm font-semibold text-gray-700 dark:text-dark-text">
-                Pagamentos ({listedPayments.length})
-                {focusLabels.length > 0 && (
-                  <span className="font-normal text-gray-500 dark:text-dark-text-secondary">
-                    {" "}
-                    · {focusLabels.join(" · ")}
-                  </span>
-                )}
-              </h3>
-              {focusLabels.length > 0 && (
-                <button
-                  onClick={() => {
-                    setFocusCollector(null);
-                    setFocusForma(null);
-                  }}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-700 dark:text-blue-400"
-                >
-                  Mostrar todos
-                </button>
-              )}
-            </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="text-[10px] font-bold text-gray-400 dark:text-dark-text-secondary uppercase tracking-wider bg-gray-50 dark:bg-dark-bg/50">
-                    <th className="px-4 py-2 text-left">Cliente / Venda</th>
-                    <th className="px-4 py-2 text-left whitespace-nowrap">
-                      Data
-                    </th>
-                    <th className="px-4 py-2 text-left hidden lg:table-cell">
-                      Cobrador
-                    </th>
-                    <th className="px-4 py-2 text-left hidden 2xl:table-cell">
-                      Loja
-                    </th>
-                    <th className="px-4 py-2 text-left hidden xl:table-cell">
-                      Forma
-                    </th>
-                    <th className="px-4 py-2 text-right">Recebido</th>
-                    <th className="px-4 py-2 text-right hidden md:table-cell">
-                      Desconto
-                    </th>
-                    <th className="px-4 py-2 text-right hidden xl:table-cell">
-                      Dívida
-                    </th>
-                    <th className="px-4 py-2 text-right">Pendente</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
-                  {paginatedPayments.map((payment) => (
-                    <tr
-                      key={payment.saleKey}
-                      className="hover:bg-gray-50 dark:hover:bg-dark-bg/40 transition-colors"
-                    >
-                      <td className="px-4 py-2.5">
-                        <button
-                          onClick={() =>
-                            handleOpenClientModal(payment.clientDocument)
-                          }
-                          className="font-semibold text-gray-900 dark:text-dark-text text-left hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
+            {tabela === "pagamentos" ? (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary tracking-wide bg-gray-50 dark:bg-dark-bg [&>th]:font-semibold">
+                        <th className="px-4 py-2 text-left">Cliente</th>
+                        <th className="px-4 py-2 text-left hidden lg:table-cell">
+                          Loja
+                        </th>
+                        <th className="px-4 py-2 text-left hidden sm:table-cell">
+                          Data
+                        </th>
+                        <th className="px-4 py-2 text-left hidden lg:table-cell">
+                          Cobrador
+                        </th>
+                        <th className="px-4 py-2 text-left hidden md:table-cell">
+                          Forma
+                        </th>
+                        <th className="px-4 py-2 text-right">Recebido</th>
+                        <th
+                          className="px-4 py-2 text-right whitespace-nowrap"
+                          title="Quanto o cliente deve hoje, somando todas as vendas"
                         >
-                          {payment.client}
-                        </button>
-                        <div className="text-[11px] text-gray-400 dark:text-dark-text-secondary">
-                          {payment.saleNumber
-                            ? `Venda #${payment.saleNumber}`
-                            : "Sem número"}
-                          <span className="hidden sm:inline">
-                            {" "}
-                            · {payment.clientDocument}
-                          </span>
-                        </div>
-                        {payment.observacao && (
-                          <div className="mt-0.5 max-w-md text-[11px] text-amber-700 dark:text-amber-400">
-                            {payment.observacao}
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary tabular-nums whitespace-nowrap">
-                        {formatDate(payment.receivedDate)}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary hidden lg:table-cell">
-                        {payment.collector}
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-500 dark:text-dark-text-secondary hidden 2xl:table-cell">
-                        <span className="block truncate max-w-[140px]">
-                          {payment.store}
-                        </span>
-                      </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary hidden xl:table-cell">
-                        {formaPagamentoRotulo(payment.paymentMethod)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right">
-                        <div className="font-semibold text-green-600 dark:text-green-400 whitespace-nowrap">
-                          {formatCurrency(payment.totalReceivedValue)}
-                        </div>
-                        {payment.paymentJuros > 0 && (
-                          <div className="text-[11px] text-gray-400 dark:text-dark-text-secondary whitespace-nowrap">
-                            {formatCurrency(payment.paymentJuros)} de juros
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-xs hidden md:table-cell">
-                        {payment.paymentDiscount > 0 ? (
-                          <span className="font-semibold text-amber-600 dark:text-amber-400">
-                            {formatCurrency(payment.paymentDiscount)}
-                          </span>
-                        ) : (
-                          <span className="text-gray-300 dark:text-dark-text-secondary">
-                            -
-                          </span>
-                        )}
-                      </td>
-                      <td className="px-4 py-2.5 text-right text-xs text-gray-500 dark:text-dark-text-secondary hidden xl:table-cell whitespace-nowrap">
-                        {formatCurrency(payment.totalDebt)}
-                      </td>
-                      <td className="px-4 py-2.5 text-right whitespace-nowrap">
-                        {payment.remainingDebt > 0 ? (
-                          <span className="font-semibold text-red-600 dark:text-red-400">
-                            {formatCurrency(payment.remainingDebt)}
-                          </span>
-                        ) : (
-                          <span className="text-xs font-semibold text-gray-400 dark:text-dark-text-secondary">
-                            Quitado
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          Ainda deve
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                      {listedPayments.length === 0 && (
+                        <tr>
+                          <td
+                            colSpan={7}
+                            className="px-4 py-10 text-center text-sm text-gray-500 dark:text-dark-text-secondary"
+                          >
+                            {buscando
+                              ? `Nenhum pagamento de "${dfBusca.trim()}" em ${periodoLabel} com os filtros escolhidos.`
+                              : "Nenhum pagamento com os filtros escolhidos."}
+                          </td>
+                        </tr>
+                      )}
+                      {paginatedPayments.map((payment) => {
+                        const estilo = estiloFormaPagamento(
+                          payment.paymentMethod,
+                        );
+                        const Icone = estilo.icone;
+                        const cliente = identificar(
+                          payment.clientDocument,
+                          payment.client,
+                        );
+                        const cadastro = clientesRegistry.get(
+                          payment.clientDocument,
+                        );
+                        const apelido = cadastro?.apelido?.trim();
+                        const razaoSocial = razaoSocialDistinta(
+                          cadastro?.razao_social,
+                          payment.client,
+                        );
+                        const forma = formaPagamentoRotulo(
+                          payment.paymentMethod,
+                        );
+                        const saldo = saldoPorDoc.get(payment.clientDocument);
+                        const deve =
+                          !!saldo &&
+                          (saldo.vencido > 0.01 || saldo.aVencer > 0.01);
+                        return (
+                          <tr
+                            key={payment.saleKey}
+                            className="align-middle hover:bg-gray-50 dark:hover:bg-dark-bg transition-colors"
+                          >
+                            <td className="px-4 py-2.5">
+                              {/* Mesmo padrão da Atribuição de Cobradores. */}
+                              <div className="flex flex-col">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    handleOpenClientModal(
+                                      payment.clientDocument,
+                                    )
+                                  }
+                                  title={payment.client}
+                                  className="block w-fit max-w-full text-left text-sm font-semibold text-gray-900 dark:text-dark-text hover:text-blue-600 dark:hover:text-blue-400 hover:underline transition-colors"
+                                >
+                                  {payment.client.length > 40
+                                    ? `${payment.client.slice(0, 40)}...`
+                                    : payment.client}
+                                </button>
+                                <span className="mt-0.5 text-[10px] font-medium tracking-tight text-gray-500 dark:text-dark-text-secondary">
+                                  {payment.clientDocument}
+                                  {cliente.codigos.map((c) => (
+                                    <span
+                                      key={c.sistema}
+                                      title={`Código do cliente: ${c.sistema}`}
+                                    >
+                                      {" "}
+                                      · Cód. {c.codigo}
+                                    </span>
+                                  ))}
+                                </span>
+                                {apelido && (
+                                  <span className="mt-0.5 text-[10px] font-semibold text-blue-600 dark:text-blue-400">
+                                    "{apelido}"
+                                  </span>
+                                )}
+                                {razaoSocial && (
+                                  <span
+                                    className="mt-0.5 text-[10px] text-gray-500 dark:text-dark-text-secondary"
+                                    title={`Razão social: ${razaoSocial}`}
+                                  >
+                                    {razaoSocial}
+                                  </span>
+                                )}
+                                <span className="mt-0.5 text-[10px] text-gray-500 dark:text-dark-text-secondary">
+                                  {payment.saleNumber
+                                    ? `Venda ${payment.saleNumber}`
+                                    : "Venda sem número"}
+                                  {payment.store && (
+                                    <span className="lg:hidden">
+                                      {" "}
+                                      · {payment.store}
+                                    </span>
+                                  )}
+                                </span>
+                              </div>
+                              {/* Celular: data e forma descem para cá. */}
+                              <div className="flex items-center gap-1 text-[11px] text-gray-500 dark:text-dark-text-secondary md:hidden">
+                                <Icone
+                                  className={`h-3.5 w-3.5 flex-shrink-0 ${estilo.texto}`}
+                                />
+                                {forma}
+                                <span className="sm:hidden">
+                                  · {formatDate(payment.receivedDate)}
+                                </span>
+                              </div>
+                              {payment.observacao && (
+                                <div className="mt-0.5 max-w-md text-[11px] text-amber-700 dark:text-amber-400">
+                                  {payment.observacao}
+                                </div>
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary hidden lg:table-cell">
+                              {payment.store ? (
+                                <span
+                                  title={payment.store}
+                                  className="inline-block max-w-[140px] truncate align-middle rounded border border-blue-100/30 bg-blue-50 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-900/20 dark:text-blue-400"
+                                >
+                                  {payment.store}
+                                </span>
+                              ) : (
+                                "—"
+                              )}
+                            </td>
+                            <td className="px-4 py-2.5 text-xs text-gray-500 dark:text-dark-text-secondary tabular-nums whitespace-nowrap hidden sm:table-cell">
+                              {formatDate(payment.receivedDate)}
+                            </td>
+                            <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary hidden lg:table-cell">
+                              <span className="inline-flex w-fit items-center rounded-md border border-green-100/50 bg-green-50 px-2.5 py-0.5 text-[10px] font-semibold tracking-wide text-green-700 dark:border-green-900/30 dark:bg-green-900/20 dark:text-green-400">
+                                {payment.collector}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-xs text-gray-600 dark:text-dark-text-secondary hidden md:table-cell">
+                              <span className="flex items-center gap-1.5">
+                                <Icone
+                                  className={`h-4 w-4 flex-shrink-0 ${estilo.texto}`}
+                                />
+                                {forma}
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-right tabular-nums whitespace-nowrap">
+                              <div
+                                className={`text-sm font-bold ${payment.totalReceivedValue < 0 ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
+                                title="Recebido neste pagamento"
+                              >
+                                {formatCurrency(payment.totalReceivedValue)}
+                              </div>
+                              {payment.paymentJuros > 0 && (
+                                <div className="text-[10px] text-gray-500 dark:text-dark-text-secondary">
+                                  {formatCurrency(payment.paymentJuros)} juros
+                                </div>
+                              )}
+                              {payment.paymentDiscount > 0 && (
+                                <div className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                                  {formatCurrency(payment.paymentDiscount)} desconto
+                                </div>
+                              )}
+                            </td>
+                            {/* Saldo de hoje do cliente, em todas as vendas. */}
+                            <td className="px-4 py-2.5 text-right text-xs tabular-nums whitespace-nowrap">
+                              {saldo && saldo.vencido > 0.01 && (
+                                <div
+                                  className="font-semibold text-red-600 dark:text-red-400"
+                                  title="Parcelas com vencimento passado"
+                                >
+                                  {formatCurrency(saldo.vencido)}
+                                  <div className="text-[10px] font-medium">
+                                    Vencido
+                                  </div>
+                                </div>
+                              )}
+                              {saldo && saldo.aVencer > 0.01 && (
+                                <div
+                                  className="mt-1 first:mt-0 font-semibold text-blue-600 dark:text-blue-400"
+                                  title="Parcelas ainda dentro do prazo: não estão atrasadas"
+                                >
+                                  {formatCurrency(saldo.aVencer)}
+                                  <div className="text-[10px] font-medium">
+                                    A vencer
+                                  </div>
+                                </div>
+                              )}
+                              {!deve && (
+                                <span className="text-gray-500 dark:text-dark-text-secondary">
+                                  {saldo ? "Quitado" : "—"}
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-            <Pagination
-              page={detailsPage}
-              total={listedPayments.length}
-              perPage={perPage}
-              onChange={setDetailsPage}
-              perPageOptions={PER_PAGE_OPTIONS}
-              onPerPageChange={setPerPage}
-              className="px-4 py-3 border-t border-gray-100 dark:border-dark-border"
-            />
+                <Pagination
+                  page={detailsPage}
+                  total={listedPayments.length}
+                  perPage={perPage}
+                  onChange={setDetailsPage}
+                  perPageOptions={PER_PAGE_OPTIONS}
+                  onPerPageChange={setPerPage}
+                  className="px-4 py-3 border-t border-gray-100 dark:border-dark-border"
+                />
+              </>
+            ) : (
+              <>
+                <div className="max-h-[26rem] overflow-auto">
+                  <table className="w-full text-sm tabular-nums">
+                    <thead className="sticky top-0 z-10">
+                      <tr className="text-xs font-semibold text-gray-500 dark:text-dark-text-secondary tracking-wide bg-gray-50 dark:bg-dark-bg [&>th]:font-semibold">
+                        <th className="px-4 py-2 text-left">Cobrador</th>
+                        <th className="px-4 py-2 text-right">Recebido</th>
+                        <th className="px-4 py-2 text-left hidden sm:table-cell">
+                          % do total
+                        </th>
+                        <th className="px-4 py-2 text-right hidden md:table-cell">
+                          Pagamentos
+                        </th>
+                        <th className="px-4 py-2 text-right hidden md:table-cell">
+                          Clientes
+                        </th>
+                        <th className="px-4 py-2 text-right hidden lg:table-cell">
+                          Juros
+                        </th>
+                        <th className="px-4 py-2 text-right hidden lg:table-cell">
+                          Descontos
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100 dark:divide-dark-border">
+                      {cobradoresNaTela.map(({ cobrador, posicao }) => {
+                        const ativo =
+                          cobrador.collectorId === cobradorUnico ||
+                          cobrador.collectorId === focusCollector;
+                        const parte =
+                          reportData.totalReceived > 0
+                            ? (cobrador.receivedAmount / reportData.totalReceived) *
+                              100
+                            : 0;
+                        const barra =
+                          maiorRecebido > 0
+                            ? Math.max(
+                                0,
+                                (cobrador.receivedAmount / maiorRecebido) * 100,
+                              )
+                            : 0;
+                        return (
+                          <tr
+                            key={cobrador.collectorId}
+                            onClick={() =>
+                              alternarCobrador(cobrador.collectorId)
+                            }
+                            className={`cursor-pointer transition-colors ${ativo ? "bg-blue-50 dark:bg-blue-900/20" : "hover:bg-gray-50 dark:hover:bg-dark-bg/40"}`}
+                          >
+                            <td className="px-4 py-2 w-full sm:w-auto max-w-0 sm:max-w-xs">
+                              {/* O clique sobe para a linha; o botão dá o teclado. */}
+                              <button
+                                type="button"
+                                aria-pressed={ativo}
+                                title={cobrador.collectorName}
+                                className="flex w-full items-baseline gap-2 text-left"
+                              >
+                                <span className="w-6 flex-shrink-0 text-right text-xs text-gray-400 dark:text-dark-text-secondary">
+                                  {posicao}º
+                                </span>
+                                <span
+                                  className={`truncate font-medium ${ativo ? "text-blue-700 dark:text-blue-300" : "text-gray-900 dark:text-dark-text"}`}
+                                >
+                                  {cobrador.collectorName}
+                                </span>
+                              </button>
+                            </td>
+                            <td
+                              className={`px-4 py-2 text-right font-bold whitespace-nowrap ${cobrador.receivedAmount < 0 ? "text-red-600 dark:text-red-400" : "text-gray-900 dark:text-dark-text"}`}
+                            >
+                              {formatCurrency(cobrador.receivedAmount)}
+                            </td>
+                            <td className="px-4 py-2 hidden sm:table-cell">
+                              <div className="flex items-center gap-2">
+                                <div className="h-1.5 w-20 lg:w-28 flex-shrink-0 rounded-full bg-gray-100 dark:bg-dark-bg overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full bg-green-500/70"
+                                    style={{ width: `${barra}%` }}
+                                  />
+                                </div>
+                                <span className="text-xs text-gray-500 dark:text-dark-text-secondary whitespace-nowrap">
+                                  {parte.toFixed(1).replace(".", ",")}%
+                                </span>
+                              </div>
+                            </td>
+                            <td className="px-4 py-2 text-right text-gray-600 dark:text-dark-text-secondary hidden md:table-cell">
+                              {cobrador.transactionCount}
+                            </td>
+                            <td className="px-4 py-2 text-right text-gray-600 dark:text-dark-text-secondary hidden md:table-cell">
+                              {cobrador.clients.length}
+                            </td>
+                            <td className="px-4 py-2 text-right text-gray-600 dark:text-dark-text-secondary whitespace-nowrap hidden lg:table-cell">
+                              {formatCurrency(cobrador.jurosAmount)}
+                            </td>
+                            <td
+                              className={`px-4 py-2 text-right whitespace-nowrap hidden lg:table-cell ${cobrador.discountAmount > 0 ? "font-semibold text-amber-600 dark:text-amber-400" : "text-gray-600 dark:text-dark-text-secondary"}`}
+                            >
+                              {formatCurrency(cobrador.discountAmount)}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {reportData.collectorSummary.length > COBRADORES_VISIVEIS && (
+                  <button
+                    type="button"
+                    onClick={() => setVerTodosCobradores((v) => !v)}
+                    className="flex w-full items-center justify-center gap-1 border-t border-gray-100 dark:border-dark-border py-2 text-xs font-semibold text-gray-500 dark:text-dark-text-secondary hover:bg-gray-50 dark:hover:bg-dark-bg/40"
+                  >
+                    {verTodosCobradores
+                      ? "Mostrar menos"
+                      : `Ver todos os ${reportData.collectorSummary.length} cobradores`}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${verTodosCobradores ? "rotate-180" : ""}`}
+                    />
+                  </button>
+                )}
+              </>
+            )}
           </div>
         </>
       )}
